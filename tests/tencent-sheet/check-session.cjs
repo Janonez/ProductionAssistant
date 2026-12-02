@@ -52,6 +52,23 @@ async function unitChecks() {
   assert.equal(waitedServerResult,1,'sessionOpen waits for server user_info result instead of fixed delay');
   assert.equal(openedExpired.state,'login-required');
   assert.deepEqual(await session.connectionObservation(openedExpired,'sessionOpen'),{invalidation:'LoginExpired',source:'sessionOpen',reasonCode:'server-requires-login'});
+  // Case B fallback: when waitForServerResult times out with unknown and cookies are empty, sessionOpen reports LoginExpired without reading permissions.
+  const readsBeforeEmptyOpen=reads;
+  auth={authentication:'unknown',authenticationReason:'token-not-observed',authenticationDiagnostics:{cookieEvidence:'empty'}};
+  const openedNoCookies=await session.run('sessionOpen',config);
+  assert.equal(openedNoCookies.state,'login-required');assert.equal(openedNoCookies.code,'LoginCredentialsMissing');
+  assert.equal(reads,readsBeforeEmptyOpen,'unauthenticated sessionOpen must not inspect document permissions');
+  assert.deepEqual(await session.connectionObservation(openedNoCookies,'sessionOpen'),{invalidation:'LoginExpired',source:'sessionOpen',reasonCode:'LoginCredentialsMissing'});
+  // Case A: when sessionOpen confirms server authentication, it inspects the opened document read-only and reports editableConfirmedAt.
+  auth={authentication:'authenticated',authenticationSource:'server',authenticationStale:false,authenticationObservedAt:new Date().toISOString()};
+  const originalInspect=browser.permissions.inspect;
+  browser.permissions.inspect=async()=>{reads++;return {documentAccess:'allowed',documentName:'集团日报',editPermission:'editable'};};
+  const openedEditable=await session.run('sessionOpen',config);
+  assert.equal(openedEditable.state,'authenticated');assert.equal(openedEditable.editPermission,'editable');
+  const editableObs=await session.connectionObservation(openedEditable,'sessionOpen');
+  assert.equal(editableObs.source,'sessionOpen');assert.equal(editableObs.reasonCode,'Confirmed');
+  assert.equal(editableObs.documentIdentity,url);assert.equal(editableObs.documentName,'集团日报');assert.ok(editableObs.editableConfirmedAt);
+  browser.permissions.inspect=originalInspect;
   // Authentication unknown + read-only / denied UI must never emit ReadOnly or AccessDenied; diagnostic only.
   const unknownReadOnly=await session.connectionObservation({authentication:'unknown',authenticationSource:null,authenticationReason:'timeout',documentAccess:'allowed',editPermission:'read-only'},'inspect');
   assert.equal(unknownReadOnly.invalidation,undefined,'unknown authentication must not accept ReadOnly');

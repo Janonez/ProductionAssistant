@@ -61,11 +61,7 @@ class TencentSession {
       this.releaseLogin();this.cached=null;
       try {
         await this.browser.open(config,false);
-        const maxWaitMs=Math.min(4000,(config.timeout||15)*1000);
-        await this.browser.authentication?.waitForServerResult?.(maxWaitMs);
-        const base=this.base(config);
-        if(base.authentication==='required')return {...base,state:'login-required',code:'LoginRequired',interaction:'qr',message:base.authenticationPreviouslyConfirmed?'当前认证已失效，请扫码登录。':'当前需要登录，请扫码登录。'};
-        return {...base,state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+        return await this.observeOpenedPage(config);
       }
       catch(error){return this.failure(config,error);}
     }
@@ -74,6 +70,42 @@ class TencentSession {
     if(this.flight)return this.flight.key===key?this.flight.promise:this.unavailable(config,'SessionBusy','已有其他文档检测正在进行。');
     const promise=this.verify(config).finally(()=>{if(this.flight?.promise===promise)this.flight=null;});
     this.flight={key,promise};return promise;
+  }
+  async observeOpenedPage(config) {
+    const auth=this.browser.authentication;
+    if(!auth)return {...this.base(config),state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+    const generation=this.browser.generation;
+    const maxWaitMs=Math.min(4000,(config.timeout||15)*1000);
+    let authentication=await auth.waitForServerResult?.(maxWaitMs)??auth.snapshot();
+    if(authentication.authentication==='unknown'&&auth.verify)authentication=await auth.verify();
+    this.browser.checkGeneration(generation);
+    if(authentication.authentication==='unknown'&&authentication.authenticationReason==='token-not-observed'&&authentication.authenticationDiagnostics?.cookieEvidence==='empty')
+      return {...this.base(config),...authentication,state:'login-required',interaction:'qr',code:'LoginCredentialsMissing',message:'当前专属会话未发现保存的登录资料，请先登录后检测。'};
+    const base={...this.base(config),...authentication};
+    if(authentication.authentication==='required')
+      return {...base,state:'login-required',code:'LoginRequired',interaction:'qr',message:authentication.authenticationPreviouslyConfirmed?'当前认证已失效，请扫码登录。':'当前需要登录，请扫码登录。'};
+    if(authentication.authentication!=='authenticated'||authentication.authenticationSource!=='server'||authentication.authenticationStale)
+      return {...base,state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+    const page=this.browser.page;
+    const target=config.documentUrl;
+    if(!page||page.isClosed?.()||!this.browser.permissions||!target||new URL(target).hostname!=='docs.qq.com'||!/^\/sheets?\/[^/\s]+\/?$/.test(new URL(target).pathname))
+      return {...base,state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+    let result;
+    const until=Date.now()+Math.min(2500,(config.timeout||15)*1000);
+    do {
+      result=await this.inspectDocument(config,page);
+      if(result.documentAccess!=='unknown'||result.state==='unavailable')break;
+      await new Promise(resolve=>setTimeout(resolve,150));
+    } while(Date.now()<until&&!page.isClosed?.());
+    this.browser.checkGeneration(generation);
+    await auth.waitForObservation?.();
+    const latest=auth.snapshot();
+    if(latest.authentication==='required')
+      return {...this.base(config),...latest,state:'login-required',code:'LoginRequired',interaction:'qr',message:'当前认证已失效，请扫码登录。'};
+    if(latest.authentication!=='authenticated'||latest.authenticationSource!=='server'||latest.authenticationStale)
+      return {...this.base(config),...latest,state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+    this.cached={...result,...latest};
+    return this.cached;
   }
   failure(config,error) {
     if(error.code==='SessionClosed')return this.base(config);
