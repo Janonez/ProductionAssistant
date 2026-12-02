@@ -284,39 +284,15 @@ it('ignores a late connection result after the target changes or unmounts', asyn
   await act(async () => resolve({ ...connectedSummary(), configRevision: 0 }))
   expect(container.querySelector('[data-connection-state=connected]')).toBeNull(); expect(ready).toHaveBeenLastCalledWith(false)
 })
-it('automatically rechecks stale or login-expired summaries once silently without showing a toast', async () => {
+it('does not actively probe Tencent on mount or focus even when confirmation is old', async () => {
   const thirteenDaysAgo = new Date(Date.now() - 13 * 24 * 60 * 60 * 1000).toISOString()
   summary = { ...connectedSummary(), confirmedAt: thirteenDaysAgo }
-  invoke.mockImplementation(async operation => {
-    if (operation === 'tencentSheet.getConnectionSummary') return summary
-    if (operation === 'tencentSheet.sessionVerify') {
-      summary = { ...initialSummary, state: 'NeedsLogin' }
-      return { ...closed, state: 'login-required', code: 'LoginRequired', authentication: 'required', authenticationSource: 'server' }
-    }
-    return closed
-  })
   await mount()
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionVerify', { id: 'one', documentUrl: firstUrl, configRevision: 8 }, 60000)
-  expect(container.querySelector('[data-connection-state=notLoggedIn]')?.textContent).toContain('需要重新登录')
-  expect(container.textContent).not.toContain('待复核')
-  expect(toast.error).not.toHaveBeenCalled()
-})
-it('automatically rechecks when loginExpiresAt has passed and does not loop on temporary failure', async () => {
-  const past = new Date(Date.now() - 60_000).toISOString()
-  summary = { ...connectedSummary(), loginExpiresAt: past }
-  invoke.mockImplementation(async operation => {
-    if (operation === 'tencentSheet.getConnectionSummary') return summary
-    if (operation === 'tencentSheet.sessionVerify') return { ...closed, state: 'unavailable', code: 'SessionTimeout', message: '超时' }
-    return closed
-  })
-  await mount()
-  expect(invoke.mock.calls.filter(([operation]) => operation === 'tencentSheet.sessionVerify')).toHaveLength(1)
-  expect(toast.error).not.toHaveBeenCalled()
-  expect(container.textContent).not.toContain('待复核')
   await act(async () => window.dispatchEvent(new Event('focus')))
-  expect(invoke.mock.calls.filter(([operation]) => operation === 'tencentSheet.sessionVerify')).toHaveLength(1)
+  expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.sessionVerify')).toBe(false)
+  expect(container.querySelector('[data-connection-state=connected]')).not.toBeNull()
 })
-it('syncs manual-open session status on focus and rechecks when the manual browser closes', async () => {
+it('passively syncs manual-open session status on focus without starting active sessionVerify when closed', async () => {
   summary = connectedSummary()
   let browserOpen = true
   invoke.mockImplementation(async operation => {
@@ -325,10 +301,6 @@ it('syncs manual-open session status on focus and rechecks when the manual brows
     if (operation === 'tencentSheet.sessionStatus') {
       if (browserOpen) summary = { ...initialSummary, state: 'NeedsLogin' }
       return { ...closed, state: browserOpen ? 'login-required' : 'closed', browserOpen }
-    }
-    if (operation === 'tencentSheet.sessionVerify') {
-      summary = { ...connectedSummary(), confirmedAt: recentCheckedAt() }
-      return connected
     }
     return closed
   })
@@ -340,8 +312,7 @@ it('syncs manual-open session status on focus and rechecks when the manual brows
 
   browserOpen = false
   await act(async () => window.dispatchEvent(new Event('focus')))
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionVerify', { id: 'one', documentUrl: firstUrl, configRevision: 8 }, 60000)
-  expect(container.querySelector('[data-connection-state=connected]')).not.toBeNull()
+  expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.sessionVerify')).toBe(false)
 })
 it.each(['', 'https://docs.qq.com/', 'https://docs.qq.com/doc/one', 'http://docs.qq.com/sheet/one', 'https://docs.qq.com.evil.invalid/sheet/one', 'https://user:secret@docs.qq.com/sheet/one', 'https://docs.qq.com:8080/sheet/one'])('rejects invalid or unsafe sheet URLs: %s', value => expect(documentLink(value)).toBeUndefined())
 it('accepts the two existing HTTPS document hosts', () => {

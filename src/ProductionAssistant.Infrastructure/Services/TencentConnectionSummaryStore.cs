@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace ProductionAssistant.Services;
 
@@ -31,12 +32,14 @@ public sealed record TencentConnectionDocument(string TaskId, int ConfigRevision
 
 public sealed record TencentConnectionSummary(TencentConnectionDocument Document, string? AccountId, Guid? ProfileGeneration,
     TencentConnectionState State, DateTimeOffset? ConfirmedAt = null, string? Reason = null, string? DocumentName = null,
-    DateTimeOffset? LoginExpiresAt = null, TencentConnectionDiagnostic? LastDiagnostic = null, DateTimeOffset? LastDiagnosticAt = null);
+    DateTimeOffset? LoginExpiresAt = null, TencentConnectionDiagnostic? LastDiagnostic = null, DateTimeOffset? LastDiagnosticAt = null,
+    string? Source = null, string? ReasonCode = null);
 
 public sealed record TencentConnectionEvent(DateTimeOffset ObservedAt, TencentConnectionDocument? Document = null,
     TencentConnectionInvalidation? Invalidation = null, TencentConnectionDiagnostic? Diagnostic = null, Guid? ProfileGeneration = null,
     bool AuthenticationConfirmed = false, string? AccountId = null, DateTimeOffset? LoginExpiresAt = null,
-    DateTimeOffset? EditableConfirmedAt = null, string? DocumentName = null);
+    DateTimeOffset? EditableConfirmedAt = null, string? DocumentName = null,
+    string? Source = null, string? ReasonCode = null);
 
 public sealed record TencentLegacyConnection(string TaskId, int ConfigRevision, DateTimeOffset CheckedAt, string? DocumentName);
 
@@ -50,7 +53,7 @@ public sealed class TencentConnectionSummaryStore
 
     private sealed record Snapshot(Dictionary<string, TencentConnectionSummary> Documents, Guid? ProfileGeneration = null,
         string? AccountId = null, DateTimeOffset? LoginExpiresAt = null, DateTimeOffset? ProfileInvalidatedAt = null,
-        TencentConnectionInvalidation? ProfileReason = null);
+        TencentConnectionInvalidation? ProfileReason = null, string? ProfileSource = null, string? ProfileReasonCode = null);
 
     public TencentConnectionSummaryStore(string dataDirectory, Action<string>? diagnostic = null)
     {
@@ -148,6 +151,8 @@ public sealed class TencentConnectionSummaryStore
                 TencentConnectionInvalidation.ProfileChanged or TencentConnectionInvalidation.AccountChanged;
             var cleared = reason == TencentConnectionInvalidation.LoginCleared;
             if (cleared) { generation = null; account = null; }
+            var source = CleanToken(observation.Source);
+            var reasonCode = CleanToken(observation.ReasonCode);
             var next = snapshot with
             {
                 ProfileGeneration = generation,
@@ -155,22 +160,24 @@ public sealed class TencentConnectionSummaryStore
                 LoginExpiresAt = observation.AuthenticationConfirmed && reason is not (TencentConnectionInvalidation.LoginExpired or TencentConnectionInvalidation.LoginCleared)
                     ? observation.LoginExpiresAt : shared ? null : snapshot.LoginExpiresAt,
                 ProfileInvalidatedAt = shared ? observation.ObservedAt : snapshot.ProfileInvalidatedAt,
-                ProfileReason = shared ? reason : observation.AuthenticationConfirmed ? null : snapshot.ProfileReason
+                ProfileReason = shared ? reason : observation.AuthenticationConfirmed ? null : snapshot.ProfileReason,
+                ProfileSource = shared ? source : observation.AuthenticationConfirmed ? null : snapshot.ProfileSource,
+                ProfileReasonCode = shared ? (reasonCode ?? reason?.ToString()) : observation.AuthenticationConfirmed ? null : snapshot.ProfileReasonCode
             };
             foreach (var row in before.Values)
             {
                 var scoped = row with { ProfileGeneration = generation, AccountId = account, LoginExpiresAt = next.LoginExpiresAt };
-                next.Documents[row.Document.TaskId] = shared ? Invalidate(scoped, reason!.Value, observation.ObservedAt) : scoped;
+                next.Documents[row.Document.TaskId] = shared ? Invalidate(scoped, reason!.Value, observation.ObservedAt, source, reasonCode) : scoped;
             }
 
             if (observation.Document is { } document &&
                 (!before.TryGetValue(document.TaskId, out var current) || current.Document.ConfigRevision <= document.ConfigRevision))
             {
                 var row = ForDocument(next, document);
-                if (reason is { } invalidation) row = Invalidate(row, invalidation, observation.ObservedAt);
+                if (reason is { } invalidation) row = Invalidate(row, invalidation, observation.ObservedAt, source, reasonCode);
                 else if (observation.EditableConfirmedAt is { } confirmed && (row.ConfirmedAt is null || confirmed >= row.ConfirmedAt))
                     row = row with { State = TencentConnectionState.Connected, ConfirmedAt = confirmed, Reason = "Confirmed",
-                        DocumentName = CleanName(observation.DocumentName) ?? row.DocumentName };
+                        DocumentName = CleanName(observation.DocumentName) ?? row.DocumentName, Source = source, ReasonCode = reasonCode ?? "Confirmed" };
                 if (observation.Diagnostic is { } diagnostic)
                     row = row with { LastDiagnostic = diagnostic, LastDiagnosticAt = observation.ObservedAt };
                 next.Documents[document.TaskId] = row;
@@ -215,12 +222,12 @@ public sealed class TencentConnectionSummaryStore
         }
         return snapshot.ProfileReason is { } reason
             ? Invalidate(new(document, snapshot.AccountId, snapshot.ProfileGeneration, TencentConnectionState.NotConnected,
-                LoginExpiresAt: snapshot.LoginExpiresAt), reason, snapshot.ProfileInvalidatedAt!.Value)
+                LoginExpiresAt: snapshot.LoginExpiresAt), reason, snapshot.ProfileInvalidatedAt!.Value, snapshot.ProfileSource, snapshot.ProfileReasonCode)
             : new(document, snapshot.AccountId, snapshot.ProfileGeneration, TencentConnectionState.NotConnected,
                 LoginExpiresAt: snapshot.LoginExpiresAt);
     }
 
-    private static TencentConnectionSummary Invalidate(TencentConnectionSummary row, TencentConnectionInvalidation reason, DateTimeOffset time) =>
+    private static TencentConnectionSummary Invalidate(TencentConnectionSummary row, TencentConnectionInvalidation reason, DateTimeOffset time, string? source = null, string? reasonCode = null) =>
         row with
         {
             State = reason switch
@@ -231,19 +238,33 @@ public sealed class TencentConnectionSummaryStore
                 _ => TencentConnectionState.NeedsLogin
             },
             ConfirmedAt = time,
-            Reason = reason.ToString()
+            Reason = reason.ToString(),
+            Source = CleanToken(source),
+            ReasonCode = CleanToken(reasonCode) ?? reason.ToString()
         };
 
     private static string? CleanName(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim()[..Math.Min(name.Trim().Length, 200)];
 
+    private static readonly Regex TokenPattern = new("^[A-Za-z0-9._-]{1,64}$", RegexOptions.Compiled);
+
+    internal static string? CleanToken(string? value)
+    {
+        var trimmed = value?.Trim();
+        return trimmed is { Length: > 0 } && TokenPattern.IsMatch(trimmed) ? trimmed : null;
+    }
+
+    private static bool IsValidToken(string? value) => value is null || TokenPattern.IsMatch(value);
+
     private static bool IsValid(Snapshot value) => value.Documents is not null &&
+        IsValidToken(value.ProfileSource) && IsValidToken(value.ProfileReasonCode) &&
         (value.ProfileReason is null || value.ProfileInvalidatedAt is not null &&
             value.ProfileReason is TencentConnectionInvalidation.LoginExpired or TencentConnectionInvalidation.LoginCleared or
                 TencentConnectionInvalidation.ProfileChanged or TencentConnectionInvalidation.AccountChanged) &&
         value.Documents.All(pair => pair.Value is { Document: { } document } row && document.TaskId == pair.Key &&
             document.ConfigRevision >= 0 && !string.IsNullOrEmpty(document.DocumentIdentity) &&
             TencentConnectionDocument.Normalize(document.DocumentIdentity) == document.DocumentIdentity &&
-            Enum.IsDefined(row.State) && (row.LastDiagnostic is null || Enum.IsDefined(row.LastDiagnostic.Value)));
+            Enum.IsDefined(row.State) && (row.LastDiagnostic is null || Enum.IsDefined(row.LastDiagnostic.Value)) &&
+            IsValidToken(row.Source) && IsValidToken(row.ReasonCode));
 
     internal static TencentConnectionEvent? FromWorker(JsonElement observation, TencentConnectionDocument? document, Guid? profileGeneration, DateTimeOffset now)
     {
@@ -275,6 +296,7 @@ public sealed class TencentConnectionSummaryStore
             TencentConnectionDocument.Normalize(Text("documentIdentity")) == document.DocumentIdentity ? Time("editableConfirmedAt") : null;
         if (!authenticated && invalidation is null && diagnostic is null && profileGeneration is null) return null;
         return new(now, document, invalidation, diagnostic, profileGeneration, authenticated, account,
-            authenticated ? Time("loginExpiresAt") : null, confirmed, Text("documentName"));
+            authenticated ? Time("loginExpiresAt") : null, confirmed, Text("documentName"),
+            CleanToken(Text("source")), CleanToken(Text("reasonCode")));
     }
 }

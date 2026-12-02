@@ -285,15 +285,26 @@ async function recordControl(page, kind) {
   }
 }
 
+function isTencentLoginFrameUrl(rawUrl) {
+  try {
+    const url=new URL(rawUrl);
+    return url.protocol==='https:' && ['open.weixin.qq.com','open.work.weixin.qq.com','login.work.weixin.qq.com','ssl.ptlogin2.qq.com','xui.ptlogin2.qq.com'].includes(url.hostname);
+  } catch {return false;}
+}
+
 async function assertNoLogin(page) {
   if(!page || page.isClosed())return;
   for(let attempt=0;;attempt++)try {
     for(const frame of page.frames()) {
       if(frame.parentFrame() && !await (await frame.frameElement()).isVisible())continue;
-      const login=await frame.locator('[role="dialog"]:visible,[aria-modal="true"]:visible,dialog:visible,[class*="modal" i]:visible,[class*="overlay" i]:visible,[class*="mask" i]:visible,[class*="login" i]:visible,[id*="login" i]:visible')
-        .filter({hasText:/请先登录|扫码|QQ\s*登录|微信\s*登录|登录/}).count();
-      const loginFrame=frame.parentFrame() && /login|qrcode|passport/i.test(frame.url()) && /登录|扫码/.test(await frame.locator('body').innerText().catch(()=>''));
-      if(login || loginFrame) {const error=Error('请重新扫码登录，然后重新测试控件或检查填报位置。');error.code='LoginRequired';throw error;}
+      const login=await frame.locator('.login-modal:visible').count();
+      const loginFrame=Boolean(frame.parentFrame()) && isTencentLoginFrameUrl(frame.url());
+      if(login || loginFrame) {
+        const error=Error('请重新扫码登录，然后重新测试控件或检查填报位置。');
+        error.code='LoginRequired';
+        error.reasonCode='LoginDialogDetected';
+        throw error;
+      }
     }
     return;
   } catch(error) {

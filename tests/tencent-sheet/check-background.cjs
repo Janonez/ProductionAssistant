@@ -46,6 +46,21 @@ async function main(){
   await assert.rejects(dispatch({...request,operation:'background'}),e=>e.code==='WritePreflightUnconfirmed'&&e.phase==='check');
   assert.equal(calls.filter(call=>call[0]==='write').length,0,'unknown authentication never reaches writing');
   authAllowed=true;calls=[];
+  const observed=[];
+  const originalEnsure=TencentDocsBrowser.prototype.open;
+  TencentDocsBrowser.prototype.open=async function(_,headless){
+    calls.push(['open',headless]);
+    this.authentication={
+      snapshot:()=>({authentication:'required',authenticationSource:'server',authenticationStale:false,authenticationReason:'server-requires-login'}),
+      waitForServerResult:async()=>({authentication:'required',authenticationSource:'server',authenticationStale:false,authenticationReason:'server-requires-login'}),
+      verify:async()=>({authentication:'required',authenticationSource:'server',authenticationStale:false,authenticationReason:'server-requires-login'}),
+    };
+  };
+  await assert.rejects(dispatch({...request,operation:'background'},event=>observed.push(event)),e=>e.code==='LoginRequired'&&e.phase==='check');
+  assert.equal(calls.filter(call=>call[0]==='inspect').length,0,'unauthenticated background must stop before client.inspect');
+  assert.deepEqual(observed[0],{invalidation:'LoginExpired',source:'background',reasonCode:'server-requires-login'});
+  TencentDocsBrowser.prototype.open=originalEnsure;
+  calls=[];
   await dispatch({...request,operation:'sessionOpen'});
   assert.deepEqual(calls,[['open',false]]);
   await dispatch({operation:'sessionClose'});

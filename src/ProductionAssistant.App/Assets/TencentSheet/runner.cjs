@@ -16,15 +16,30 @@ let siteValidation=null;
 let sheetValidation=null;
 let siteTestCell=null;
 const signature=(config,plan,jobId)=>JSON.stringify({config,plan,jobId});
-async function verifyWrite(config,plan,observe) {
+async function verifyWrite(config,plan,observe,source='write') {
   const permissionTargets=plan.rows.map(row=>({sheetName:plan.sheet,address:row.address}));
   const result=await session.run('sessionVerify',{...config,permissionTargets});
-  observe(await session.connectionObservation(result,'sessionVerify'));
+  observe(await session.connectionObservation(result,source));
   if(result.authentication!=='authenticated'||result.authenticationSource!=='server'||result.authenticationStale||
     result.documentAccess!=='allowed'||result.editPermission!=='editable'||!result.documentIdentity)
     throw Object.assign(Error('填写前未能确认当前认证、目标表格及编辑权限，本次未开始填写。'),{code:'WritePreflightUnconfirmed',phase:'check'});
   const denied=result.permissionCheck?.targets.find(target=>target.eligibility==='denied');
   if(denied)throw Object.assign(Error('当前账号无权填写 '+plan.sheet+' · '+denied.address+'，本次未开始填写。'),{code:'WriteTargetAccessDenied',phase:'check'});
+}
+async function ensureAuthenticated(config,source,observe) {
+  const auth=browser.authentication;
+  if(!auth)return;
+  const maxWaitMs=Math.min(4000,(config.timeout||15)*1000);
+  let state=await auth.waitForServerResult?.(maxWaitMs)??auth.snapshot();
+  if(state.authentication==='unknown'&&auth.verify)state=await auth.verify();
+  if(state.authentication==='required'&&state.authenticationSource==='server'&&!state.authenticationStale) {
+    observe({invalidation:'LoginExpired',source,reasonCode:state.authenticationReason||'server-requires-login'});
+    throw Object.assign(Error('当前登录已失效，请重新扫码登录。'),{code:'LoginRequired',reasonCode:state.authenticationReason||'server-requires-login',phase:'check'});
+  }
+  if(state.authentication==='unknown') {
+    const diagnostic=state.authenticationReason==='timeout'?'Timeout':state.authenticationReason==='network-error'?'NetworkError':'PageIncomplete';
+    observe({diagnostic,source,reasonCode:state.authenticationReason||'AuthenticationUnknown'});
+  }
 }
 function normalize(raw={}) {
   const config=core.validate(raw);
@@ -92,25 +107,33 @@ async function teach(request,config) {
   }
   throw Error('不支持的示范步骤');
 }
-async function writeFailureObservation(error,config) {
-  if(error.code==='LoginRequired'||error.connectionInvalidation==='LoginExpired')return {invalidation:'LoginExpired'};
+async function writeFailureObservation(error,config,source) {
+  const tag=reasonCode=>({...(source?{source}:{}),...(reasonCode?{reasonCode}:{})});
+  const auth=browser.authentication?.snapshot?.();
+  if(auth?.authentication==='required'&&auth.authenticationSource==='server'&&!auth.authenticationStale)
+    return {invalidation:'LoginExpired',...tag(auth.authenticationReason||'server-requires-login')};
+  if(error.code==='LoginRequired'||error.connectionInvalidation==='LoginExpired')
+    return {invalidation:'LoginExpired',...tag(error.reasonCode||'LoginDialogDetected')};
+  const authenticated=auth?.authentication==='authenticated'&&auth.authenticationSource==='server'&&!auth.authenticationStale;
   const page=browser.page;
   try {
     const url=new URL(page?.url());
-    if(['open.weixin.qq.com','open.work.weixin.qq.com','login.work.weixin.qq.com'].includes(url.hostname)||
-        url.hostname==='docs.qq.com'&&/^\/(?:login|passport)(?:\/|$)/i.test(url.pathname))return {invalidation:'LoginExpired'};
     if(url.origin+url.pathname.replace(/\/$/,'')===new URL(config.documentUrl).origin+new URL(config.documentUrl).pathname.replace(/\/$/,'')) {
       for(const frame of page.frames()) {
         if(frame.url()!==page.url())continue;
         if(await frame.locator('[role="alert"]:visible,.permission-tips:visible,.permission-denied:visible')
-          .filter({hasText:/无权访问|没有访问权限|申请访问|无权限查看/}).count())return {invalidation:'AccessDenied'};
+          .filter({hasText:/无权访问|没有访问权限|申请访问|无权限查看/}).count()) {
+          return authenticated
+            ? {invalidation:'AccessDenied',...tag('AccessDenied')}
+            : {diagnostic:'PageIncomplete',...tag('AuthenticationUnknown')};
+        }
       }
     }
   } catch { /* A lost page is an incomplete observation. */ }
-  if(/ERR_.*TIMED_OUT|timeout|timed out|超时/i.test(error.message))return {diagnostic:'Timeout'};
-  if(/net::ERR_/.test(error.message))return {diagnostic:'NetworkError'};
+  if(/ERR_.*TIMED_OUT|timeout|timed out|超时/i.test(error.message))return {diagnostic:'Timeout',...tag('Timeout')};
+  if(/net::ERR_/.test(error.message))return {diagnostic:'NetworkError',...tag('NetworkError')};
   if(['ControlUnavailable','AnchorContentPending','SessionClosed'].includes(error.code))
-    return {diagnostic:error.code==='SessionClosed'?'Cancelled':'PageIncomplete'};
+    return {diagnostic:error.code==='SessionClosed'?'Cancelled':'PageIncomplete',...tag(error.code)};
   return null;
 }
 async function dispatch(request,observe=()=>{}) {
@@ -201,9 +224,10 @@ async function dispatch(request,observe=()=>{}) {
         for(let attempt=1;;attempt++) {
           try {
             await browser.open(config,true);
+            await ensureAuthenticated(config,'background',observe);
             inspection=await client.inspect(config,plan);
             if(!inspection.prewriteVerified||inspection.conflict)throw Error('后台检查未通过或目标格已有内容，本次未填写。');
-            await verifyWrite(config,plan,observe);
+            await verifyWrite(config,plan,observe,'background');
             break;
           } catch(error) {
             const transient=error.code==='AnchorContentPending' || (error.code==='ControlUnavailable'&&!error.ambiguous) || /net::ERR_(?:CONNECTION_RESET|CONNECTION_TIMED_OUT|NETWORK_CHANGED)/.test(error.message);
@@ -215,15 +239,18 @@ async function dispatch(request,observe=()=>{}) {
       // Never include write() in the retry scope, even when its first check fails.
       return await client.write(config,plan,inspection);
     } catch(error) {
-      observe(await writeFailureObservation(error,config));
+      observe(await writeFailureObservation(error,config,'background'));
       throw error;
     } finally {await browser.close();}
   }
   if(operation==='inspect') {
     confirmation=null;
     let inspection;
-    try {inspection=await readRetry(()=>client.inspect(config,plan));}
-    catch(error) {observe(await writeFailureObservation(error,config));throw error;}
+    try {
+      await ensureAuthenticated(config,'inspect',observe);
+      inspection=await readRetry(()=>client.inspect(config,plan));
+    }
+    catch(error) {observe(await writeFailureObservation(error,config,'inspect'));throw error;}
     const token=inspection.prewriteVerified?crypto.randomUUID():null;
     if(token)confirmation={token,signature:signature(config,plan,request.jobId),expires:Date.now()+120000,inspection};
     return {...inspection,date:plan.date,token,message:inspection.conflict?'目标格已有内容，请检查；不会覆盖。':'位置与空值检查通过，请确认本次数据后填报。'};
@@ -231,9 +258,9 @@ async function dispatch(request,observe=()=>{}) {
   if(operation==='write') {
     const saved=confirmation;confirmation=null;
     if(!saved||saved.token!==request.token||saved.expires<Date.now()||saved.signature!==signature(config,plan,request.jobId))throw Error('预览已失效，请重新检查本次数据。');
-    await verifyWrite(config,plan,observe);
+    await verifyWrite(config,plan,observe,'write');
     try {return await client.write(config,plan,saved.inspection);}
-    catch(error) {observe(await writeFailureObservation(error,config));throw error;}
+    catch(error) {observe(await writeFailureObservation(error,config,'write'));throw error;}
   }
   throw Error('不支持的填报操作。');
 }

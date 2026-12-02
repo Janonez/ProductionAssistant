@@ -41,20 +41,27 @@ async function unitChecks() {
   assert.equal((await session.run('sessionClear',config)).code,'ClearConfirmationRequired');
   assert.equal((await session.run('sessionClear',{...config,confirmClear:true})).code,'ClearScopeUnverified');assert.ok(browser.context,'unsafe clearing never closes or deletes profile data');
   browser.open=async()=>{opens++;};
-  auth={authentication:'required',authenticationSource:'server',authenticationStale:false,authenticationPreviouslyConfirmed:true};
+  let waitedServerResult=0;
+  browser.authentication={
+    snapshot:()=>auth,verify:async()=>auth,
+    waitForServerResult:async()=>{waitedServerResult++;return auth;},
+    connectionMetadata:async()=>({accountId:'a'.repeat(64),loginExpiresAt:null}),
+  };
+  auth={authentication:'required',authenticationSource:'server',authenticationStale:false,authenticationPreviouslyConfirmed:true,authenticationReason:'server-requires-login'};
   const openedExpired=await session.run('sessionOpen',config);
+  assert.equal(waitedServerResult,1,'sessionOpen waits for server user_info result instead of fixed delay');
   assert.equal(openedExpired.state,'login-required');
-  assert.deepEqual(await session.connectionObservation(openedExpired,'sessionOpen'),{invalidation:'LoginExpired'});
-  auth={authentication:'unknown'};
-  const originalUrl=browser.page.url;
-  browser.page.url=()=>'https://open.work.weixin.qq.com/wwopen/sso/qrConnect';
-  const openedRedirected=await session.run('sessionOpen',config);
-  assert.equal(openedRedirected.state,'login-required');assert.equal(openedRedirected.code,'LoginRedirected');
-  assert.deepEqual(await session.connectionObservation(openedRedirected,'sessionOpen'),{invalidation:'LoginExpired'});
-  const statusRedirected=await session.run('sessionStatus',config);
-  assert.equal(statusRedirected.state,'login-required');assert.equal(statusRedirected.code,'LoginRedirected');
-  assert.deepEqual(await session.connectionObservation(statusRedirected,'sessionStatus'),{invalidation:'LoginExpired'});
-  browser.page.url=originalUrl;
+  assert.deepEqual(await session.connectionObservation(openedExpired,'sessionOpen'),{invalidation:'LoginExpired',source:'sessionOpen',reasonCode:'server-requires-login'});
+  // Authentication unknown + read-only / denied UI must never emit ReadOnly or AccessDenied; diagnostic only.
+  const unknownReadOnly=await session.connectionObservation({authentication:'unknown',authenticationSource:null,authenticationReason:'timeout',documentAccess:'allowed',editPermission:'read-only'},'inspect');
+  assert.equal(unknownReadOnly.invalidation,undefined,'unknown authentication must not accept ReadOnly');
+  assert.deepEqual(unknownReadOnly,{diagnostic:'PageIncomplete',source:'inspect',reasonCode:'timeout'});
+  const unknownDenied=await session.connectionObservation({authentication:'unknown',authenticationSource:null,authenticationReason:'network-error',documentAccess:'denied',editPermission:'unknown'},'inspect');
+  assert.equal(unknownDenied.invalidation,undefined,'unknown authentication must not accept AccessDenied');
+  assert.deepEqual(unknownDenied,{diagnostic:'PageIncomplete',source:'inspect',reasonCode:'network-error'});
+  // Confirmed authenticated + read-only UI emits ReadOnly with source and reasonCode.
+  const confirmedReadOnly=await session.connectionObservation({authentication:'authenticated',authenticationSource:'server',authenticationStale:false,documentAccess:'allowed',editPermission:'read-only'},'sessionVerify');
+  assert.equal(confirmedReadOnly.invalidation,'ReadOnly');assert.equal(confirmedReadOnly.source,'sessionVerify');assert.equal(confirmedReadOnly.reasonCode,'ReadOnly');
   browser.open=async()=>{throw Object.assign(Error('private diagnostic'),{code:'ProfileBusy'});};
   const busy=await session.run('sessionOpen',config);assert.equal(busy.code,'ProfileBusy');assert.ok(!JSON.stringify(busy).includes('private'));
   assert.deepEqual(await session.run('sessionClose'),closed());assert.equal((await session.run('sessionStatus',config)).state,'closed');
