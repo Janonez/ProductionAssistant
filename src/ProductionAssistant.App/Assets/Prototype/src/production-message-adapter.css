@@ -156,61 +156,6 @@
   font-size: var(--font-supporting);
 }
 
-.desktop-shell-content:has(.production-message-content) {
-  overflow: hidden;
-}
-
-.desktop-shell-content .production-message-content,
-.desktop-shell-content .production-message-content > .app-shell,
-.production-message-content > .app-shell > .main-content {
-  height: calc(100vh - 48px);
-  min-height: 0;
-  overflow: hidden;
-}
-
-.production-message-content > .app-shell > .main-content {
-  display: flex;
-  flex-direction: column;
-}
-
-.production-message-content .content-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  flex: none;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 28px 0 22px;
-  background: var(--bg-page);
-}
-
-.production-message-content .production-message-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-}
-
-.production-message-content:has(.daily-weld-page) .template-config-button {
-  height: 44px;
-  width: 44px;
-  padding: 0;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  background: var(--input-bg);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--font-control);
-  font-weight: var(--fw-regular);
-  box-shadow: none;
-  opacity: 1;
-  cursor: pointer;
-}
-
 /* Shared application type scale. Keep Demo structure intact; normalize only typography. */
 .production-message-demo .content-header h1 { font-size: var(--font-page-title); font-weight: var(--fw-semibold); }
 .production-message-demo .content-header p,
@@ -247,9 +192,6 @@
 /* Keep the approved page on the same application-wide font stack. */
 .production-message-demo, body:has(.production-message-demo) { font-family: var(--font-ui); }
 
-.production-message-content:has(.daily-weld-page) .template-config-button svg { width: 18px; height: 18px; }
-.production-message-content:has(.daily-weld-page) .template-config-button:hover:not(:disabled) { background: var(--surface-muted); }
-.production-message-content:has(.daily-weld-page) .template-config-button:disabled { opacity: .5; cursor: default; }
 
 /* ===== 视觉对齐修正 ===== */
 
@@ -367,3 +309,8 @@
   --text-primary: #292524;
   --text-secondary: #57534e;
 }
+
+.production-message-demo .pm-dialog-actions button{min-height:44px;padding:0 16px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);corner-shape:squircle;background:var(--bg-card);color:var(--text-primary);font-size:var(--font-control);cursor:pointer}
+.production-message-demo .pm-dialog-actions .primary-button{border-color:var(--brand);background:var(--brand);color:var(--bg-card);font-weight:var(--fw-semibold)}
+.production-message-demo .pm-dialog-actions .primary-button:hover:not(:disabled){border-color:var(--brand-hover);background:var(--brand-hover);color:var(--bg-card)}
+.production-message-demo .pm-dialog-actions button:disabled{cursor:not-allowed;opacity:.55}

@@ -26,7 +26,7 @@ beforeEach(async () => {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
-  await act(async () => root.render(<ThemeProvider><AppLayout route="production-message" navigate={navigate} openSettings={() => {}}><textarea aria-label="业务编辑器" /></AppLayout></ThemeProvider>))
+  await act(async () => root.render(<ThemeProvider><AppLayout route="production-message" layout="shell" navigate={navigate} openSettings={() => {}}><textarea aria-label="业务编辑器" /></AppLayout></ThemeProvider>))
 })
 afterEach(async () => {
   await act(async () => root.unmount())

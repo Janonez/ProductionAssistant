@@ -14,6 +14,21 @@ export type Route = RouteKey | `${typeof LEGACY_NAVIGATION_PREFIX}${string}`
 export const DEFAULT_ROUTE = ROUTES.productionMessage
 
 export type AutomationTaskFilter = '' | 'daily_report' | 'notion_fill' | 'tencent_sheet_fill'
+export type RouteLayout = 'shell' | 'framed' | 'legacy'
+const ROUTE_LAYOUTS: Partial<Record<RouteKey, RouteLayout>> = {
+  [ROUTES.productionMessage]: 'shell',
+  [ROUTES.dailyWeld]: 'shell',
+}
+const TASK_LAYOUTS: Partial<Record<Exclude<AutomationTaskFilter, ''>, RouteLayout>> = {
+  tencent_sheet_fill: 'framed',
+}
+
+export function resolveRouteLayout(route: string, taskType: AutomationTaskFilter | null = ''): RouteLayout {
+  if (taskType === null || !isRouteKey(route)) return 'legacy'
+  const taskLayout = route === ROUTES.dailyReport && taskType ? TASK_LAYOUTS[taskType] : undefined
+  return taskLayout ?? ROUTE_LAYOUTS[route] ?? 'legacy'
+}
+
 type NavigationEntry = { name: string; route?: RouteKey; taskType?: Exclude<AutomationTaskFilter, ''> }
 const TASK_NAVIGATION = {
   daily_report: { name: '生产日报', route: ROUTES.dailyReport, taskType: 'daily_report' },

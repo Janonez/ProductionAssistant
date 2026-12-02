@@ -14,6 +14,7 @@ internal sealed class StdioHost : IBridgeHost
         "production.getBindings",
         "weld.getState",
         "weld.generate",
+        "weld.check",
         "database.getState",
         "database.getSchema",
         "database.inspect",

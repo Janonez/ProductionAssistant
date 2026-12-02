@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { PageContainer } from './PageContainer'
 
-export function PageShell({ children }: { children: ReactNode }) {
+export function PageShell({ children, ...props }: ComponentProps<'main'>) {
   return (
-    <main>
+    <main {...props}>
       <PageContainer fluid className="mx-auto w-full min-w-0 max-w-7xl space-y-6 bg-background px-4 py-6 sm:px-6">
         {children}
       </PageContainer>

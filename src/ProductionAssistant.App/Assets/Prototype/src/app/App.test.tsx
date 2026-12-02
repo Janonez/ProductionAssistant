@@ -459,7 +459,11 @@ describe('shared operation sidebar', () => {
     await act(async () => { root.render(<App />) })
     await act(async () => { await vi.dynamicImportSettled() })
 
-    expect(container.querySelector('.pa-legacy-content.production-message-content h1')?.textContent).toBe('每日焊接数据模拟')
+    const weldRoute = container.querySelector('[data-page-route="daily-weld"]')
+    expect(weldRoute?.querySelector('h1')?.textContent).toBe('每日焊接数据模拟')
+    expect(weldRoute?.matches('.pa-legacy-content')).toBe(false)
+    expect(weldRoute?.querySelector('.production-message-demo')).toBeNull()
+    expect(weldRoute?.parentElement?.classList.contains('p-0')).toBe(true)
     expect(container.querySelector('[aria-current="page"]')?.textContent).toContain('每日焊接')
 
     await act(async () => { root.unmount() })

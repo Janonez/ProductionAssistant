@@ -2,8 +2,6 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { App } from './App'
-import '../features/group-submission/GroupSubmissionPage'
-import { settleModuleImports } from '../test-utils/settle-module-imports'
 
 const { invoke, notifyReady, service } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady: vi.fn(), service: { state: 'Ready' } }))
 vi.mock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: () => service, subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
@@ -36,8 +34,8 @@ it.each([
   const calls = (operation: string) => invoke.mock.calls.filter(([name]) => name === operation).length
   const navigate = (query: string) => act(async () => { history.pushState({}, '', query); window.dispatchEvent(new PopStateEvent('popstate')) })
   try {
-    await act(async () => root.render(<App />)); await settleModuleImports()
-    await clickTab('设置'); await settleModuleImports()
+    await act(async () => root.render(<App />))
+    await clickTab('设置')
     const settings = container.querySelector('[aria-label="集团填报设置"]')!
     expect(settings).not.toBeNull()
     const connection = settings.querySelector('[aria-label="文档连接"]')!
@@ -86,4 +84,47 @@ it('reports renderer readiness while local service initialization still gates bu
     expect(container.textContent).not.toContain('正在初始化本地服务')
     expect(container.querySelector('.skeleton-block, [data-slot=skeleton]')).toBeNull()
   } finally { await act(async () => root.unmount()); container.remove(); service.state = 'Ready'; vi.unstubAllGlobals() }
+})
+
+it('renders fixed content on the first commit for every sidebar destination while data is pending', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  service.state = 'Ready'
+  notifyReady.mockClear()
+  invoke.mockReset().mockImplementation(() => new Promise(() => {}))
+  const oldUrl = location.href
+  history.replaceState({}, '', '?loadId=static-routes')
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const destinations = [
+    ['每日焊接', 'daily-weld', '每日焊接数据模拟'],
+    ['数据浏览', 'database-viewer', '数据库查看'],
+    ['挂网计划', 'plan-pdf', '挂网计划导出'],
+    ['生产会资料', 'production-meeting', '生产会资料拆分'],
+    ['机加工统计', 'report-center', '文件统计汇总'],
+    ['生产日报', 'daily-report', '生产日报'],
+    ['原材料入库', 'daily-report', '原材料入库'],
+    ['集团填报', 'daily-report', '集团填报'],
+    ['任务清单', 'daily-report', '任务清单'],
+    ['生产消息', 'production-message', '生产消息入库'],
+  ] as const
+  try {
+    act(() => root.render(<App />))
+    expect(notifyReady).toHaveBeenCalledWith('production-message', 'static-routes')
+    expect(container.querySelector('[data-page-route="production-message"] h1')?.textContent).toBe('生产消息入库')
+    for (const [label, name, title] of destinations) {
+      const link = container.querySelector<HTMLButtonElement>(`.sidebar-nav button[aria-label="${label}"]`)!
+      act(() => link.click())
+      const route = container.querySelector(`[data-page-route="${name}"]`)!
+      expect(route?.querySelector('h1')?.textContent, label).toBe(title)
+      expect(route.querySelector('[aria-label="正在加载页面"], [data-slot="skeleton"]'), label).toBeNull()
+      expect(notifyReady).toHaveBeenLastCalledWith(name, 'static-routes')
+    }
+    expect(notifyReady.mock.calls.filter(([name]) => name === 'daily-weld')).toEqual([['daily-weld', 'static-routes']])
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    history.replaceState({}, '', oldUrl)
+    vi.unstubAllGlobals()
+  }
 })

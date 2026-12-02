@@ -14,7 +14,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     // Independent test expectations; never derive these from the production allowlist.
     internal static readonly string[] ExpectedAllowedOperations =
     [
-        "production.cancel", "production.parse", "production.check", "production.getBindings", "weld.getState", "weld.generate",
+        "production.cancel", "production.parse", "production.check", "production.getBindings", "weld.getState", "weld.generate", "weld.check",
         "database.getState", "database.getSchema", "database.inspect",
         "tencentSheet.get", "tencentSheet.runs", "tencentSheet.sources", "tencentSheet.schema", "tencentSheet.views",
         // T1-A migrates local document configuration; document writes remain blocked below.
@@ -41,7 +41,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         "tencentSheet.addField", "tencentSheet.backgroundTest", "tencentSheet.deleteField", "tencentSheet.fetch",
         "tencentSheet.inspect", "tencentSheet.recognize", "tencentSheet.teach", "tencentSheet.updateField", "tencentSheet.write",
         "tencentSite.captureCell", "tencentSite.open", "tencentSite.pick", "tencentSite.save", "tencentSite.test", "tencentSite.testSheet",
-        "weld.check", "weld.saveBinding", "weld.write"
+        "weld.saveBinding", "weld.write"
     ];
     internal static readonly string[] RetiredLoginOperations =
     [
