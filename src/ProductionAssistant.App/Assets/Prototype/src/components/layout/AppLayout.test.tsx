@@ -77,7 +77,11 @@ describe('transplanted shadcn application shell', () => {
       expect(breadcrumbItems()).toEqual([module.category, module.name])
       const content = container.querySelector('[data-page-route]')!
       expect(content.getAttribute('data-page-route')).toBe(module.route)
+      const isShell = module.route === 'production-message' || module.route === 'daily-weld'
+      expect(content.parentElement?.classList.contains('p-0')).toBe(isShell)
       if (module.taskType === 'tencent_sheet_fill') {
+        expect(content.parentElement?.classList.contains('px-4')).toBe(true)
+        expect(content.parentElement?.classList.contains('py-6')).toBe(true)
         expect(container.querySelector<HTMLDivElement>('.pa-page-scroll')!.style.scrollbarGutter).toBe('stable')
         expect(content.classList.contains('pa-legacy-content')).toBe(false)
         expect(content.hasAttribute('data-shadcn-surface')).toBe(true)
@@ -85,7 +89,7 @@ describe('transplanted shadcn application shell', () => {
         expect(content.querySelector('[aria-label="集团填报工作台"]')).not.toBeNull()
       } else {
         expect(container.querySelector<HTMLDivElement>('.pa-page-scroll')!.style.scrollbarGutter).toBe('')
-        expect(content.classList.contains('pa-legacy-content')).toBe(module.route !== routeTable.ROUTES.productionMessage)
+        expect(content.classList.contains('pa-legacy-content')).toBe(!isShell)
         expect(content.hasAttribute('data-shadcn-surface')).toBe(false)
       }
       expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
@@ -175,13 +179,13 @@ describe('transplanted shadcn application shell', () => {
     // Current entries all have groups; exercise this boundary with an existing route.
     const module = SIDEBAR_MODULES[0]
     vi.spyOn(routeTable, 'navigationModule').mockReturnValue({ ...module, category: '' })
-    await act(async () => root.render(<ThemeProvider><AppLayout route={module.route} navigate={vi.fn()} openSettings={vi.fn()}><h1>{module.name}</h1></AppLayout></ThemeProvider>))
+    await act(async () => root.render(<ThemeProvider><AppLayout route={module.route} taskType={module.taskType} layout={routeTable.resolveRouteLayout(module.route, module.taskType)} navigate={vi.fn()} openSettings={vi.fn()}><h1>{module.name}</h1></AppLayout></ThemeProvider>))
     expect(breadcrumbItems()).toEqual([module.name])
     expect(container.querySelector('[data-slot="breadcrumb-separator"]')).toBeNull()
     expect(container.querySelector('[data-slot="breadcrumb-page"]')?.textContent).toBe(module.name)
   })
   it('[breadcrumb] safely labels an unmatched shell route without guessing a business name', async () => {
-    await act(async () => root.render(<ThemeProvider><AppLayout route="unmatched-route" navigate={vi.fn()} openSettings={vi.fn()}><p>未匹配内容</p></AppLayout></ThemeProvider>))
+    await act(async () => root.render(<ThemeProvider><AppLayout route="unmatched-route" layout="legacy" navigate={vi.fn()} openSettings={vi.fn()}><p>未匹配内容</p></AppLayout></ThemeProvider>))
     expect(breadcrumbItems()).toEqual(['未知页面'])
     expect(container.querySelector('[data-slot="breadcrumb-separator"]')).toBeNull()
     expect(container.querySelector('[data-slot="breadcrumb-link"]')).toBeNull()

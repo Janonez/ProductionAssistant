@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as operationAvailability from '../../app/operationAvailability'
 import { DailyWeldPage } from './DailyWeldPage'
 
 const invoke = vi.fn()
@@ -9,6 +10,8 @@ vi.mock('../../bridge/index', () => ({ invoke: (...args: unknown[]) => invoke(..
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let container: HTMLDivElement
 let root: Root
+let weldState: typeof state
+let hasExistingData: boolean
 
 const state = {
   configured: true,
@@ -29,28 +32,45 @@ function generatedRows(month: string, total: number) {
 }
 
 beforeEach(() => {
+  weldState = state
+  hasExistingData = false
   invoke.mockReset()
   invoke.mockImplementation((operation: string, payload?: { month?: string; total?: string }) => {
-    if (operation === 'weld.getState') return Promise.resolve(state)
+    if (operation === 'weld.getState') return Promise.resolve(weldState)
     if (operation === 'weld.generate') return Promise.resolve(generatedRows(payload!.month!, Number(payload!.total)))
-    if (operation === 'weld.check') return Promise.resolve({ succeeded: true, message: '检查完成。', hasExistingData: false, items: [] })
+    if (operation === 'weld.check') return Promise.resolve({
+      succeeded: true, message: '检查完成。', hasExistingData,
+      items: [{ date: `${payload!.month}-01T00:00:00`, status: hasExistingData ? 'existing' : 'missing', existingQuantity: hasExistingData ? 4 : null }],
+    })
     if (operation === 'weld.write') return Promise.resolve({ succeeded: true, message: '已写入 Teable。' })
-    return Promise.resolve({})
+    throw new Error(`Unexpected operation: ${operation}`)
   })
 })
 
-afterEach(() => {
-  act(() => root?.unmount())
-  document.querySelectorAll('.date-picker-popover').forEach(element => element.remove())
+afterEach(async () => {
+  await act(async () => root?.unmount())
   container?.remove()
+  vi.restoreAllMocks()
 })
 
 async function renderPage() {
   container = document.createElement('div')
-  container.className = 'production-message-demo'
   document.body.append(container)
   root = createRoot(container)
   await act(async () => { root.render(<DailyWeldPage openSettings={() => undefined} />) })
+}
+
+function button(name: string, scope: ParentNode = container) {
+  return [...scope.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.trim() === name)!
+}
+
+function dialog(role: 'dialog' | 'alertdialog', name: string) {
+  return [...document.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find(item =>
+    document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent === name)
+}
+
+function progress() {
+  return container.querySelector('[role="status"][aria-label="焊接计划拆分进度"]')?.textContent
 }
 
 async function enterTotalAndGenerate(value: string) {
@@ -59,111 +79,155 @@ async function enterTotalAndGenerate(value: string) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(total, value)
     total.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  const next = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('拆分预览')) as HTMLButtonElement
-  await act(async () => next.click())
+  await act(async () => button('下一步：拆分预览').click())
+}
+
+function enableWriteForTest() {
+  const availability = operationAvailability.isOperationAvailable
+  vi.spyOn(operationAvailability, 'isOperationAvailable').mockImplementation(operation =>
+    operation === 'weld.write' || availability(operation))
 }
 
 describe('daily weld workflow', () => {
   it('shows the planning phase and uses tonnes', async () => {
     await renderPage()
-    expect(container.querySelector('[data-slot="badge"][role="status"][aria-label="焊接计划拆分进度"]')?.textContent).toBe('第 1 步 · 录入计划')
-    expect(container.textContent).toContain('计划焊接总量吨')
+    expect(progress()).toBe('第 1 步 · 录入计划')
+    const label = [...container.querySelectorAll('label')].find(item => item.textContent === '计划焊接总量')
+    expect(label?.control?.getAttribute('aria-label')).toBe('计划焊接总量')
+    expect(label?.control?.closest('[role="group"]')?.textContent).toBe('吨')
     expect(container.textContent).not.toContain('米')
     expect(invoke).toHaveBeenCalledWith('weld.getState')
   })
 
-  it('keeps the single business database binding inside the floating settings panel', async () => {
+  it('keeps a single business database binding in the settings dialog and blocks saving', async () => {
     await renderPage()
-    const settings = [...container.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === '焊接设置') as HTMLButtonElement
-    await act(async () => settings.click())
-    const dialog = container.querySelector('.weld-settings-dialog')
-    expect(dialog?.getAttribute('aria-modal')).toBe('true')
-    expect(dialog?.textContent).toContain('焊接业务')
-    expect(dialog?.textContent).toContain('业务板块')
-    expect(dialog?.textContent).toContain('主写入数据库')
-    expect(dialog?.textContent).toContain('汇总数据库由系统在写入时自动维护')
-    expect(dialog?.querySelectorAll('[aria-label="焊接业务主写入数据库"]')).toHaveLength(1)
-    expect(dialog?.querySelectorAll('[aria-label="焊接业务板块"]')).toHaveLength(1)
+    await act(async () => button('焊接设置').click())
+    const settings = dialog('dialog', '焊接设置')!
+    expect(settings.getAttribute('aria-modal')).toBe('true')
+    expect(settings.textContent).toContain('焊接业务')
+    expect(settings.textContent).toContain('业务板块')
+    expect(settings.textContent).toContain('主写入数据库')
+    expect(settings.textContent).toContain('汇总数据库由系统在写入时自动维护')
+    expect(settings.querySelectorAll('[role="combobox"][aria-label="焊接业务主写入数据库"]')).toHaveLength(1)
+    expect(settings.querySelectorAll('[role="combobox"][aria-label="焊接业务板块"]')).toHaveLength(1)
+    const save = button('保存绑定', settings)
+    expect(save.disabled).toBe(true)
+    expect(settings.textContent).toContain('当前版本尚未开放保存绑定。')
+    await act(async () => save.click())
+    expect(invoke.mock.calls.some(call => call[0] === 'weld.saveBinding')).toBe(false)
   })
 
   it('hides the business level for a flat local database provider', async () => {
-    invoke.mockImplementation((operation: string) => operation === 'weld.getState' ? Promise.resolve({
-      configured: true,
+    weldState = {
+      ...state,
       binding: { bound: false, name: '', path: '' },
       usesBusinessSections: false,
       businessSections: [],
       sources: [{ id: 'local', name: '本地焊接表', path: '本地焊接表', businessSection: '' }],
       selected: '',
-    }) : Promise.resolve({}))
+    }
     await renderPage()
-    const settings = [...container.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === '焊接设置') as HTMLButtonElement
-    await act(async () => settings.click())
-
-    expect(container.querySelector('[aria-label="焊接业务板块"]')).toBeNull()
-    expect(container.querySelector('[aria-label="焊接业务主写入数据库"]')).toBeTruthy()
+    await act(async () => button('焊接设置').click())
+    const settings = dialog('dialog', '焊接设置')!
+    expect(settings.querySelector('[role="combobox"][aria-label="焊接业务板块"]')).toBeNull()
+    expect(settings.querySelector('[role="combobox"][aria-label="焊接业务主写入数据库"]')).toBeTruthy()
   })
 
   it('asks the host service to generate an editable monthly preview', async () => {
     await renderPage()
-    const monthTrigger = container.querySelector('.date-picker-trigger') as HTMLButtonElement
-    expect(monthTrigger.getAttribute('aria-labelledby')).toBeTruthy()
+    const monthFields = [...container.querySelectorAll('[role="group"][aria-labelledby]')].find(group =>
+      document.getElementById(group.getAttribute('aria-labelledby') ?? '')?.textContent === '计划月份')
+    expect(monthFields).toBeDefined()
+    expect(container.querySelector('fieldset, legend')).toBeNull()
+    expect(monthFields?.closest('[data-shadcn-surface]')).not.toBeNull()
+    const labels = [...(monthFields?.querySelectorAll('label') ?? [])]
+    expect(labels.map(label => label.textContent)).toEqual(['年份', '月份'])
+    expect(labels.map(label => label.control?.getAttribute('role'))).toEqual(['combobox', 'combobox'])
     await enterTotalAndGenerate('16')
-    const month = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
+    const now = new Date()
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
     expect(invoke).toHaveBeenCalledWith('weld.generate', { month, total: '16' })
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate())
+    expect(container.querySelector('[data-slot="table"]')?.closest('[data-shadcn-surface]')).not.toBeNull()
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate())
+    expect(container.querySelector<HTMLInputElement>(`input[aria-label="${month}-01 计划量"]`)?.disabled).toBe(false)
     expect(container.textContent).toContain('拆分合计 16 吨')
-    expect(container.querySelector('[data-slot="badge"][aria-label="焊接计划拆分进度"]')?.textContent).toBe('第 2 步 · 拆分预览')
+    expect(progress()).toBe('第 2 步 · 拆分预览')
   })
 
-  it('checks and writes the complete month to Notion', async () => {
+  it.each([false, true])('shows the completed check with existing data = %s without writing', async existingData => {
+    hasExistingData = existingData
     await renderPage()
     await enterTotalAndGenerate('16')
-    const writeButton = [...container.querySelectorAll('button')].find(button => button.textContent === '确认并写入数据库') as HTMLButtonElement
-    await act(async () => writeButton.click())
-    expect(invoke.mock.calls.map(call => call[0])).toContain('weld.check')
-    expect(invoke.mock.calls.map(call => call[0])).toContain('weld.write')
+    await act(async () => button('检查数据库').click())
+    const request = invoke.mock.calls.find(call => call[0] === 'weld.check')?.[1]
+    expect(request.rows).toHaveLength(generatedRows(request.month, 16).length)
+    expect(request.total).toBe('16')
+    expect(request.rows[0]).toEqual({ date: `${request.month}-01`, qty: '1' })
+    expect(container.textContent).toContain('检查完成')
+    expect(container.textContent).toContain(existingData ? '目标月份已有产量。' : '目标月份暂无产量。')
+    expect(container.textContent).toContain(existingData ? '4 吨' : '缺少记录')
+    expect(container.textContent).toContain('当前版本尚未开放写入数据库。')
+    const write = button('写入数据库')
+    expect(write.disabled).toBe(true)
+    await act(async () => write.click())
+    expect(invoke.mock.calls.some(call => call[0] === 'weld.write')).toBe(false)
+    expect(dialog('alertdialog', '确认覆盖已有产量')).toBeUndefined()
+    expect(progress()).toBe('第 2 步 · 拆分预览')
+    expect(container.textContent).not.toContain('入库完成')
+  })
+
+  it('writes the complete month only after a separate action when writing is enabled', async () => {
+    enableWriteForTest()
+    await renderPage()
+    await enterTotalAndGenerate('16')
+    expect(button('写入数据库').disabled).toBe(true)
+    await act(async () => button('检查数据库').click())
+    expect(invoke.mock.calls.some(call => call[0] === 'weld.write')).toBe(false)
+    await act(async () => button('写入数据库').click())
+    const operations = invoke.mock.calls.map(call => call[0])
+    expect(operations).toEqual(['weld.getState', 'weld.generate', 'weld.check', 'weld.write'])
+    expect(invoke.mock.calls[3][1]).toEqual({ ...invoke.mock.calls[2][1], overwriteExisting: false })
     expect(container.textContent).toContain('入库完成')
     expect(container.textContent).toContain('已写入 Teable。')
-    expect(container.querySelector('[data-slot="badge"][aria-label="焊接计划拆分进度"]')?.textContent).toBe('第 3 步 · 完成')
+    expect(progress()).toBe('第 3 步 · 完成')
   })
 
-  it('requires explicit confirmation before overwriting an existing month', async () => {
-    invoke.mockImplementation((operation: string, payload?: { month?: string; total?: string }) => {
-      if (operation === 'weld.getState') return Promise.resolve(state)
-      if (operation === 'weld.generate') return Promise.resolve(generatedRows(payload!.month!, Number(payload!.total)))
-      if (operation === 'weld.check') return Promise.resolve({ succeeded: true, message: '检查完成。', hasExistingData: true, items: [] })
-      if (operation === 'weld.write') return Promise.resolve({ succeeded: true, message: '覆盖完成。' })
-      return Promise.resolve({})
-    })
+  it('requires explicit confirmation and writes only once when overwriting an existing month', async () => {
+    enableWriteForTest()
+    hasExistingData = true
     await renderPage()
     await enterTotalAndGenerate('16')
-    const writeButton = [...container.querySelectorAll('button')].find(button => button.textContent === '确认并写入数据库') as HTMLButtonElement
-    await act(async () => writeButton.click())
-    expect(container.textContent).toContain('确认覆盖已有产量')
-    expect(invoke.mock.calls.map(call => call[0])).not.toContain('weld.write')
-    const confirm = [...container.querySelectorAll('button')].find(button => button.textContent === '确认覆盖并写入') as HTMLButtonElement
+    await act(async () => button('检查数据库').click())
+    expect(dialog('alertdialog', '确认覆盖已有产量')).toBeUndefined()
+    await act(async () => button('写入数据库').click())
+    const overwrite = dialog('alertdialog', '确认覆盖已有产量')!
+    expect(overwrite.textContent).toContain('确认覆盖已有产量')
+    expect(invoke.mock.calls.some(call => call[0] === 'weld.write')).toBe(false)
+    const confirm = button('确认覆盖并写入', overwrite)
     await act(async () => { confirm.click(); confirm.click() })
-    const writeCall = invoke.mock.calls.find(call => call[0] === 'weld.write')
-    expect(writeCall?.[1].overwriteExisting).toBe(true)
-    expect(invoke.mock.calls.filter(call => call[0] === 'weld.write')).toHaveLength(1)
+    const writes = invoke.mock.calls.filter(call => call[0] === 'weld.write')
+    expect(writes).toHaveLength(1)
+    expect(writes[0][1].overwriteExisting).toBe(true)
   })
 
-  it('keeps overwrite failures visible inside the active dialog', async () => {
-    invoke.mockImplementation((operation: string, payload?: { month?: string; total?: string }) => {
-      if (operation === 'weld.getState') return Promise.resolve(state)
-      if (operation === 'weld.generate') return Promise.resolve(generatedRows(payload!.month!, Number(payload!.total)))
-      if (operation === 'weld.check') return Promise.resolve({ succeeded: true, message: '检查完成。', hasExistingData: true, items: [] })
-      if (operation === 'weld.write') return Promise.reject(new Error('测试库写入失败'))
-      return Promise.resolve({})
-    })
+  it('keeps overwrite failures visible in the dialog and permits retry', async () => {
+    enableWriteForTest()
+    hasExistingData = true
+    const fallback = invoke.getMockImplementation()!
+    invoke.mockImplementation((...args) => args[0] === 'weld.write' && invoke.mock.calls.filter(call => call[0] === 'weld.write').length === 1
+      ? Promise.reject(new Error('测试库写入失败'))
+      : fallback(...args))
     await renderPage()
     await enterTotalAndGenerate('16')
-    const writeButton = [...container.querySelectorAll('button')].find(button => button.textContent === '确认并写入数据库') as HTMLButtonElement
-    await act(async () => writeButton.click())
-    const confirm = [...container.querySelectorAll('button')].find(button => button.textContent === '确认覆盖并写入') as HTMLButtonElement
-    await act(async () => confirm.click())
-    const dialog = container.querySelector('[role="alertdialog"]')
-    expect(dialog?.textContent).toContain('测试库写入失败')
-    expect(dialog).toBeTruthy()
+    await act(async () => button('检查数据库').click())
+    await act(async () => button('写入数据库').click())
+    const overwrite = dialog('alertdialog', '确认覆盖已有产量')!
+    await act(async () => button('确认覆盖并写入', overwrite).click())
+    expect(dialog('alertdialog', '确认覆盖已有产量')).toBe(overwrite)
+    expect(overwrite.querySelector('[role="alert"]')?.textContent).toContain('测试库写入失败')
+    await act(async () => button('确认覆盖并写入', overwrite).click())
+    expect(dialog('alertdialog', '确认覆盖已有产量')).toBeUndefined()
+    expect(invoke.mock.calls.filter(call => call[0] === 'weld.write')).toHaveLength(2)
+    expect(progress()).toBe('第 3 步 · 完成')
   })
 })

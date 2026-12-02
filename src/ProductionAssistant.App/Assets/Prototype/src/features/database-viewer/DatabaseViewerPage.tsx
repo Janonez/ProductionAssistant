@@ -9,10 +9,9 @@ import { ChoicePicker } from '../../components/ui/FormPickers'
 import DatePicker from '../../components/ui/DatePicker'
 import type { DatabaseSource as Source, DatabaseDataset as Dataset, DatabaseField as Field, DatabaseInspectResult as Result, DatabaseState, DatabaseSchema } from './types'
 
-const today = new Date().toISOString().slice(0, 10)
-
 export function DatabaseViewerPage() {
   const local = useLocalData()
+  const [today] = useState(() => new Date().toISOString().slice(0, 10))
   const [cached] = useState(() => local.peek<DatabaseState>('database.getState'))
   const [provider, setProvider] = useState(cached?.provider ?? '')
   const [usesBusinessSections, setUsesBusinessSections] = useState(cached?.usesBusinessSections ?? false)

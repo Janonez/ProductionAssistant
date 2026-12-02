@@ -2,7 +2,7 @@
 // Copyright (c) 2024 Sat Naing. MIT; see docs/third-party/shadcn-admin-LICENSE.txt.
 import type { ReactNode } from 'react'
 import { Settings2 } from 'lucide-react'
-import { ROUTES, navigationKey, navigationModule, type AutomationTaskFilter } from '../../routes/routeTable'
+import { navigationKey, navigationModule, type AutomationTaskFilter, type RouteLayout } from '../../routes/routeTable'
 import { SidebarInset, SidebarProvider } from '../ui/sidebar'
 import { Button } from '../ui/button'
 import { Breadcrumb, BreadcrumbList, BreadcrumbItem, BreadcrumbPage, BreadcrumbSeparator } from '../ui/breadcrumb'
@@ -17,7 +17,7 @@ export function hasNativeTitleBar(location: Pick<Location, 'protocol' | 'hostnam
 export function hasElectronTitleBar(location: Pick<Location, 'protocol' | 'hostname'>) {
   return location.protocol === 'pa:' && location.hostname === 'app'
 }
-export function AppLayout({ route, taskType = '', navigate, openSettings, children }: { route: string; taskType?: AutomationTaskFilter | null; navigate: (route: string) => void; openSettings: () => void; children: ReactNode }) {
+export function AppLayout({ route, taskType = '', layout, navigate, openSettings, children }: { route: string; taskType?: AutomationTaskFilter | null; layout: RouteLayout; navigate: (route: string) => void; openSettings: () => void; children: ReactNode }) {
   const { resolvedTheme } = useTheme()
   // Each host reserves its own native title-bar area; browser previews reserve none.
   const winui = hasNativeTitleBar(window.location)
@@ -43,8 +43,8 @@ export function AppLayout({ route, taskType = '', navigate, openSettings, childr
           <Button variant="ghost" size="icon" aria-label="打开设置" aria-haspopup="dialog" onClick={openSettings}><Settings2 /></Button>
         </div>
       </Header>
-      <div className="pa-page-scroll min-h-0 flex-1 overflow-auto" style={{ scrollbarGutter: route === ROUTES.dailyReport && taskType === 'tencent_sheet_fill' ? 'stable' : undefined }}>
-        <PageContainer fluid className={route === ROUTES.productionMessage ? "min-w-0 p-0" : "min-w-0"}>{children}</PageContainer>
+      <div className="pa-page-scroll min-h-0 flex-1 overflow-auto" style={{ scrollbarGutter: layout === 'framed' ? 'stable' : undefined }}>
+        <PageContainer fluid className={layout === 'shell' ? 'min-w-0 p-0' : 'min-w-0'}>{children}</PageContainer>
       </div>
     </SidebarInset>
   </SidebarProvider>

@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { routeFor, SIDEBAR_MODULES, NAVIGATION_PLAN, ROUTES, navigationKey, parseAutomationTaskFilter, type AutomationTaskFilter } from './routeTable'
+import { routeFor, SIDEBAR_MODULES, NAVIGATION_PLAN, ROUTES, navigationKey, parseAutomationTaskFilter, resolveRouteLayout, type AutomationTaskFilter } from './routeTable'
 import type { useHostRoute } from '../hooks/useHostRoute'
 
 describe('route table compatibility', () => {
@@ -10,6 +10,17 @@ describe('route table compatibility', () => {
     expect(parseAutomationTaskFilter(null)).toBe('')
     expect(parseAutomationTaskFilter('')).toBe('')
     for (const value of ['unknown', 'all', 'DAILY_REPORT', ' daily_report ', 'navigation:daily_report']) expect(parseAutomationTaskFilter(value)).toBeNull()
+  })
+
+  it('resolves shell, framed and legacy layout by route and task type', () => {
+    expect(resolveRouteLayout(ROUTES.productionMessage)).toBe('shell')
+    expect(resolveRouteLayout(ROUTES.dailyWeld)).toBe('shell')
+    expect(resolveRouteLayout(ROUTES.dailyReport, 'tencent_sheet_fill')).toBe('framed')
+    for (const taskType of ['', 'daily_report', 'notion_fill', null] as const) {
+      expect(resolveRouteLayout(ROUTES.dailyReport, taskType)).toBe('legacy')
+    }
+    expect(resolveRouteLayout(ROUTES.databaseViewer, 'tencent_sheet_fill')).toBe('legacy')
+    expect(resolveRouteLayout('navigation:planned')).toBe('legacy')
   })
 
   it('maps Metis entries to the original seven routes and real task types', () => {
