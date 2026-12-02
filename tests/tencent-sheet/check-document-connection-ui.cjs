@@ -5,11 +5,11 @@ const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:
 const root=path.resolve(__dirname,'../..'),dist=path.join(root,'src/ProductionAssistant.App/Assets/Prototype/dist');
 const output=path.join(root,'artifacts/document-connection-ui');
 const states={unconfigured:['','连接'],notConnected:['未连接','连接'],checking:['检测中…',null],connected:['已连接','打开文档'],restored:['已连接','打开文档'],notLoggedIn:['需要重新登录','扫码登录'],invalidLink:['不是表格链接','更换文档'],readOnly:['只读','打开文档'],accessDenied:['无编辑权限','重新检测']};
-function installFixture() {
+function installFixture(checkedAt) {
   const state=new URL(location.href).searchParams.get('fixture')||'notConnected';
   let receive;
   const config={documentUrl:state==='invalidLink'?'https://docs.qq.com/doc/fixture':'https://docs.qq.com/sheet/ui-fixture',fields:[],rules:{}};
-  const evidence={state:'authenticated',browserOpen:true,authentication:'authenticated',authenticationSource:'server',authenticationObservedAt:'2026-11-16T01:30:00Z',documentAccess:'allowed',editPermission:'editable',verifiedAt:'2026-11-16T01:30:00Z',documentCheckedAt:'2026-11-16T01:30:00Z',documentType:'spreadsheet',documentIdentity:'https://docs.qq.com/sheet/ui-fixture',targetDocumentUrl:config.documentUrl,documentName:'集团生产日报（隔离模拟名称）'.repeat(24),message:''};
+  const evidence={state:'authenticated',browserOpen:true,authentication:'authenticated',authenticationSource:'server',authenticationObservedAt:checkedAt,documentAccess:'allowed',editPermission:'editable',verifiedAt:checkedAt,documentCheckedAt:checkedAt,documentType:'spreadsheet',documentIdentity:'https://docs.qq.com/sheet/ui-fixture',targetDocumentUrl:config.documentUrl,documentName:'集团生产日报（隔离模拟名称）'.repeat(24),message:''};
   const storageKey='pa.submission.last-connection.ui-fixture';
   localStorage.removeItem(storageKey);
   if(state==='restored')localStorage.setItem(storageKey,JSON.stringify({revision:1,checkedAt:evidence.documentCheckedAt,documentName:evidence.documentName}));
@@ -75,7 +75,8 @@ async function main(){
       page=await browser.newPage();baseUrl='http://127.0.0.1:'+server.address().port+'/';
     }
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
-    await page.addInitScript(installFixture);
+    const fixtureCheckedAt=new Date(Date.now()-5*60*1000).toISOString();
+    await page.addInitScript(installFixture,fixtureCheckedAt);
     const measures=[];
     for(const theme of ['light','dark'])for(const width of [1400,960])for(const [state,[badge,primary]] of Object.entries(states)){
       if(app)await app.evaluate(({BrowserWindow},size)=>{const window=BrowserWindow.getAllWindows()[0];window.setContentSize(size.width,size.height);}, {width,height:width===960?600:860});
@@ -91,7 +92,7 @@ async function main(){
         assert.doesNotMatch(await item.innerText(),/未连接|检测中/);
         await page.waitForFunction(()=>typeof window.acknowledgeLegacyConnection==='function');
         const legacy=await page.evaluate(()=>JSON.parse(localStorage.getItem('pa.submission.last-connection.ui-fixture')));
-        assert.equal(legacy.checkedAt,'2026-11-16T01:30:00Z');
+        assert.equal(legacy.checkedAt,fixtureCheckedAt);
         await page.evaluate(()=>window.acknowledgeLegacyConnection());
       }
       await page.locator('#submission-settings-web [data-slot=item][data-connection-state="'+(state==='restored'?'connected':state)+'"]').waitFor();
@@ -109,7 +110,7 @@ async function main(){
         const connectedBadge=item.getByRole('status');
         assert.match(await connectedBadge.textContent(),/^已连接 · .+确认$/);
         assert.equal(await connectedBadge.getAttribute('title'),null);
-        const confirmedAt=await page.evaluate(()=>new Date('2026-11-16T01:30:00Z').toLocaleString('zh-CN'));
+        const confirmedAt=await page.evaluate(value=>new Date(value).toLocaleString('zh-CN'),fixtureCheckedAt);
         const tooltip=page.getByRole('tooltip',{name:confirmedAt,exact:true});
         await connectedBadge.hover();
         await tooltip.waitFor();

@@ -16,7 +16,7 @@ export type DocumentSessionEvidence = Omit<TencentSessionStatus, 'editPermission
 }
 
 export type ConnectionStatus = 'unconfigured' | 'loadingSummary' | 'summaryUnavailable' | 'notConnected' | 'checking' | 'connected' | 'notLoggedIn' | 'invalidLink' | 'readOnly' | 'accessDenied'
-export type DocumentConnectionState = { state: ConnectionStatus; documentName?: string; checkedAt?: string }
+export type DocumentConnectionState = { state: ConnectionStatus; documentName?: string; checkedAt?: string; loginExpiresAt?: string }
 export type ConnectionAction = 'connect' | 'readSummary' | 'check' | 'open' | 'login' | 'replace'
 const states: Record<ConnectionStatus, { label?: string; action?: ConnectionAction; button?: string; className?: string }> = {
   unconfigured: { action: 'connect', button: '连接' },

@@ -114,7 +114,7 @@ public sealed partial class OperationDispatcher
             "tencentSheet.getConnectionSummary" => GetTencentConnectionSummary(payload),
             "tencentSheet.importConnectionSummaries" => ImportTencentConnectionSummaries(payload),
             "tencentSheet.sessionStatus" => await ExecuteTencentSessionAsync("Status", payload, cancellationToken),
-            "tencentSheet.sessionOpen" => await AppServices.TencentSessions.ExecuteAsync("Open", ReadString(payload, "documentUrl"), cancellationToken),
+            "tencentSheet.sessionOpen" => await ExecuteTencentSessionAsync("Open", payload, cancellationToken),
             "tencentSheet.sessionVerify" => await ExecuteTencentSessionAsync("Verify", payload, cancellationToken),
             "tencentSheet.sessionClear" => await ExecuteTencentSessionAsync("Clear", payload, cancellationToken),
             "tencentSheet.sessionLoginBegin" => await ExecuteTencentSessionAsync("LoginBegin", payload, cancellationToken),

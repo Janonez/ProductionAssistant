@@ -6,6 +6,7 @@ type Summary = {
   state: keyof typeof displayState
   confirmedAt?: string | null
   documentName?: string | null
+  loginExpiresAt?: string | null
 }
 const displayState = {
   NotConnected: 'notConnected',
@@ -43,9 +44,24 @@ export function startConnectionMigration(): Promise<void> {
   return migration
 }
 
+export const CONNECTION_RECHECK_AGE_MS = 24 * 60 * 60 * 1000
+
+export function needsBackgroundCheck(connection: DocumentConnectionState, now = Date.now()) {
+  if (connection.state !== 'connected') return false
+  const expiresAt = Date.parse(connection.loginExpiresAt ?? '')
+  if (Number.isFinite(expiresAt) && now >= expiresAt) return true
+  const checkedAt = Date.parse(connection.checkedAt ?? '')
+  return !Number.isFinite(checkedAt) || now - checkedAt >= CONNECTION_RECHECK_AGE_MS
+}
+
 export async function readConnectionSummary(id: string, configRevision: number): Promise<DocumentConnectionState> {
   await startConnectionMigration().catch(() => {})
   const summary = await invoke<Summary>('tencentSheet.getConnectionSummary', { id })
   if (summary?.configRevision !== configRevision || !Object.hasOwn(displayState, summary.state)) throw new Error('连接摘要响应无效。')
-  return { state: displayState[summary.state], documentName: summary.documentName ?? undefined, checkedAt: summary.confirmedAt ?? undefined }
+  return {
+    state: displayState[summary.state],
+    documentName: summary.documentName ?? undefined,
+    checkedAt: summary.confirmedAt ?? undefined,
+    loginExpiresAt: summary.loginExpiresAt ?? undefined,
+  }
 }

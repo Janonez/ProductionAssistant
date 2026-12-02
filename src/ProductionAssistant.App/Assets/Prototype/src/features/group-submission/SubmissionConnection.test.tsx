@@ -12,8 +12,9 @@ vi.mock('../../bridge/index', () => ({ invoke }))
 const firstUrl = 'https://docs.qq.com/sheet/one', secondUrl = 'https://docs.qq.com/sheet/two'
 const closed: DocumentSessionEvidence = { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
 const connected: DocumentSessionEvidence = { state: 'authenticated', browserOpen: true, authentication: 'authenticated', authenticationSource: 'server', authenticationObservedAt: '2026-11-16T01:30:00Z', documentAccess: 'allowed', editPermission: 'editable', verifiedAt: '2026-11-16T01:30:00Z', documentCheckedAt: '2026-11-16T01:30:00Z', documentType: 'spreadsheet', documentIdentity: firstUrl, targetDocumentUrl: firstUrl, documentName: '集团日报', message: '' }
-const initialSummary = { state: 'NotConnected', configRevision: 8, confirmedAt: undefined as string | undefined, documentName: undefined as string | undefined }
-const connectedSummary = { ...initialSummary, state: 'Connected', confirmedAt: connected.documentCheckedAt!, documentName: '集团日报' }
+const recentCheckedAt = () => new Date().toISOString()
+const initialSummary = { state: 'NotConnected', configRevision: 8, confirmedAt: undefined as string | undefined, documentName: undefined as string | undefined, loginExpiresAt: undefined as string | undefined }
+const connectedSummary = () => ({ ...initialSummary, state: 'Connected', confirmedAt: recentCheckedAt(), documentName: '集团日报' })
 let summary: typeof initialSummary
 let root: Root, container: HTMLDivElement
 const ready = vi.fn(), active = vi.fn(), dirty = vi.fn()
@@ -83,7 +84,7 @@ it('disables empty and whitespace URLs, permits a valid URL and submits once via
 })
 
 it('reads the Sidecar summary and uses the returned name and confirmation age', async () => {
-  summary = connectedSummary
+  summary = connectedSummary()
   await mount()
   expect(invoke.mock.calls).toEqual([['tencentSheet.getConnectionSummary', { id: 'one' }]])
   expect(container.querySelector('[aria-label="文档名称"]')?.textContent).toBe('集团日报')
@@ -93,7 +94,7 @@ it('reads the Sidecar summary and uses the returned name and confirmation age', 
   expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionOpen', { id: 'one', documentUrl: firstUrl, configRevision: 8 }, 60000)
 })
 it('refreshes from Sidecar on remount and focus without probing Tencent', async () => {
-  summary = connectedSummary
+  summary = connectedSummary()
   await mount()
   await act(async () => root.unmount())
   root = createRoot(container)
@@ -106,7 +107,7 @@ it('refreshes from Sidecar on remount and focus without probing Tencent', async 
   expect(invoke.mock.calls.map(([operation]) => operation)).toEqual(['tencentSheet.getConnectionSummary', 'tencentSheet.getConnectionSummary'])
 })
 it('keeps editing available after temporary errors and shows explicit denial from Sidecar', async () => {
-  summary = connectedSummary
+  summary = connectedSummary()
   await mount()
   invoke.mockRejectedValueOnce(new Error('temporary'))
   await menu('重新检测')
@@ -117,7 +118,7 @@ it('keeps editing available after temporary errors and shows explicit denial fro
   expect(container.querySelector('[data-connection-state=accessDenied]')?.textContent).toContain('无编辑权限')
 })
 it.each([undefined, '', '   '])('uses 腾讯文档 if title retrieval returns %j', async documentName => {
-  summary = { ...connectedSummary, documentName }
+  summary = { ...connectedSummary(), documentName }
   await mount()
   expect(container.querySelector('[aria-label="文档名称"]')?.textContent).toBe('腾讯文档')
   expect(container.querySelector('[data-connection-state=connected]')).not.toBeNull()
@@ -160,7 +161,7 @@ it('keeps the complete URL in the keyboard-accessible Tooltip', async () => {
 it('offers the four ordered actions and copies the complete URL without changing connection state', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-  summary = connectedSummary; await mount(); await menu()
+  summary = connectedSummary(); await mount(); await menu()
   expect([...document.querySelectorAll('[role=menuitem]')].map(element => element.textContent)).toEqual(['重新检测', '更换文档', '复制链接', '清除登录状态'])
   await click([...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(element => element.textContent === '复制链接')!)
   expect(writeText).toHaveBeenCalledWith(firstUrl)
@@ -198,7 +199,7 @@ it('suppresses duplicate checks while showing a Spinner and no primary action', 
   expect(invoke.mock.calls.length).toBe(before + 1)
   expect(button('连接')).toBeUndefined(); expect(button('打开文档')).toBeUndefined()
   expect(container.querySelector('[aria-label="正在检测文档连接"]')).not.toBeNull()
-  summary = connectedSummary
+  summary = connectedSummary()
   await act(async () => resolve(connected)); expect(ready).toHaveBeenLastCalledWith(true)
 })
 it('opens a Metis QR dialog without opening Edge for login', async () => {
@@ -250,7 +251,7 @@ it('requires confirmation of shared scope before clearing and preserves the save
 })
 it('shows clear success only for backend acknowledgement and keeps the document configuration', async () => {
   const normal = invoke.getMockImplementation()!
-  summary = connectedSummary
+  summary = connectedSummary()
   invoke.mockImplementation(async operation => {
     if (operation !== 'tencentSheet.sessionClear') return normal(operation)
     summary = { ...initialSummary, state: 'NeedsLogin' }
@@ -264,7 +265,7 @@ it('shows clear success only for backend acknowledgement and keeps the document 
   await menu('更换文档'); expect(container.querySelector<HTMLInputElement>('input')?.value).toBe(firstUrl)
 })
 it('keeps the persisted confirmation after an unacknowledged clear', async () => {
-  summary = connectedSummary
+  summary = connectedSummary()
   const normal = invoke.getMockImplementation()!
   invoke.mockImplementation(async operation => operation === 'tencentSheet.sessionClear'
     ? { ...closed, state: 'unavailable', code: 'ClearIncomplete', message: '清除结果尚未确认。' } : normal(operation))
@@ -275,13 +276,72 @@ it('keeps the persisted confirmation after an unacknowledged clear', async () =>
   expect(toast.success).not.toHaveBeenCalled()
 })
 it('ignores a late connection result after the target changes or unmounts', async () => {
-  let resolve!: (value: typeof connectedSummary) => void
+  let resolve!: (value: ReturnType<typeof connectedSummary>) => void
   invoke.mockImplementationOnce(() => new Promise(done => { resolve = done }))
   const render = (url: string) => <SubmissionConnection job={{ id: 'one', config: { documentUrl: url } }} onSaved={vi.fn()} onCreated={vi.fn()} onActive={active} onDirty={dirty} onReady={ready} />
   await act(async () => root.render(render(firstUrl)))
   await act(async () => root.render(render(secondUrl)))
-  await act(async () => resolve({ ...connectedSummary, configRevision: 0 }))
+  await act(async () => resolve({ ...connectedSummary(), configRevision: 0 }))
   expect(container.querySelector('[data-connection-state=connected]')).toBeNull(); expect(ready).toHaveBeenLastCalledWith(false)
+})
+it('automatically rechecks stale or login-expired summaries once silently without showing a toast', async () => {
+  const thirteenDaysAgo = new Date(Date.now() - 13 * 24 * 60 * 60 * 1000).toISOString()
+  summary = { ...connectedSummary(), confirmedAt: thirteenDaysAgo }
+  invoke.mockImplementation(async operation => {
+    if (operation === 'tencentSheet.getConnectionSummary') return summary
+    if (operation === 'tencentSheet.sessionVerify') {
+      summary = { ...initialSummary, state: 'NeedsLogin' }
+      return { ...closed, state: 'login-required', code: 'LoginRequired', authentication: 'required', authenticationSource: 'server' }
+    }
+    return closed
+  })
+  await mount()
+  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionVerify', { id: 'one', documentUrl: firstUrl, configRevision: 8 }, 60000)
+  expect(container.querySelector('[data-connection-state=notLoggedIn]')?.textContent).toContain('需要重新登录')
+  expect(container.textContent).not.toContain('待复核')
+  expect(toast.error).not.toHaveBeenCalled()
+})
+it('automatically rechecks when loginExpiresAt has passed and does not loop on temporary failure', async () => {
+  const past = new Date(Date.now() - 60_000).toISOString()
+  summary = { ...connectedSummary(), loginExpiresAt: past }
+  invoke.mockImplementation(async operation => {
+    if (operation === 'tencentSheet.getConnectionSummary') return summary
+    if (operation === 'tencentSheet.sessionVerify') return { ...closed, state: 'unavailable', code: 'SessionTimeout', message: '超时' }
+    return closed
+  })
+  await mount()
+  expect(invoke.mock.calls.filter(([operation]) => operation === 'tencentSheet.sessionVerify')).toHaveLength(1)
+  expect(toast.error).not.toHaveBeenCalled()
+  expect(container.textContent).not.toContain('待复核')
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  expect(invoke.mock.calls.filter(([operation]) => operation === 'tencentSheet.sessionVerify')).toHaveLength(1)
+})
+it('syncs manual-open session status on focus and rechecks when the manual browser closes', async () => {
+  summary = connectedSummary()
+  let browserOpen = true
+  invoke.mockImplementation(async operation => {
+    if (operation === 'tencentSheet.getConnectionSummary') return summary
+    if (operation === 'tencentSheet.sessionOpen') return { ...closed, state: 'unverified', browserOpen: true }
+    if (operation === 'tencentSheet.sessionStatus') {
+      if (browserOpen) summary = { ...initialSummary, state: 'NeedsLogin' }
+      return { ...closed, state: browserOpen ? 'login-required' : 'closed', browserOpen }
+    }
+    if (operation === 'tencentSheet.sessionVerify') {
+      summary = { ...connectedSummary(), confirmedAt: recentCheckedAt() }
+      return connected
+    }
+    return closed
+  })
+  await mount()
+  await click(button('打开文档'))
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionStatus', { id: 'one', documentUrl: firstUrl, configRevision: 8 }, 15000)
+  expect(container.querySelector('[data-connection-state=notLoggedIn]')?.textContent).toContain('需要重新登录')
+
+  browserOpen = false
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionVerify', { id: 'one', documentUrl: firstUrl, configRevision: 8 }, 60000)
+  expect(container.querySelector('[data-connection-state=connected]')).not.toBeNull()
 })
 it.each(['', 'https://docs.qq.com/', 'https://docs.qq.com/doc/one', 'http://docs.qq.com/sheet/one', 'https://docs.qq.com.evil.invalid/sheet/one', 'https://user:secret@docs.qq.com/sheet/one', 'https://docs.qq.com:8080/sheet/one'])('rejects invalid or unsafe sheet URLs: %s', value => expect(documentLink(value)).toBeUndefined())
 it('accepts the two existing HTTPS document hosts', () => {

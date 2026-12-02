@@ -11,6 +11,13 @@ function documentUrl(value) {
   return url.href;
 }
 const sameTarget=(left,right)=>{try{const a=new URL(left),b=new URL(right);return a.origin===b.origin&&a.pathname.replace(/\/$/,'')===b.pathname.replace(/\/$/,'');}catch{return false;}};
+function isLoginPageUrl(rawUrl) {
+  try {
+    const url=new URL(rawUrl);
+    return ['open.weixin.qq.com','open.work.weixin.qq.com','login.work.weixin.qq.com'].includes(url.hostname)||
+      (url.hostname==='docs.qq.com'&&/^\/(?:login|passport)(?:\/|$)/i.test(url.pathname));
+  } catch {return false;}
+}
 const qrLifetimeMs=180000; // Local upper bound; the provider may expire it first.
 const loginTerminal=new Set(['expired','rejected','timeout','failed','cancelled']);
 const loginMessages={
@@ -40,6 +47,8 @@ class TencentSession {
     const base=this.base(config),cached=this.cached;
     if(!this.browser.context)return base;
     if(base.authentication==='required')return {...base,state:'login-required',code:'LoginRequired',interaction:'qr',message:base.authenticationPreviouslyConfirmed?'当前认证已失效，请扫码登录。':'当前需要登录，请扫码登录。'};
+    const pageUrl=this.browser.page&&!this.browser.page.isClosed?.()?this.browser.page.url?.():null;
+    if(isLoginPageUrl(pageUrl))return {...base,state:'login-required',code:'LoginRedirected',interaction:'qr',message:'当前页面已跳转至登录页，请重新登录。'};
     if(cached&&cached.sessionGeneration===base.sessionGeneration&&cached.pageGeneration===base.pageGeneration&&sameTarget(cached.targetDocumentUrl,config.documentUrl)&&cached.configRevision===base.configRevision) {
       const fresh=cached.documentCheckedAt&&Date.now()-Date.parse(cached.documentCheckedAt)<=evidenceLifetimeMs&&
         (!cached.permissionCheck||Date.parse(cached.permissionCheck.expiresAt)>Date.now());
@@ -59,7 +68,15 @@ class TencentSession {
     if(operation==='sessionLoginConsent')return this.confirmLoginAgreement(config);
     if(operation==='sessionOpen') {
       this.releaseLogin();this.cached=null;
-      try {await this.browser.open(config,false);return {...this.base(config),state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};}
+      try {
+        await this.browser.open(config,false);
+        await this.browser.authentication?.waitForObservation?.(1500);
+        const base=this.base(config);
+        if(base.authentication==='required')return {...base,state:'login-required',code:'LoginRequired',interaction:'qr',message:base.authenticationPreviouslyConfirmed?'当前认证已失效，请扫码登录。':'当前需要登录，请扫码登录。'};
+        const pageUrl=this.browser.page&&!this.browser.page.isClosed?.()?this.browser.page.url?.():null;
+        if(isLoginPageUrl(pageUrl))return {...base,state:'login-required',code:'LoginRedirected',interaction:'qr',message:'当前页面已跳转至登录页，请重新登录。'};
+        return {...base,state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+      }
       catch(error){return this.failure(config,error);}
     }
     if(operation!=='sessionVerify')throw Error('不支持的会话操作。');
@@ -161,7 +178,7 @@ class TencentSession {
     if(result.loginState==='cancelled'||result.loginState==='timeout')
       return {diagnostic:result.loginState==='cancelled'?'Cancelled':'Timeout'};
     if(result.authentication==='required'&&result.authenticationSource==='server'&&!result.authenticationStale||
-       result.code==='LoginCredentialsMissing')return {invalidation:'LoginExpired'};
+       result.code==='LoginCredentialsMissing'||result.code==='LoginRedirected')return {invalidation:'LoginExpired'};
     const metadata=result[loginMetadata]??(result.authentication==='authenticated'&&result.authenticationSource==='server'&&!result.authenticationStale
       ? await this.browser.authentication?.connectionMetadata?.(result.authenticationObservedAt) : null);
     const connection=metadata?{authenticated:true,...metadata}:{};
