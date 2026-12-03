@@ -1,0 +1,1837 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const core = require('./core.js');
+const site = require('./site-adapter.cjs');
+const gridSnapshot = require('./grid-snapshot.cjs');
+const positionEngine = require('./position-engine.cjs');
+
+const DEFAULT_AUTO_ADVANCE_MS = 1000;
+const DEFAULT_TICK_INTERVAL_MS = 120;
+const HIGHLIGHT_COLORS = Object.freeze([
+  '#C2703D',
+  '#2563EB',
+  '#059669',
+  '#7C3AED',
+  '#D97706',
+  '#0891B2',
+]);
+
+function beijingToday(now = Date.now()) {
+  const ts = Number(now);
+  if (!Number.isFinite(ts)) throw Error('当前时间无效。');
+  return new Date(ts + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function addDaysIso(isoDate, delta) {
+  core.dateParts(isoDate);
+  if (!Number.isInteger(delta)) throw Error('日期偏移天数必须为整数。');
+  const ms = Date.parse(`${isoDate}T00:00:00Z`) + delta * 86400000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function daysBetweenIso(isoA, isoB) {
+  core.dateParts(isoA);
+  core.dateParts(isoB);
+  const a = Date.parse(`${isoA}T00:00:00Z`);
+  const b = Date.parse(`${isoB}T00:00:00Z`);
+  return Math.round((b - a) / 86400000);
+}
+
+function nextMonthFirstDay(isoDate) {
+  const { year, month } = core.dateParts(isoDate);
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  return `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}-01`;
+}
+
+function findCurrentMonthSheet(sheetNames, todayIso) {
+  if (!Array.isArray(sheetNames) || sheetNames.length === 0) return null;
+  const { year, month } = core.dateParts(todayIso);
+  const matches = sheetNames.filter(name => {
+    if (typeof name !== 'string' || !name.trim()) return false;
+    const parsed = positionEngine.parseSheetDate(name);
+    return parsed.mode === 'monthly' && parsed.year === year && parsed.month === month;
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function normalizePoint(point) {
+  if (!point || typeof point !== 'object') return null;
+  let row = point.row;
+  let col = point.col;
+  if ((!Number.isInteger(row) || !Number.isInteger(col)) && typeof point.address === 'string') {
+    try {
+      ({ row, col } = positionEngine.fromA1(point.address.trim().toUpperCase()));
+    } catch {
+      return null;
+    }
+  }
+  if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row >= 1048576 || col >= 16384) {
+    return null;
+  }
+  return {
+    sheet: typeof point.sheet === 'string' ? point.sheet : '',
+    row,
+    col,
+    address: positionEngine.toA1(row, col),
+    date: typeof point.date === 'string' ? point.date : null,
+  };
+}
+
+function inferFixedPosition(firstPoint, secondPoint, now = Date.now()) {
+  const a = normalizePoint(firstPoint);
+  const b = normalizePoint(secondPoint);
+  if (!a || !b || !a.sheet || !b.sheet) {
+    return { ok: false, code: 'CoordinateOutOfBounds', message: '单元格位置无效，请重新点击。' };
+  }
+  if (a.sheet !== b.sheet) {
+    return { ok: false, code: 'InvalidFixedStep', message: '两次点击必须在同一张工作表内，请重新点击明天的格子。' };
+  }
+  const dr = b.row - a.row;
+  const dc = b.col - a.col;
+  const isRight = dr === 0 && dc > 0;
+  const isDown = dc === 0 && dr > 0;
+  if (!isRight && !isDown) {
+    return {
+      ok: false,
+      code: 'InvalidFixedStep',
+      message: '请在同一工作表里点击向右或向下排列的明天格子（不能斜向、向左或向上）。',
+    };
+  }
+  const direction = isRight ? 'right' : 'down';
+  const step = isRight ? dc : dr;
+  const firstDate = a.date && /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : beijingToday(now);
+  const secondDate = addDaysIso(firstDate, 1);
+
+  const preview = [];
+  for (let i = 1; i <= 3; i++) {
+    const r = b.row + (direction === 'down' ? step * i : 0);
+    const c = b.col + (direction === 'right' ? step * i : 0);
+    if (r < 0 || r >= 1048576 || c < 0 || c >= 16384) {
+      return {
+        ok: false,
+        code: 'CoordinateOutOfBounds',
+        message: '按固定间隔推算后续日期超出表格范围，请重新点击。',
+      };
+    }
+    preview.push({
+      date: addDaysIso(secondDate, i),
+      cell: positionEngine.toA1(r, c),
+    });
+  }
+
+  const directionText = direction === 'right' ? `每天向右移 ${step} 列` : `每天向下移 ${step} 行`;
+  return {
+    ok: true,
+    position: {
+      status: 'configured',
+      mode: 'fixed',
+      sheet: a.sheet,
+      first: { date: firstDate, cell: a.address },
+      second: { date: secondDate, cell: b.address },
+      direction,
+      step,
+      preview,
+    },
+    summary: `按固定间隔定位（${directionText}）`,
+  };
+}
+
+function locateFixedPosition(position, targetDate, sheetNames = []) {
+  if (
+    !position ||
+    typeof position !== 'object' ||
+    !position.first ||
+    typeof position.first.date !== 'string' ||
+    typeof position.first.cell !== 'string' ||
+    (position.direction !== 'right' && position.direction !== 'down') ||
+    !Number.isInteger(position.step) ||
+    position.step < 1 ||
+    typeof position.sheet !== 'string' ||
+    !position.sheet.trim()
+  ) {
+    return {
+      ok: false,
+      code: positionEngine.ERROR_CODES.IdentityMismatch,
+      message: '固定间隔位置配置无效，请重新录制。',
+    };
+  }
+
+  try {
+    core.dateParts(targetDate);
+    core.dateParts(position.first.date);
+  } catch {
+    return {
+      ok: false,
+      code: positionEngine.ERROR_CODES.DateNotFound,
+      message: positionEngine.formatPositionError(positionEngine.ERROR_CODES.DateNotFound, { date: targetDate }),
+    };
+  }
+
+  let base;
+  try {
+    base = positionEngine.fromA1(position.first.cell.trim().toUpperCase());
+  } catch {
+    return {
+      ok: false,
+      code: positionEngine.ERROR_CODES.CoordinateOutOfBounds,
+      message: positionEngine.formatPositionError(positionEngine.ERROR_CODES.CoordinateOutOfBounds),
+    };
+  }
+
+  const sheetSpec = positionEngine.buildSheetTemplate(position.sheet, sheetNames);
+  const sheetRes = positionEngine.resolveSheetName(sheetSpec, targetDate, sheetNames);
+  if (!sheetRes.ok) return sheetRes;
+
+  const days = daysBetweenIso(position.first.date, targetDate);
+  const row = base.row + (position.direction === 'down' ? days * position.step : 0);
+  const col = base.col + (position.direction === 'right' ? days * position.step : 0);
+  if (row < 0 || row >= 1048576 || col < 0 || col >= 16384) {
+    return {
+      ok: false,
+      code: positionEngine.ERROR_CODES.CoordinateOutOfBounds,
+      message: positionEngine.formatPositionError(positionEngine.ERROR_CODES.CoordinateOutOfBounds),
+    };
+  }
+
+  return {
+    ok: true,
+    sheet: sheetRes.sheetName,
+    address: positionEngine.toA1(row, col),
+    row,
+    col,
+  };
+}
+
+function extractIdentity(item) {
+  if (!item || typeof item !== 'object') return null;
+  if (item.position?.mode === 'identity' && item.position?.identity) return item.position.identity;
+  if (item.position?.identity && item.position?.mode !== 'fixed') return item.position.identity;
+  if (item.identity) return item.identity;
+  return null;
+}
+
+function findNearestSnapshotDate(snapshot, identities, todayIso) {
+  if (!snapshot || !identities.length) return null;
+  const accessorRes = positionEngine.createGridAccessor(snapshot);
+  if (!accessorRes.ok) return null;
+  const grid = accessorRes.grid;
+  const { year, month } = core.dateParts(todayIso);
+  const candidates = new Set();
+
+  for (const id of identities) {
+    const axis = id.axis === 'rows' ? 'rows' : 'columns';
+    const expectedFamily = positionEngine.dateFormatFamily(id.date?.format);
+    const lineCount = axis === 'columns' ? grid.rowCount : grid.colCount;
+    for (let line = 0; line < lineCount; line++) {
+      const parsedLine = positionEngine.parseDateLine(grid, axis, line, {
+        year,
+        month,
+        allowBareDay: expectedFamily === 'd-bare',
+      });
+      if (!parsedLine || parsedLine.family !== expectedFamily) continue;
+      for (const slot of parsedLine.slots) {
+        if (slot.parsed?.date) candidates.add(slot.parsed.date);
+      }
+    }
+  }
+
+  if (candidates.size === 0) return null;
+  const sorted = [...candidates].sort();
+  let bestPast = null;
+  let bestFuture = null;
+  for (const d of sorted) {
+    if (d <= todayIso) {
+      bestPast = d;
+    } else if (!bestFuture) {
+      bestFuture = d;
+    }
+  }
+  if (bestPast && bestFuture) {
+    const pastDiff = Math.abs(daysBetweenIso(bestPast, todayIso));
+    const futureDiff = Math.abs(daysBetweenIso(todayIso, bestFuture));
+    return pastDiff <= futureDiff ? bestPast : bestFuture;
+  }
+  return bestPast || bestFuture;
+}
+
+function choosePreviewDate(items = [], sheetNames = [], activeSnapshot = null, explicitDate = null, now = Date.now()) {
+  if (explicitDate !== undefined && explicitDate !== null && explicitDate !== '') {
+    core.dateParts(explicitDate);
+    return { date: explicitDate, reason: 'explicit' };
+  }
+
+  const today = beijingToday(now);
+  const nextFirst = nextMonthFirstDay(today);
+  const identityItems = (Array.isArray(items) ? items : []).map(extractIdentity).filter(Boolean);
+
+  if (identityItems.length > 0 && Array.isArray(sheetNames) && sheetNames.length > 0) {
+    let allNextExist = true;
+    let anySheetDiffers = false;
+    for (const id of identityItems) {
+      const nextSheet = positionEngine.resolveSheetName(id.sheet, nextFirst, sheetNames);
+      if (!nextSheet.ok) {
+        allNextExist = false;
+        break;
+      }
+      const todayExpected = positionEngine.renderSheetTemplate(id.sheet.template, today);
+      if (nextSheet.sheetName !== todayExpected) {
+        anySheetDiffers = true;
+      }
+    }
+    if (allNextExist && anySheetDiffers) {
+      return { date: nextFirst, reason: 'next-month' };
+    }
+  }
+
+  if (activeSnapshot && identityItems.length > 0) {
+    const matching = identityItems.filter(id => {
+      try {
+        return positionEngine.renderSheetTemplate(id.sheet.template, today) === activeSnapshot.sheetName;
+      } catch {
+        return false;
+      }
+    });
+    if (matching.length > 0) {
+      const results = matching.map(id => positionEngine.locate(activeSnapshot, id, today));
+      const anyOk = results.some(r => r.ok);
+      const allDateNotFound = results.every(r => !r.ok && r.code === positionEngine.ERROR_CODES.DateNotFound);
+      if (!anyOk && allDateNotFound) {
+        const nearest = findNearestSnapshotDate(activeSnapshot, matching, today);
+        if (nearest) {
+          return { date: nearest, reason: 'nearest-available' };
+        }
+      }
+    }
+  }
+
+  return { date: today, reason: 'today' };
+}
+
+// ---------- Page-injected functions (strictly read-only on sheet content) ----------
+
+function installRecorderPage({ token, bannerState }) {
+  const GLOBAL_KEY = '__paPositionRecorderV1';
+  const prev = window[GLOBAL_KEY];
+  if (prev && typeof prev.cleanup === 'function') {
+    prev.cleanup();
+  }
+
+  const state = {
+    token,
+    capturing: Boolean(bannerState?.capturing),
+    actionSeq: 0,
+    clickSeq: 0,
+    actions: [],
+    clicks: [],
+    highlights: [],
+    activeSheetName: '',
+    pendingPointer: null,
+    scrollTimer: null,
+    clickTimer: null,
+  };
+
+  const banner = document.createElement('div');
+  banner.dataset.paPositionRecorder = 'banner';
+  banner.dataset.paToken = token;
+  Object.assign(banner.style, {
+    position: 'fixed',
+    top: '0',
+    left: '0',
+    right: '0',
+    zIndex: '2147483647',
+    background: '#292524',
+    color: '#fafaf9',
+    borderBottom: '2px solid #C2703D',
+    padding: '10px 16px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '12px',
+    fontFamily: 'system-ui, -apple-system, "Microsoft YaHei", sans-serif',
+    fontSize: '14px',
+    lineHeight: '1.4',
+    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.28)',
+    pointerEvents: 'auto',
+  });
+
+  const left = document.createElement('div');
+  Object.assign(left.style, {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '10px',
+    minWidth: '0',
+    flex: '1 1 auto',
+  });
+
+  const stepEl = document.createElement('span');
+  stepEl.dataset.paRole = 'step-text';
+  stepEl.style.fontWeight = '600';
+
+  const echoEl = document.createElement('span');
+  echoEl.dataset.paRole = 'echo-text';
+  Object.assign(echoEl.style, {
+    padding: '2px 8px',
+    borderRadius: '4px',
+    fontSize: '13px',
+    display: 'none',
+  });
+
+  left.append(stepEl, echoEl);
+
+  const actionsEl = document.createElement('div');
+  Object.assign(actionsEl.style, {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    flexShrink: '0',
+  });
+
+  const makeButton = (label, action) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    btn.dataset.paAction = action;
+    Object.assign(btn.style, {
+      padding: '5px 12px',
+      borderRadius: '6px',
+      border: '1px solid rgba(255, 255, 255, 0.22)',
+      background: 'rgba(255, 255, 255, 0.08)',
+      color: '#fafaf9',
+      cursor: 'pointer',
+      fontSize: '13px',
+      fontWeight: '500',
+    });
+    return btn;
+  };
+
+  const prevBtn = makeButton('上一步', 'prev');
+  const skipBtn = makeButton('跳过', 'skip');
+  const cancelBtn = makeButton('取消 (Esc)', 'cancel');
+  actionsEl.append(prevBtn, skipBtn, cancelBtn);
+  banner.append(left, actionsEl);
+
+  const highlightLayer = document.createElement('div');
+  highlightLayer.dataset.paPositionHighlights = '1';
+  highlightLayer.dataset.paToken = token;
+  Object.assign(highlightLayer.style, {
+    position: 'fixed',
+    inset: '0',
+    pointerEvents: 'none',
+    zIndex: '2147483645',
+    overflow: 'hidden',
+  });
+
+  const chipPanel = document.createElement('div');
+  chipPanel.dataset.paPositionHighlights = 'chips';
+  chipPanel.dataset.paToken = token;
+  Object.assign(chipPanel.style, {
+    position: 'fixed',
+    top: '56px',
+    right: '16px',
+    zIndex: '2147483646',
+    pointerEvents: 'none',
+    display: 'none',
+    flexDirection: 'column',
+    gap: '6px',
+    maxWidth: '280px',
+    background: 'rgba(41, 37, 36, 0.92)',
+    color: '#fafaf9',
+    border: '1px solid #C2703D',
+    borderRadius: '8px',
+    padding: '8px 10px',
+    fontFamily: 'system-ui, -apple-system, "Microsoft YaHei", sans-serif',
+    fontSize: '12px',
+    boxShadow: '0 4px 12px rgba(0, 0, 0, 0.24)',
+  });
+
+  document.body.append(highlightLayer, chipPanel, banner);
+
+  const applyBanner = next => {
+    if (!next) return;
+    state.capturing = Boolean(next.capturing);
+    state.standalonePreview = Boolean(next.standalonePreview);
+    stepEl.textContent = String(next.stepText || '');
+    const echo = String(next.echoText || '');
+    if (echo) {
+      echoEl.style.display = 'inline-block';
+      echoEl.textContent = echo;
+      if (next.status === 'captured') {
+        echoEl.style.background = 'rgba(34, 197, 94, 0.2)';
+        echoEl.style.color = '#86efac';
+        echoEl.style.border = '1px solid rgba(34, 197, 94, 0.45)';
+      } else if (next.status === 'warning') {
+        echoEl.style.background = 'rgba(239, 68, 68, 0.2)';
+        echoEl.style.color = '#fca5a5';
+        echoEl.style.border = '1px solid rgba(239, 68, 68, 0.45)';
+      } else {
+        echoEl.style.background = 'rgba(194, 112, 61, 0.22)';
+        echoEl.style.color = '#fed7aa';
+        echoEl.style.border = '1px solid rgba(194, 112, 61, 0.5)';
+      }
+    } else {
+      echoEl.style.display = 'none';
+      echoEl.textContent = '';
+    }
+
+    prevBtn.style.display = next.showPrev === false ? 'none' : 'inline-block';
+    prevBtn.disabled = !next.canPrev;
+    prevBtn.style.opacity = prevBtn.disabled ? '0.45' : '1';
+    prevBtn.style.cursor = prevBtn.disabled ? 'not-allowed' : 'pointer';
+
+    skipBtn.style.display = next.showSkip === false ? 'none' : 'inline-block';
+    skipBtn.disabled = !next.canSkip;
+    skipBtn.style.opacity = skipBtn.disabled ? '0.45' : '1';
+    skipBtn.style.cursor = skipBtn.disabled ? 'not-allowed' : 'pointer';
+
+    cancelBtn.textContent = next.cancelLabel || '取消 (Esc)';
+  };
+
+  const stopBannerEvent = e => {
+    e.stopPropagation();
+  };
+  for (const evt of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+    banner.addEventListener(evt, stopBannerEvent, false);
+  }
+  banner.addEventListener('click', e => {
+    e.stopPropagation();
+    const btn = e.target?.closest?.('button[data-pa-action]');
+    if (!btn || btn.disabled) return;
+    if (state.standalonePreview && btn.dataset.paAction === 'cancel') {
+      state.cleanup();
+      return;
+    }
+    state.actions.push({ seq: ++state.actionSeq, action: btn.dataset.paAction });
+  }, false);
+
+  const readSelectionSnapshot = () => {
+    const app = window.SpreadsheetApp;
+    const active = app?.workbook?.activeSheet;
+    const activeCell = app?.view?.getActiveCell?.();
+    const ranges = app?.view?.getSelectionRanges?.();
+    return {
+      sheetId: active?.getSheetId?.() ?? null,
+      sheetName: active?.getSheetName?.() ?? null,
+      activeCell: activeCell && Number.isInteger(activeCell.rowIndex) && Number.isInteger(activeCell.colIndex)
+        ? { row: activeCell.rowIndex, col: activeCell.colIndex }
+        : null,
+      ranges: Array.isArray(ranges) ? ranges : [],
+      activeSheet: active || null,
+    };
+  };
+
+  const isNonGridUiTarget = target => {
+    if (!target || typeof target.closest !== 'function') return false;
+    if (banner.contains(target) || highlightLayer.contains(target) || chipPanel.contains(target)) return true;
+    return Boolean(target.closest('[role="tab"],[role="tablist"],[role="toolbar"],[role="menubar"],.tab-bar-item,.sheets-bar,header,nav,input,textarea'));
+  };
+
+  const onPointerDown = e => {
+    if (!state.capturing || e.button !== 0 || isNonGridUiTarget(e.target)) {
+      state.pendingPointer = null;
+      return;
+    }
+    const sel = readSelectionSnapshot();
+    state.pendingPointer = {
+      sheetIdBefore: sel.sheetId,
+      target: e.target,
+      at: Date.now(),
+    };
+  };
+
+  const onPointerUp = e => {
+    if (!state.capturing || e.button !== 0) return;
+    if (isNonGridUiTarget(e.target)) {
+      state.pendingPointer = null;
+      return;
+    }
+    const down = state.pendingPointer;
+    state.pendingPointer = null;
+    if (state.clickTimer) clearTimeout(state.clickTimer);
+    state.clickTimer = setTimeout(() => {
+      state.clickTimer = null;
+      if (!state.capturing) return;
+      const sel = readSelectionSnapshot();
+      if (!sel.activeCell || !sel.sheetId) return;
+      if (down && down.sheetIdBefore && sel.sheetId !== down.sheetIdBefore) return;
+
+      let multiCell = false;
+      if (sel.ranges.length > 1) {
+        multiCell = true;
+      } else if (sel.ranges.length === 1) {
+        const r = sel.ranges[0];
+        if (
+          r &&
+          Number.isInteger(r.startRowIndex) &&
+          Number.isInteger(r.endRowIndex) &&
+          Number.isInteger(r.startColIndex) &&
+          Number.isInteger(r.endColIndex) &&
+          (r.startRowIndex !== r.endRowIndex || r.startColIndex !== r.endColIndex)
+        ) {
+          const cell = sel.activeSheet?.getCellDataAtPosition?.(r.startRowIndex, r.startColIndex, {
+            isIgnoreCustomSheetView: true,
+          });
+          const mergeRef = cell?.getMergeReference?.();
+          const isSingleMerge =
+            mergeRef &&
+            mergeRef.startRowIndex === r.startRowIndex &&
+            mergeRef.endRowIndex === r.endRowIndex &&
+            mergeRef.startColIndex === r.startColIndex &&
+            mergeRef.endColIndex === r.endColIndex;
+          if (!isSingleMerge) multiCell = true;
+        }
+      }
+
+      if (multiCell) {
+        state.clicks.push({
+          seq: ++state.clickSeq,
+          multiCell: true,
+          sheetId: sel.sheetId,
+          sheetName: sel.sheetName,
+          at: Date.now(),
+        });
+        return;
+      }
+
+      let row = sel.activeCell.row;
+      let col = sel.activeCell.col;
+      const cell = sel.activeSheet?.getCellDataAtPosition?.(row, col, { isIgnoreCustomSheetView: true });
+      const mergeRef = cell?.getMergeReference?.();
+      if (
+        mergeRef &&
+        Number.isInteger(mergeRef.startRowIndex) &&
+        Number.isInteger(mergeRef.startColIndex)
+      ) {
+        row = mergeRef.startRowIndex;
+        col = mergeRef.startColIndex;
+      }
+
+      state.clicks.push({
+        seq: ++state.clickSeq,
+        multiCell: false,
+        sheetId: sel.sheetId,
+        sheetName: sel.sheetName,
+        row,
+        col,
+        at: Date.now(),
+      });
+    }, 50);
+  };
+
+  const onKeyDown = e => {
+    if (e.key === 'Escape' && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (state.standalonePreview) {
+        state.cleanup();
+        return;
+      }
+      state.actions.push({ seq: ++state.actionSeq, action: 'cancel' });
+    }
+  };
+
+  const resolveCellBox = item => {
+    const app = window.SpreadsheetApp;
+    const view = app?.view;
+    const sheet = app?.workbook?.activeSheet;
+    const row = item.row;
+    const col = item.col;
+    const endRow = Number.isInteger(item.endRow) ? item.endRow : row;
+    const endCol = Number.isInteger(item.endCol) ? item.endCol : col;
+    if (!Number.isInteger(row) || !Number.isInteger(col)) return null;
+
+    // Level 1: Native View rect API if available
+    if (typeof view?.getRangeRect === 'function') {
+      try {
+        const rect = view.getRangeRect({ startRowIndex: row, endRowIndex: endRow, startColIndex: col, endColIndex: endCol });
+        if (rect && Number.isFinite(rect.left) && Number.isFinite(rect.top) && rect.width > 0 && rect.height > 0) {
+          return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+        }
+      } catch {}
+    }
+    if (typeof view?.getCellRect === 'function') {
+      try {
+        const rect = view.getCellRect(row, col);
+        if (rect && Number.isFinite(rect.left) && Number.isFinite(rect.top) && rect.width > 0 && rect.height > 0) {
+          return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+        }
+      } catch {}
+    }
+
+    // Level 2: Tencent sheet canvas geometry
+    const canvasObj = view?.canvas;
+    const canvasEl = document.querySelector('canvas');
+    const accessor = sheet?.getCurrentViewAccessor?.();
+    if (canvasObj?.areaData && canvasEl && typeof accessor?.getColWidthWithDefault === 'function' && typeof accessor?.getRowHeightWithDefault === 'function') {
+      try {
+        const canvasRect = canvasEl.getBoundingClientRect();
+        const scale = typeof canvasObj.scale === 'number' ? canvasObj.scale : (canvasObj.scale?.getScale?.() ?? 1);
+        const headW = (canvasObj.headSize?.rowWidth ?? canvasObj.headSize?.width ?? 0) * scale;
+        const headH = (canvasObj.headSize?.colHeight ?? canvasObj.headSize?.height ?? 0) * scale;
+        const rowFrozenEnd = canvasObj.areaData.row?.frozen?.endIndex ?? -1;
+        const colFrozenEnd = canvasObj.areaData.col?.frozen?.endIndex ?? -1;
+        const rowScroll = canvasObj.areaData.row?.flow?.offsetSize ?? 0;
+        const colScroll = canvasObj.areaData.col?.flow?.offsetSize ?? 0;
+
+        let x = canvasRect.left + headW;
+        for (let c = 0; c < col; c++) {
+          if (sheet.isColHidden?.(c) || sheet.isColHiddenByUser?.(c)) continue;
+          x += accessor.getColWidthWithDefault(c) * scale;
+        }
+        if (col > colFrozenEnd) x -= colScroll * scale;
+
+        let y = canvasRect.top + headH;
+        for (let r = 0; r < row; r++) {
+          if (sheet.isRowHidden?.(r) || sheet.isRowHiddenByFilter?.(r) || sheet.isRowHiddenByUser?.(r)) continue;
+          y += accessor.getRowHeightWithDefault(r) * scale;
+        }
+        if (row > rowFrozenEnd) y -= rowScroll * scale;
+
+        let w = 0;
+        for (let c = col; c <= endCol; c++) {
+          if (sheet.isColHidden?.(c) || sheet.isColHiddenByUser?.(c)) continue;
+          w += accessor.getColWidthWithDefault(c) * scale;
+        }
+        let h = 0;
+        for (let r = row; r <= endRow; r++) {
+          if (sheet.isRowHidden?.(r) || sheet.isRowHiddenByFilter?.(r) || sheet.isRowHiddenByUser?.(r)) continue;
+          h += accessor.getRowHeightWithDefault(r) * scale;
+        }
+
+        if (w > 0 && h > 0 && x + w > canvasRect.left && y + h > canvasRect.top && x < canvasRect.right && y < canvasRect.bottom) {
+          return { left: x, top: y, width: w, height: h };
+        }
+      } catch {}
+    }
+
+    // Level 3: DOM fallback for synthetic tables/tests
+    const startEl = document.querySelector(`[data-row="${row}"][data-col="${col}"]`);
+    if (startEl && typeof startEl.getBoundingClientRect === 'function') {
+      const r1 = startEl.getBoundingClientRect();
+      if (r1.width > 0 && r1.height > 0) {
+        let right = r1.right;
+        let bottom = r1.bottom;
+        if (endRow !== row || endCol !== col) {
+          const endEl = document.querySelector(`[data-row="${endRow}"][data-col="${endCol}"]`);
+          if (endEl && typeof endEl.getBoundingClientRect === 'function') {
+            const r2 = endEl.getBoundingClientRect();
+            if (r2.width > 0 && r2.height > 0) {
+              right = Math.max(right, r2.right);
+              bottom = Math.max(bottom, r2.bottom);
+            }
+          }
+        }
+        if (right > 0 && bottom > 0 && r1.left < window.innerWidth && r1.top < window.innerHeight) {
+          return { left: r1.left, top: r1.top, width: right - r1.left, height: bottom - r1.top };
+        }
+      }
+    }
+
+    return null;
+  };
+
+  const renderHighlights = () => {
+    highlightLayer.innerHTML = '';
+    chipPanel.innerHTML = '';
+    const list = Array.isArray(state.highlights) ? state.highlights : [];
+    if (list.length === 0) {
+      chipPanel.style.display = 'none';
+      return;
+    }
+
+    const currentSheet = window.SpreadsheetApp?.workbook?.activeSheet?.getSheetName?.() ?? state.activeSheetName ?? '';
+    const missingChips = [];
+    for (const item of list) {
+      const color = item.color || '#C2703D';
+      const sameSheet = !item.sheet || !currentSheet || item.sheet === currentSheet;
+      const box = sameSheet ? resolveCellBox(item) : null;
+      if (!box) {
+        missingChips.push({ item, sameSheet });
+        continue;
+      }
+
+      const boxEl = document.createElement('div');
+      boxEl.dataset.paHighlightBusiness = item.businessId || '';
+      boxEl.dataset.paHighlightAddress = item.address || '';
+      Object.assign(boxEl.style, {
+        position: 'fixed',
+        left: `${box.left}px`,
+        top: `${box.top}px`,
+        width: `${box.width}px`,
+        height: `${box.height}px`,
+        border: `2px solid ${color}`,
+        background: `${color}22`,
+        boxSizing: 'border-box',
+        borderRadius: '3px',
+        pointerEvents: 'none',
+      });
+
+      const tagEl = document.createElement('div');
+      tagEl.textContent = item.label ? `${item.label} · ${item.address}` : item.address;
+      Object.assign(tagEl.style, {
+        position: 'absolute',
+        left: '-2px',
+        top: box.top > 72 ? '-22px' : `${box.height + 2}px`,
+        background: color,
+        color: '#ffffff',
+        padding: '1px 6px',
+        borderRadius: '4px',
+        fontSize: '11px',
+        fontWeight: '600',
+        whiteSpace: 'nowrap',
+        boxShadow: '0 2px 6px rgba(0,0,0,0.2)',
+      });
+      boxEl.appendChild(tagEl);
+      highlightLayer.appendChild(boxEl);
+    }
+
+    if (missingChips.length > 0) {
+      chipPanel.style.display = 'flex';
+      for (const { item, sameSheet } of missingChips) {
+        const chip = document.createElement('div');
+        chip.dataset.paHighlightChip = item.businessId || '';
+        Object.assign(chip.style, {
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px',
+        });
+        const dot = document.createElement('span');
+        Object.assign(dot.style, {
+          width: '8px',
+          height: '8px',
+          borderRadius: '9999px',
+          background: item.color || '#C2703D',
+          flexShrink: '0',
+        });
+        const text = document.createElement('span');
+        text.textContent = `${item.label || item.businessId} · ${item.address}${!sameSheet && item.sheet ? `（${item.sheet}）` : ''}`;
+        chip.append(dot, text);
+        chipPanel.appendChild(chip);
+      }
+    } else {
+      chipPanel.style.display = 'none';
+    }
+  };
+
+  const scheduleHighlightRender = () => {
+    if (state.scrollTimer) return;
+    state.scrollTimer = setTimeout(() => {
+      state.scrollTimer = null;
+      renderHighlights();
+    }, 120);
+  };
+
+  document.addEventListener('pointerdown', onPointerDown, true);
+  document.addEventListener('pointerup', onPointerUp, true);
+  document.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('scroll', scheduleHighlightRender, true);
+  window.addEventListener('resize', scheduleHighlightRender, false);
+
+  state.applyBanner = applyBanner;
+  state.setHighlights = (highlights, activeSheetName) => {
+    state.highlights = Array.isArray(highlights) ? highlights : [];
+    if (typeof activeSheetName === 'string') state.activeSheetName = activeSheetName;
+    renderHighlights();
+  };
+  state.cleanup = () => {
+    state.capturing = false;
+    if (state.clickTimer) clearTimeout(state.clickTimer);
+    if (state.scrollTimer) clearTimeout(state.scrollTimer);
+    document.removeEventListener('pointerdown', onPointerDown, true);
+    document.removeEventListener('pointerup', onPointerUp, true);
+    document.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('scroll', scheduleHighlightRender, true);
+    window.removeEventListener('resize', scheduleHighlightRender, false);
+    banner.remove();
+    highlightLayer.remove();
+    chipPanel.remove();
+    if (window[GLOBAL_KEY] === state) {
+      delete window[GLOBAL_KEY];
+    }
+  };
+
+  window[GLOBAL_KEY] = state;
+  applyBanner(bannerState);
+  return { installed: true, token };
+}
+
+function updateRecorderPage({ token, bannerState }) {
+  const state = window.__paPositionRecorderV1;
+  if (!state || state.token !== token) return { installed: false };
+  state.applyBanner(bannerState);
+  return { installed: true };
+}
+
+function readRecorderPageState({ token }) {
+  const state = window.__paPositionRecorderV1;
+  const active = window.SpreadsheetApp?.workbook?.activeSheet;
+  const activeSheetId = active?.getSheetId?.() ?? null;
+  const activeSheetName = active?.getSheetName?.() ?? null;
+  if (!state || state.token !== token) {
+    return { installed: false, actions: [], clicks: [], activeSheetId, activeSheetName };
+  }
+  const actions = state.actions.splice(0, state.actions.length);
+  const clicks = state.clicks.splice(0, state.clicks.length);
+  return { installed: true, actions, clicks, activeSheetId, activeSheetName };
+}
+
+function renderHighlightsPage({ token, highlights, activeSheetName }) {
+  const state = window.__paPositionRecorderV1;
+  if (!state || state.token !== token) {
+    return { rendered: false };
+  }
+  state.setHighlights(highlights, activeSheetName);
+  return { rendered: true, mode: state.standalonePreview ? 'preview' : 'recorder' };
+}
+
+function clearRecorderPage({ token } = {}) {
+  const state = window.__paPositionRecorderV1;
+  if (state && (!token || state.token === token)) {
+    state.cleanup();
+  }
+  for (const selector of ['[data-pa-position-recorder="banner"]', '[data-pa-position-highlights="1"]', '[data-pa-position-highlights="chips"]']) {
+    for (const el of document.querySelectorAll(selector)) {
+      if (!token || el.dataset.paToken === token) el.remove();
+    }
+  }
+  return { cleared: true };
+}
+
+function switchSheetInPage({ sheetName }) {
+  if (!sheetName) return { switched: false, reason: 'missing-sheet-name' };
+  const app = window.SpreadsheetApp;
+  const active = app?.workbook?.activeSheet;
+  if (active?.getSheetName?.() === sheetName) {
+    return { switched: true, alreadyActive: true };
+  }
+
+  const wm = app?.workbook?.worksheetManager;
+  const targetSheet = wm?.getSheetBySheetName?.(sheetName);
+  const targetSheetId = targetSheet?.getSheetId?.();
+  if (targetSheetId && typeof app?.switchSheet === 'function') {
+    try {
+      app.switchSheet(targetSheetId);
+      return { switched: true, method: 'app.switchSheet' };
+    } catch {}
+  }
+
+  const tabs = [...document.querySelectorAll('[role="tab"], .tab-bar-item, .sheet-tab, [data-sheet-id]')];
+  const visibleMatches = tabs.filter(el => {
+    const rect = el.getBoundingClientRect?.();
+    return rect && rect.width > 0 && rect.height > 0 && (el.textContent || '').trim() === sheetName;
+  });
+  if (visibleMatches.length === 1) {
+    visibleMatches[0].click();
+    return { switched: true, method: 'tab-click' };
+  }
+
+  return { switched: false, reason: visibleMatches.length > 1 ? 'ambiguous-tab' : 'tab-not-found' };
+}
+
+// ---------- Node coordinator ----------
+
+class PositionRecorder {
+  constructor(browser, { autoAdvanceMs = DEFAULT_AUTO_ADVANCE_MS, tickIntervalMs = DEFAULT_TICK_INTERVAL_MS, now = () => Date.now() } = {}) {
+    this.browser = browser;
+    this.autoAdvanceMs = autoAdvanceMs;
+    this.tickIntervalMs = tickIntervalMs;
+    this.now = now;
+    this.session = null;
+    this.previewToken = null;
+    this.tickTimer = null;
+    this._pumping = false;
+  }
+
+  async resolveFrame(page, config) {
+    const targetIdentity = gridSnapshot.documentIdentity(config?.documentUrl);
+    const frames = typeof page.frames === 'function'
+      ? page.frames().filter(f => !targetIdentity || gridSnapshot.documentIdentity(f.url()) === targetIdentity)
+      : [page];
+    if (frames.length <= 1) return frames[0] || page;
+
+    for (const frame of frames) {
+      try {
+        const hasSheet = await frame.evaluate(() => Boolean(window.SpreadsheetApp?.workbook?.activeSheet));
+        if (hasSheet) return frame;
+      } catch {}
+    }
+    return frames[0];
+  }
+
+  async trySelectSheet(page, config, targetSheetName) {
+    if (!targetSheetName) return false;
+    try {
+      const frame = await this.resolveFrame(page, config);
+      if (config?.webControls?.sheetTab) {
+        try {
+          const target = await site.waitForControl(page, config.webControls.sheetTab, 'sheetTab', Math.min(3000, (config.timeout || 15) * 1000), {
+            collectionOnly: true,
+            text: targetSheetName,
+          });
+          await target.click();
+          return true;
+        } catch {}
+      }
+      const res = await frame.evaluate(switchSheetInPage, { sheetName: targetSheetName });
+      if (!res?.switched) return false;
+      await gridSnapshot.readSheetSnapshot(page, config, { sheetName: targetSheetName, timeoutMs: 3000 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  emit(session, event) {
+    const entry = { seq: ++session.eventSeq, ...event };
+    session.events.push(entry);
+    if (session.events.length > 200) session.events.splice(0, session.events.length - 200);
+    return entry;
+  }
+
+  buildBannerState(session) {
+    if (session.state === 'finished') {
+      return {
+        capturing: false,
+        status: 'captured',
+        stepText: '录制完成，已在表格中高亮预览位置，请返回软件确认保存',
+        echoText: session.preview?.items?.length ? `已预览 ${session.preview.items.length} 项` : '',
+        showPrev: false,
+        showSkip: false,
+        cancelLabel: '关闭提示 (Esc)',
+      };
+    }
+    if (session.state === 'error' || session.state === 'cancelled') {
+      return {
+        capturing: false,
+        status: 'warning',
+        stepText: session.errorMessage || '录制已结束',
+        echoText: '',
+        showPrev: false,
+        showSkip: false,
+        cancelLabel: '关闭',
+      };
+    }
+
+    const step = session.steps[session.stepIndex];
+    const prefix = `第 ${session.stepIndex + 1}/${session.steps.length} 步`;
+    let stepText = `${prefix}：请点击 ${step.name} 任意一天要填数的格子`;
+    if (session.stepMode === 'fallback') {
+      stepText = `${prefix}（${step.name}）：${
+        session.pendingFallback?.reason === positionEngine.ERROR_CODES.RowAmbiguous
+          ? '这一行与其他行名称相同，请再点一下明天这个业务的格子'
+          : '这张表没找到日期表头，请再点一下明天这个业务的格子'
+      }`;
+    }
+
+    return {
+      capturing: true,
+      status: session.bannerStatus || 'waiting',
+      stepText,
+      echoText: session.bannerEcho || '',
+      showPrev: true,
+      canPrev: session.stepIndex > 0 || session.stepMode === 'fallback',
+      showSkip: true,
+      canSkip: true,
+      cancelLabel: '取消 (Esc)',
+    };
+  }
+
+  buildRecordingHighlights(session) {
+    const highlights = [];
+    for (let i = 0; i < session.steps.length; i++) {
+      const step = session.steps[i];
+      const color = HIGHLIGHT_COLORS[i % HIGHLIGHT_COLORS.length];
+      if (i === session.stepIndex && session.stepMode === 'fallback' && session.pendingFallback) {
+        highlights.push({
+          businessId: step.businessId,
+          label: `${step.name}（第一点）`,
+          address: session.pendingFallback.address,
+          row: session.pendingFallback.row,
+          col: session.pendingFallback.col,
+          endRow: session.pendingFallback.row,
+          endCol: session.pendingFallback.col,
+          sheet: session.pendingFallback.sheet,
+          color,
+        });
+        continue;
+      }
+
+      const pos = session.results.get(step.businessId);
+      if (!pos) continue;
+      if (pos.mode === 'identity' && pos.identity?.evidence?.address) {
+        try {
+          const { row, col } = positionEngine.fromA1(pos.identity.evidence.address);
+          highlights.push({
+            businessId: step.businessId,
+            label: step.name,
+            address: pos.identity.evidence.address,
+            row,
+            col,
+            endRow: row,
+            endCol: col,
+            sheet: pos.identity.evidence.sheet,
+            color,
+          });
+        } catch {}
+      } else if (pos.mode === 'fixed' && pos.first?.cell) {
+        try {
+          const firstCoord = positionEngine.fromA1(pos.first.cell);
+          highlights.push({
+            businessId: step.businessId,
+            label: step.name,
+            address: `${pos.first.cell} → ${pos.second.cell}`,
+            row: firstCoord.row,
+            col: firstCoord.col,
+            endRow: firstCoord.row,
+            endCol: firstCoord.col,
+            sheet: pos.sheet,
+            color,
+          });
+        } catch {}
+      }
+    }
+    return highlights;
+  }
+
+  async syncPageVisuals(session) {
+    if (!session.page || session.page.isClosed?.()) return;
+    const frame = await this.resolveFrame(session.page, session.config);
+    const bannerState = this.buildBannerState(session);
+    const updated = await frame.evaluate(updateRecorderPage, { token: session.token, bannerState });
+    if (!updated?.installed) {
+      await frame.evaluate(installRecorderPage, { token: session.token, bannerState });
+    }
+    const highlights = session.state === 'finished'
+      ? (session.preview?.highlights || [])
+      : this.buildRecordingHighlights(session);
+    await frame.evaluate(renderHighlightsPage, {
+      token: session.token,
+      highlights,
+      activeSheetName: session.activeSheetName || '',
+    });
+  }
+
+  stopPump() {
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+  }
+
+  snapshot(session, sinceEventSeq = 0) {
+    const items = session.steps.map(step => ({
+      businessId: step.businessId,
+      name: step.name,
+      skipped: session.skipped.has(step.businessId),
+      position: session.results.get(step.businessId) || null,
+    }));
+    const events = session.events.filter(e => e.seq > sinceEventSeq);
+    return {
+      sessionId: session.id,
+      state: session.state,
+      stepIndex: session.stepIndex,
+      totalSteps: session.steps.length,
+      currentBusinessId: session.steps[session.stepIndex]?.businessId ?? null,
+      stepMode: session.stepMode,
+      activeSheetName: session.activeSheetName || null,
+      banner: this.buildBannerState(session),
+      items,
+      preview: session.preview || null,
+      errorCode: session.errorCode || null,
+      errorMessage: session.errorMessage || null,
+      eventSeq: session.eventSeq,
+      events,
+    };
+  }
+
+  async start(config, request = {}) {
+    const rawSteps = request.steps;
+    if (!Array.isArray(rawSteps) || rawSteps.length === 0 || rawSteps.length > 50) {
+      throw Error('请提供 1 至 50 个要录制的业务。');
+    }
+    const seenIds = new Set();
+    const steps = rawSteps.map(item => {
+      const businessId = typeof item?.businessId === 'string' ? item.businessId.trim() : '';
+      const name = typeof item?.name === 'string' ? item.name.trim() : '';
+      if (!businessId || businessId.length > 100 || seenIds.has(businessId) || !name || name.length > 100) {
+        throw Error('录制业务列表包含无效或重复的业务标识。');
+      }
+      seenIds.add(businessId);
+      return { businessId, name };
+    });
+
+    const referenceDate = typeof request.referenceDate === 'string' && request.referenceDate
+      ? (() => { core.dateParts(request.referenceDate); return request.referenceDate; })()
+      : beijingToday(this.now());
+
+    const autoAdvanceMs = Number.isInteger(request.autoAdvanceMs) && request.autoAdvanceMs >= 0 && request.autoAdvanceMs <= 5000
+      ? request.autoAdvanceMs
+      : this.autoAdvanceMs;
+
+    await this.cancel('superseded');
+    await this.clearPreview();
+
+    const targetIdentity = gridSnapshot.documentIdentity(config?.documentUrl);
+    if (!targetIdentity) throw Error('目标文档链接无效。');
+
+    let page = this.browser.page;
+    const sameVisibleDoc =
+      this.browser.context &&
+      this.browser.headless === false &&
+      page &&
+      !page.isClosed?.() &&
+      gridSnapshot.documentIdentity(page.url()) === targetIdentity;
+
+    if (sameVisibleDoc) {
+      await page.bringToFront?.();
+    } else {
+      await this.browser.open(config, false);
+      page = this.browser.page;
+    }
+
+    await site.assertNoLogin(page);
+
+    let initialSnap = await gridSnapshot.readSheetSnapshot(page, config);
+    const currentMonthSheet = findCurrentMonthSheet(initialSnap.snapshot.sheetNames, referenceDate);
+    if (currentMonthSheet && initialSnap.snapshot.sheetName !== currentMonthSheet) {
+      const switched = await this.trySelectSheet(page, config, currentMonthSheet);
+      if (switched) {
+        initialSnap = await gridSnapshot.readSheetSnapshot(page, config, { sheetName: currentMonthSheet });
+      }
+    }
+
+    const token = crypto.randomUUID().replaceAll('-', '');
+    const session = {
+      id: crypto.randomUUID(),
+      token,
+      config,
+      steps,
+      referenceDate,
+      autoAdvanceMs,
+      stepIndex: 0,
+      stepMode: 'waiting',
+      pendingFallback: null,
+      autoAdvanceAt: null,
+      bannerStatus: 'waiting',
+      bannerEcho: '',
+      results: new Map(),
+      skipped: new Set(),
+      events: [],
+      eventSeq: 0,
+      preview: null,
+      state: 'recording',
+      errorCode: null,
+      errorMessage: null,
+      activeSheetName: initialSnap.snapshot.sheetName,
+      page,
+      generation: this.browser.generation,
+      pageGeneration: this.browser.pageGeneration,
+    };
+
+    this.session = session;
+    this.emit(session, { type: 'step', index: 0, businessId: steps[0].businessId });
+
+    const frame = await this.resolveFrame(page, config);
+    await frame.evaluate(installRecorderPage, { token, bannerState: this.buildBannerState(session) });
+
+    this.tickTimer = setInterval(() => {
+      void this.tick();
+    }, this.tickIntervalMs);
+    this.tickTimer.unref?.();
+
+    return this.snapshot(session, 0);
+  }
+
+  async handleClick(session, click) {
+    if (click.multiCell) {
+      session.autoAdvanceAt = null;
+      session.bannerStatus = 'warning';
+      session.bannerEcho = '请单击单个单元格，不要框选多个单元格';
+      return;
+    }
+
+    const step = session.steps[session.stepIndex];
+    const snapResult = await gridSnapshot.readSheetSnapshot(session.page, session.config, {
+      minRow: click.row,
+      minCol: click.col,
+    });
+    const snapshot = snapResult.snapshot;
+    session.activeSheetName = snapshot.sheetName;
+    const eff = gridSnapshot.effectiveCell(snapshot, click.row, click.col);
+
+    if (session.stepMode === 'fallback' && session.pendingFallback) {
+      const fixedRes = inferFixedPosition(
+        session.pendingFallback,
+        {
+          sheet: snapshot.sheetName,
+          row: eff.originRow,
+          col: eff.originCol,
+          address: positionEngine.toA1(eff.originRow, eff.originCol),
+        },
+        this.now()
+      );
+      if (!fixedRes.ok) {
+        session.bannerStatus = 'warning';
+        session.bannerEcho = fixedRes.message;
+        return;
+      }
+      session.results.set(step.businessId, fixedRes.position);
+      session.skipped.delete(step.businessId);
+      session.stepMode = 'captured';
+      session.autoAdvanceAt = this.now() + session.autoAdvanceMs;
+      session.bannerStatus = 'captured';
+      session.bannerEcho = `✓ ${fixedRes.summary}`;
+      this.emit(session, {
+        type: 'captured',
+        businessId: step.businessId,
+        position: fixedRes.position,
+        summary: fixedRes.summary,
+      });
+      return;
+    }
+
+    const identified = positionEngine.identify(snapshot, { row: eff.originRow, col: eff.originCol }, {
+      referenceDate: session.referenceDate,
+    });
+    if (identified.ok) {
+      const position = {
+        status: 'configured',
+        mode: 'identity',
+        identity: identified.identity,
+        summary: identified.summary,
+      };
+      session.results.set(step.businessId, position);
+      session.skipped.delete(step.businessId);
+      session.stepMode = 'captured';
+      session.pendingFallback = null;
+      session.autoAdvanceAt = this.now() + session.autoAdvanceMs;
+      session.bannerStatus = 'captured';
+      session.bannerEcho = `✓ ${identified.summary}`;
+      this.emit(session, {
+        type: 'captured',
+        businessId: step.businessId,
+        position,
+        summary: identified.summary,
+      });
+      return;
+    }
+
+    session.autoAdvanceAt = null;
+    if (
+      identified.code === positionEngine.ERROR_CODES.DateAxisNotFound ||
+      identified.code === positionEngine.ERROR_CODES.RowAmbiguous ||
+      identified.code === positionEngine.ERROR_CODES.UnsupportedGrid
+    ) {
+      const addr = positionEngine.toA1(eff.originRow, eff.originCol);
+      session.stepMode = 'fallback';
+      session.pendingFallback = {
+        businessId: step.businessId,
+        sheet: snapshot.sheetName,
+        row: eff.originRow,
+        col: eff.originCol,
+        address: addr,
+        date: session.referenceDate,
+        reason: identified.code,
+      };
+      session.bannerStatus = 'fallback';
+      session.bannerEcho = `已选第一点 ${addr}`;
+      this.emit(session, {
+        type: 'fallback',
+        businessId: step.businessId,
+        reason: identified.code,
+      });
+      return;
+    }
+
+    session.stepMode = 'waiting';
+    session.pendingFallback = null;
+    session.bannerStatus = 'warning';
+    session.bannerEcho = identified.message || '请点要填数的格子，不要点表头';
+  }
+
+  async applyAction(session, actionName) {
+    if (session.state !== 'recording') return;
+    if (actionName === 'cancel') {
+      await this.cancelInternal('user', session.id);
+      return;
+    }
+    if (actionName === 'prev') {
+      session.autoAdvanceAt = null;
+      if (session.stepIndex > 0) {
+        session.stepIndex -= 1;
+        session.stepMode = 'waiting';
+        session.pendingFallback = null;
+        session.bannerStatus = 'waiting';
+        session.bannerEcho = '';
+        this.emit(session, {
+          type: 'step',
+          index: session.stepIndex,
+          businessId: session.steps[session.stepIndex].businessId,
+        });
+      } else if (session.stepMode === 'fallback' || session.stepMode === 'captured') {
+        session.stepMode = 'waiting';
+        session.pendingFallback = null;
+        session.bannerStatus = 'waiting';
+        session.bannerEcho = '';
+      }
+      return;
+    }
+    if (actionName === 'skip') {
+      const step = session.steps[session.stepIndex];
+      session.skipped.add(step.businessId);
+      session.results.delete(step.businessId);
+      session.autoAdvanceAt = null;
+      session.pendingFallback = null;
+      await this.advanceStep(session);
+      return;
+    }
+    if (actionName === 'retry') {
+      const step = session.steps[session.stepIndex];
+      session.skipped.delete(step.businessId);
+      session.results.delete(step.businessId);
+      session.stepMode = 'waiting';
+      session.pendingFallback = null;
+      session.autoAdvanceAt = null;
+      session.bannerStatus = 'waiting';
+      session.bannerEcho = '';
+      return;
+    }
+    throw Error('不支持的录制操作。');
+  }
+
+  async advanceStep(session) {
+    session.autoAdvanceAt = null;
+    session.pendingFallback = null;
+    if (session.stepIndex + 1 < session.steps.length) {
+      session.stepIndex += 1;
+      session.stepMode = 'waiting';
+      session.bannerStatus = 'waiting';
+      session.bannerEcho = '';
+      this.emit(session, {
+        type: 'step',
+        index: session.stepIndex,
+        businessId: session.steps[session.stepIndex].businessId,
+      });
+      return;
+    }
+    await this.finishRecording(session);
+  }
+
+  async finishRecording(session) {
+    this.stopPump();
+    const previewItems = [];
+    for (const step of session.steps) {
+      const pos = session.results.get(step.businessId);
+      if (pos) {
+        previewItems.push({ businessId: step.businessId, name: step.name, position: pos });
+      }
+    }
+
+    let preview = { date: session.referenceDate, dateReason: 'today', sheet: session.activeSheetName, items: [], highlights: [] };
+    if (previewItems.length > 0) {
+      try {
+        preview = await this.previewInternal(session.config, {
+          items: previewItems,
+          highlight: false,
+        });
+        if (preview.sheet && preview.sheet !== session.activeSheetName) {
+          const switched = await this.trySelectSheet(session.page, session.config, preview.sheet);
+          if (switched) session.activeSheetName = preview.sheet;
+        }
+      } catch (error) {
+        preview = {
+          date: session.referenceDate,
+          dateReason: 'today',
+          sheet: session.activeSheetName,
+          items: previewItems.map(item => ({
+            businessId: item.businessId,
+            error: { code: error.code || 'PreviewFailed', message: error.message || '预览定位失败' },
+          })),
+          highlights: [],
+        };
+      }
+    }
+
+    session.preview = { date: preview.date, dateReason: preview.dateReason, sheet: preview.sheet, items: preview.items, highlights: preview.highlights || [] };
+    session.state = 'finished';
+    session.stepMode = 'finished';
+    this.emit(session, { type: 'finished' });
+  }
+
+  async tick() {
+    const session = this.session;
+    if (!session || session.state !== 'recording' || this._pumping) return;
+    this._pumping = true;
+    try {
+      if (
+        !session.page ||
+        session.page.isClosed?.() ||
+        session.generation !== this.browser.generation ||
+        gridSnapshot.documentIdentity(session.page.url()) !== gridSnapshot.documentIdentity(session.config.documentUrl)
+      ) {
+        session.state = 'error';
+        session.errorCode = 'SessionClosed';
+        session.errorMessage = '文档页面已关闭或离开目标文档，录制已结束。';
+        this.emit(session, { type: 'error', code: 'SessionClosed', message: session.errorMessage });
+        this.stopPump();
+        return;
+      }
+
+      await site.assertNoLogin(session.page);
+
+      const frame = await this.resolveFrame(session.page, session.config);
+      const pageState = await frame.evaluate(readRecorderPageState, { token: session.token });
+      if (pageState.activeSheetName) session.activeSheetName = pageState.activeSheetName;
+
+      if (!pageState.installed) {
+        await frame.evaluate(installRecorderPage, { token: session.token, bannerState: this.buildBannerState(session) });
+      }
+
+      let dirty = false;
+      for (const item of pageState.actions || []) {
+        await this.applyAction(session, item.action);
+        dirty = true;
+        if (session.state !== 'recording') break;
+      }
+
+      if (session.state === 'recording' && Array.isArray(pageState.clicks) && pageState.clicks.length > 0) {
+        const latestClick = pageState.clicks[pageState.clicks.length - 1];
+        await this.handleClick(session, latestClick);
+        dirty = true;
+      }
+
+      if (session.state === 'recording' && session.autoAdvanceAt !== null && this.now() >= session.autoAdvanceAt) {
+        await this.advanceStep(session);
+        dirty = true;
+      }
+
+      if (dirty || !pageState.installed) {
+        if (session.state === 'recording' || session.state === 'finished') {
+          await this.syncPageVisuals(session);
+        }
+      }
+    } catch (error) {
+      session.state = 'error';
+      session.errorCode = error.code || 'RecordingFailed';
+      session.errorMessage = error.message || '录制过程中发生异常，已停止录制。';
+      this.emit(session, { type: 'error', code: session.errorCode, message: session.errorMessage });
+      this.stopPump();
+      try {
+        const frame = await this.resolveFrame(session.page, session.config);
+        await frame.evaluate(clearRecorderPage, { token: session.token });
+      } catch {}
+    } finally {
+      this._pumping = false;
+    }
+  }
+
+  async status(request = {}) {
+    const session = this.session;
+    if (!session) {
+      throw Error('当前没有进行中的位置录制会话。');
+    }
+    if (request.sessionId && request.sessionId !== session.id) {
+      throw Error('位置录制会话已失效，请重新开始。');
+    }
+    while (this._pumping) {
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    if (session.state === 'recording') {
+      await this.tick();
+    } else if (session.state === 'finished') {
+      // Allow closing preview banner via Esc/button even after recording finished
+      try {
+        if (session.page && !session.page.isClosed?.() && session.generation === this.browser.generation) {
+          const frame = await this.resolveFrame(session.page, session.config);
+          const pageState = await frame.evaluate(readRecorderPageState, { token: session.token });
+          if ((pageState.actions || []).some(a => a.action === 'cancel')) {
+            await this.cancelInternal('user', session.id);
+          }
+        }
+      } catch {}
+    }
+    const since = Number.isInteger(request.sinceEventSeq) && request.sinceEventSeq >= 0 ? request.sinceEventSeq : 0;
+    return this.snapshot(session, since);
+  }
+
+  async action(request = {}) {
+    const session = this.session;
+    if (!session || (request.sessionId && request.sessionId !== session.id)) {
+      throw Error('位置录制会话已失效，请重新开始。');
+    }
+    if (!['prev', 'skip', 'retry'].includes(request.action)) {
+      throw Error('不支持的录制控制动作。');
+    }
+    while (this._pumping) {
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    await this.applyAction(session, request.action);
+    if (session.state === 'recording' || session.state === 'finished') {
+      await this.syncPageVisuals(session);
+    }
+    const since = Number.isInteger(request.sinceEventSeq) && request.sinceEventSeq >= 0 ? request.sinceEventSeq : 0;
+    return this.snapshot(session, since);
+  }
+
+  async cancelInternal(reason = 'user', sessionId = null) {
+    this.stopPump();
+    const session = this.session;
+    if (session && sessionId && session.id !== sessionId) {
+      return { cancelled: true };
+    }
+    if (session) {
+      if (session.state === 'recording' || session.state === 'finished') {
+        session.state = 'cancelled';
+        this.emit(session, { type: 'cancelled', reason });
+      }
+      try {
+        if (session.page && !session.page.isClosed?.() && session.generation === this.browser.generation) {
+          const frame = await this.resolveFrame(session.page, session.config);
+          await frame.evaluate(clearRecorderPage, { token: session.token });
+        }
+      } catch {}
+      if (reason !== 'user') {
+        this.session = null;
+      }
+    }
+    return { cancelled: true };
+  }
+
+  async cancel(reason = 'user', sessionId = null) {
+    this.stopPump();
+    while (this._pumping) {
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    return this.cancelInternal(reason, sessionId);
+  }
+
+  async clearPreview() {
+    const page = this.browser?.page;
+    if (page && !page.isClosed?.()) {
+      try {
+        const frame = await this.resolveFrame(page, { documentUrl: page.url() });
+        await frame.evaluate(clearRecorderPage, { token: this.previewToken || undefined });
+      } catch {}
+    }
+    this.previewToken = null;
+    return { cleared: true, items: [] };
+  }
+
+  async previewInternal(config, request = {}) {
+    const items = request.items;
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+      throw Error('请提供 1 至 50 个要预览的业务位置。');
+    }
+
+    const explicitDate = typeof request.date === 'string' && request.date ? request.date : null;
+    if (explicitDate) core.dateParts(explicitDate);
+
+    const targetIdentity = gridSnapshot.documentIdentity(config?.documentUrl);
+    if (!targetIdentity) throw Error('目标文档链接无效。');
+
+    let page = this.browser.page;
+    const reuseVisible =
+      this.browser.context &&
+      this.browser.headless === false &&
+      page &&
+      !page.isClosed?.() &&
+      gridSnapshot.documentIdentity(page.url()) === targetIdentity;
+
+    if (!reuseVisible) {
+      page = await this.browser.backgroundPage(config);
+    }
+
+    await site.assertNoLogin(page);
+    const activeSnapRes = await gridSnapshot.readSheetSnapshot(page, config);
+    const activeSnapshot = activeSnapRes.snapshot;
+    const sheetNames = activeSnapshot.sheetNames || [activeSnapshot.sheetName];
+
+    const dateChoice = choosePreviewDate(items, sheetNames, activeSnapshot, explicitDate, this.now());
+    const targetDate = dateChoice.date;
+
+    const snapshotsBySheet = new Map([[activeSnapshot.sheetName, activeSnapshot]]);
+    const getSnapshotForSheet = async sheetName => {
+      if (snapshotsBySheet.has(sheetName)) return snapshotsBySheet.get(sheetName);
+      const res = await gridSnapshot.readSheetSnapshot(page, config, { sheetName });
+      snapshotsBySheet.set(sheetName, res.snapshot);
+      return res.snapshot;
+    };
+
+    const resolvedItems = [];
+    const highlights = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const businessId = typeof item?.businessId === 'string' ? item.businessId : '';
+      const label = typeof item?.name === 'string' && item.name ? item.name : businessId;
+      const color = HIGHLIGHT_COLORS[i % HIGHLIGHT_COLORS.length];
+      const pos = item?.position;
+
+      if (!pos || typeof pos !== 'object' || pos.status !== 'configured') {
+        resolvedItems.push({
+          businessId,
+          error: { code: 'Unconfigured', message: '尚未录制填写位置' },
+        });
+        continue;
+      }
+
+      if (pos.mode === 'fixed') {
+        const fixedLoc = locateFixedPosition(pos, targetDate, sheetNames);
+        if (!fixedLoc.ok) {
+          resolvedItems.push({
+            businessId,
+            error: { code: fixedLoc.code, message: fixedLoc.message },
+          });
+          continue;
+        }
+        resolvedItems.push({
+          businessId,
+          sheet: fixedLoc.sheet,
+          address: fixedLoc.address,
+        });
+        highlights.push({
+          businessId,
+          label,
+          address: fixedLoc.address,
+          row: fixedLoc.row,
+          col: fixedLoc.col,
+          endRow: fixedLoc.row,
+          endCol: fixedCoordEnd(fixedLoc.col),
+          sheet: fixedLoc.sheet,
+          color,
+        });
+        continue;
+      }
+
+      const id = extractIdentity(item);
+      if (!id) {
+        resolvedItems.push({
+          businessId,
+          error: { code: positionEngine.ERROR_CODES.IdentityMismatch, message: '填写位置配置无效，请重新录制' },
+        });
+        continue;
+      }
+
+      const sheetCheck = positionEngine.resolveSheetName(id.sheet, targetDate, sheetNames);
+      if (!sheetCheck.ok) {
+        resolvedItems.push({
+          businessId,
+          error: { code: sheetCheck.code, message: sheetCheck.message },
+        });
+        continue;
+      }
+
+      let targetSnapshot;
+      try {
+        targetSnapshot = await getSnapshotForSheet(sheetCheck.sheetName);
+      } catch (error) {
+        resolvedItems.push({
+          businessId,
+          error: { code: error.code || 'SheetMissing', message: error.message },
+        });
+        continue;
+      }
+
+      const located = positionEngine.locate(targetSnapshot, id, targetDate);
+      if (!located.ok) {
+        resolvedItems.push({
+          businessId,
+          error: { code: located.code, message: located.message },
+        });
+        continue;
+      }
+
+      const eff = gridSnapshot.effectiveCell(targetSnapshot, located.row, located.col);
+      resolvedItems.push({
+        businessId,
+        sheet: located.sheet,
+        address: located.address,
+      });
+      highlights.push({
+        businessId,
+        label,
+        address: located.address,
+        row: located.row,
+        col: located.col,
+        endRow: eff.merge ? eff.merge.endRow : located.row,
+        endCol: eff.merge ? eff.merge.endCol : located.col,
+        sheet: located.sheet,
+        color,
+      });
+    }
+
+    const locatedSheets = [...new Set(resolvedItems.filter(r => r.sheet).map(r => r.sheet))];
+    const primarySheet = locatedSheets.length === 1 ? locatedSheets[0] : activeSnapshot.sheetName;
+
+    if (request.highlight !== false && reuseVisible && highlights.length > 0) {
+      if (primarySheet && primarySheet !== activeSnapshot.sheetName) {
+        await this.trySelectSheet(page, config, primarySheet);
+      }
+      const frame = await this.resolveFrame(page, config);
+      this.previewToken = crypto.randomUUID().replaceAll('-', '');
+      await frame.evaluate(installRecorderPage, {
+        token: this.previewToken,
+        bannerState: {
+          capturing: false,
+          standalonePreview: true,
+          stepText: '已高亮预览各业务的填写位置（只读）',
+          echoText: '',
+          status: 'waiting',
+          showPrev: false,
+          showSkip: false,
+          cancelLabel: '关闭高亮 (Esc)',
+        },
+      });
+      await frame.evaluate(renderHighlightsPage, {
+        token: this.previewToken,
+        highlights,
+        activeSheetName: primarySheet,
+      });
+    }
+
+    return {
+      date: targetDate,
+      dateReason: dateChoice.reason,
+      sheet: primarySheet,
+      items: resolvedItems,
+      highlights,
+    };
+  }
+
+  async preview(config, request = {}) {
+    if (request.clear === true) {
+      return this.clearPreview();
+    }
+    const result = await this.previewInternal(config, request);
+    return {
+      date: result.date,
+      dateReason: result.dateReason,
+      sheet: result.sheet,
+      items: result.items,
+    };
+  }
+}
+
+function fixedCoordEnd(v) {
+  return v;
+}
+
+module.exports = {
+  PositionRecorder,
+  beijingToday,
+  addDaysIso,
+  daysBetweenIso,
+  nextMonthFirstDay,
+  findCurrentMonthSheet,
+  inferFixedPosition,
+  locateFixedPosition,
+  choosePreviewDate,
+  installRecorderPage,
+  updateRecorderPage,
+  readRecorderPageState,
+  renderHighlightsPage,
+  clearRecorderPage,
+  switchSheetInPage,
+};

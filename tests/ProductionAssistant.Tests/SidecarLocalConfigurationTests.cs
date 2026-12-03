@@ -25,7 +25,8 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         "settings.saveNotification", "settings.saveNotificationRules", "daily.create", "daily.saveTemplate",
         "tencentSheet.sessionStatus", "tencentSheet.sessionOpen", "tencentSheet.sessionVerify", "tencentSheet.sessionClose",
         "tencentSheet.sessionClear", "tencentSheet.sessionLoginBegin", "tencentSheet.sessionLoginStatus", "tencentSheet.sessionLoginRefresh", "tencentSheet.sessionLoginCancel",
-        "tencentSheet.sessionLoginConsent", "tencentSheet.sessionLoginAgreement"
+        "tencentSheet.sessionLoginConsent", "tencentSheet.sessionLoginAgreement",
+        "tencentSheet.positionRecordStart", "tencentSheet.positionRecordStatus", "tencentSheet.positionRecordAction", "tencentSheet.positionRecordCancel", "tencentSheet.positionPreview"
     ];
     internal static readonly string[] ExpectedUnmigratedOperations =
     [
@@ -106,6 +107,60 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
             new { documentUrl = "https://docs.qq.com/sheet/fixture", permissionTargets = new[] { new { sheetName = "fixture", address = "A1" } }, refreshPermissions = true });
         Assert.False(targetCheck.GetProperty("ok").GetBoolean());
         Assert.Contains("执行时检查", targetCheck.GetProperty("error").GetString());
+        Assert.False(Directory.Exists(Path.Combine(_folder, "tencent-sheet-profile")));
+    }
+
+    [Fact]
+    public async Task Position_recording_protocol_validates_arguments_and_cancels_without_starting_browser()
+    {
+        await using var sidecar = await SidecarSession.StartAsync(_folder);
+        var created = await sidecar.SendAsync("tencentSheet.create", new { documentUrl = "https://docs.qq.com/sheet/recorder-fixture" });
+        AssertSuccess(created);
+        var id = created.GetProperty("data").GetProperty("id").GetString()!;
+
+        // Cancel and clear preview succeed immediately when no worker/browser is active.
+        var cancel = await sidecar.SendAsync("tencentSheet.positionRecordCancel");
+        AssertSuccess(cancel);
+        Assert.True(cancel.GetProperty("data").GetProperty("cancelled").GetBoolean());
+
+        var clear = await sidecar.SendAsync("tencentSheet.positionPreview", new { clear = true });
+        AssertSuccess(clear);
+        Assert.True(clear.GetProperty("data").GetProperty("cleared").GetBoolean());
+
+        // Invalid steps, mismatched configRevision, missing sessionId, invalid action, and invalid date are rejected before starting worker.
+        var emptySteps = await sidecar.SendAsync("tencentSheet.positionRecordStart", new { id, steps = Array.Empty<object>() });
+        Assert.False(emptySteps.GetProperty("ok").GetBoolean());
+
+        var dupSteps = await sidecar.SendAsync("tencentSheet.positionRecordStart", new
+        {
+            id,
+            steps = new[] { new { businessId = "a", name = "A" }, new { businessId = "a", name = "B" } }
+        });
+        Assert.False(dupSteps.GetProperty("ok").GetBoolean());
+
+        var staleRevision = await sidecar.SendAsync("tencentSheet.positionRecordStart", new
+        {
+            id,
+            configRevision = 99,
+            steps = new[] { new { businessId = "a", name = "A" } }
+        });
+        Assert.False(staleRevision.GetProperty("ok").GetBoolean());
+        Assert.Contains("文档配置已变化", staleRevision.GetProperty("error").GetString());
+
+        var badStatus = await sidecar.SendAsync("tencentSheet.positionRecordStatus", new { id, sessionId = "" });
+        Assert.False(badStatus.GetProperty("ok").GetBoolean());
+
+        var badAction = await sidecar.SendAsync("tencentSheet.positionRecordAction", new { id, sessionId = "s1", action = "write" });
+        Assert.False(badAction.GetProperty("ok").GetBoolean());
+
+        var badPreviewDate = await sidecar.SendAsync("tencentSheet.positionPreview", new
+        {
+            id,
+            date = "2026-02-30",
+            items = new[] { new { businessId = "a", position = new { status = "unconfigured" } } }
+        });
+        Assert.False(badPreviewDate.GetProperty("ok").GetBoolean());
+
         Assert.False(Directory.Exists(Path.Combine(_folder, "tencent-sheet-profile")));
     }
 

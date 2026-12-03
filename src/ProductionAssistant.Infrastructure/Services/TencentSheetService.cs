@@ -54,6 +54,14 @@ public sealed class TencentSheetService : IAsyncDisposable
                 using var probe = AcquireProfileLease();
                 return JsonSerializer.SerializeToElement(Models.TencentSessionStatus.Closed, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             }
+            if ((string?)request["operation"] == "positionRecordCancel" && (_worker is null || _worker.HasExited))
+            {
+                return JsonSerializer.SerializeToElement(new { cancelled = true }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
+            if ((string?)request["operation"] == "positionPreview" && (bool?)request["clear"] == true && (_worker is null || _worker.HasExited))
+            {
+                return JsonSerializer.SerializeToElement(new { cleared = true, items = Array.Empty<object>() }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
             if (_worker is null || _worker.HasExited) StartWorker();
             JsonDocument result;
             try
