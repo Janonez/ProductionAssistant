@@ -60,20 +60,23 @@ module.exports = async function checkBusinessConfiguration(page) {
 
   // Wait for recording flow to finish into preview confirmation
   await previewConfirmDialog.waitFor();
-  await previewConfirmDialog.getByText(/下月首日/).waitFor();
+  await previewConfirmDialog.getByText(/跨月已验证/).first().waitFor();
+  await previewConfirmDialog.getByText(/已识别 31 个填报日（1月1日 – 1月31日）/).first().waitFor();
   await previewConfirmDialog.getByRole('button', { name: '确认保存', exact: true }).click();
   await previewConfirmDialog.waitFor({ state: 'hidden' });
 
   assert.equal(await rows.count(), 2);
   await business.getByText('2/2 已定位', { exact: true }).waitFor();
+  assert.equal(await business.locator('[aria-label="业务列表"] [data-slot=item-description]').count(), 0);
   assert.equal(await rows.first().locator('[data-slot=badge]').count(), 0);
   assert.equal(await rows.first().getByRole('switch').count(), 0);
-  assert.ok(!(await rows.first().textContent()).match(/起|每天|步长|日期轴|F9/));
+  assert.ok(!(await rows.first().textContent()).match(/起|每天|步长|日期轴|按日期找列|F9/));
 
   // Verify standalone preview dialog when all businesses are configured
   await business.getByRole('button', { name: '预览位置', exact: true }).click();
   await standalonePreviewDialog.waitFor();
-  await standalonePreviewDialog.getByText('H9', { exact: false }).waitFor();
+  await standalonePreviewDialog.getByText('已识别 31 个填报日（12月1日 – 12月31日）', { exact: false }).first().waitFor();
+  assert.ok(!(await standalonePreviewDialog.textContent()).includes('H9'));
   await standalonePreviewDialog.getByRole('button', { name: '关闭', exact: true }).first().click();
   await standalonePreviewDialog.waitFor({ state: 'hidden' });
 

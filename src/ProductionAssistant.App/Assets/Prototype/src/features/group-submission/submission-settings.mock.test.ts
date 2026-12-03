@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createPositionAdapter } from './position-adapter'
 import { createFixedFixture, createIdentityFixture } from './submission-settings.mock'
-import { defaultBusinessName, positionSummaryText, previewBannerText } from './business-configuration.types'
+import { defaultBusinessName, formatMatchedDaysText, formatMonthDay, positionSummaryText, previewBannerText } from './business-configuration.types'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('../../bridge/index', () => ({ invoke }))
@@ -69,6 +69,9 @@ it('formats human-readable names, summaries and preview explanations', () => {
   expect(positionSummaryText(createFixedFixture())).toContain('按固定间隔定位')
   expect(positionSummaryText({ status: 'unconfigured' })).toBe('待录制位置')
   expect(positionSummaryText({ status: 'invalid' })).toBe('位置已失效，请重新录制')
-  expect(previewBannerText({ date: '2027-01-01', dateReason: 'next-month', sheet: '日报（27年1月）', items: [] })).toContain('下月首日')
-  expect(previewBannerText({ date: '2026-12-02', dateReason: 'nearest-available', sheet: '日报（26年12月）', items: [] })).toContain('最近一天 2026-12-02')
+  expect(previewBannerText({ date: '2027-01-01', dateReason: 'next-month', sheet: '日报（27年1月）', items: [] })).toContain('高亮下月填报范围')
+  expect(previewBannerText({ date: '2026-12-02', dateReason: 'nearest-available', sheet: '日报（26年12月）', items: [] })).toContain('最近可用月份的填报范围')
+  expect(formatMonthDay('2026-12-01')).toBe('12月1日')
+  expect(formatMatchedDaysText({ matchedDays: 31, firstDate: '2026-12-01', lastDate: '2026-12-31' }, 'identity')).toBe('已识别 31 个填报日（12月1日 – 12月31日）')
+  expect(formatMatchedDaysText({ matchedDays: 31, firstDate: '2026-12-01', lastDate: '2026-12-31' }, 'fixed')).toBe('已推算 31 个填报日（12月1日 – 12月31日）· 表格结构变化后需重录')
 })

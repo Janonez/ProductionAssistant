@@ -42,6 +42,8 @@ export function createFixedFixture(address = 'F9', nextAddress = 'G9', sheet = '
   }
 }
 
+const TEST_COLORS = ['#C2703D', '#2563EB', '#059669', '#7C3AED']
+
 // Test-only in-memory position recording adapter matching A3's snapshot protocol.
 export function createPositionTestAdapter(options?: {
   onStart?: (steps: RecordingStepInput[]) => Promise<RecordingSessionSnapshot> | RecordingSessionSnapshot
@@ -117,6 +119,11 @@ export function createPositionTestAdapter(options?: {
             businessId: step.businessId,
             sheet: '下料、焊接（27年1月）',
             address: `F${9 + index}`,
+            color: TEST_COLORS[index % TEST_COLORS.length],
+            matchedDays: 31,
+            firstDate: '2027-01-01',
+            lastDate: '2027-01-31',
+            crossMonthVerified: true,
           })),
         },
         errorCode: null,
@@ -143,6 +150,11 @@ export function createPositionTestAdapter(options?: {
           businessId: item.businessId,
           sheet: '下料、焊接（26年12月）',
           address: `H${9 + index}`,
+          color: TEST_COLORS[index % TEST_COLORS.length],
+          matchedDays: 31,
+          firstDate: '2026-12-01',
+          lastDate: '2026-12-31',
+          crossMonthVerified: false,
         })),
       }
     },

@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemSeparator, ItemTitle } from '../../components/ui/item'
 import { Spinner } from '../../components/ui/spinner'
 import {
-  positionSummaryText,
+  formatMatchedDaysText,
   previewBannerText,
   type BusinessListItem,
   type BusinessPositionUpdate,
@@ -317,9 +317,6 @@ export function PositionRecorderDialog({
                           {itemStatus}
                         </Badge>
                       </ItemTitle>
-                      {item.position && (
-                        <ItemDescription className="text-xs">{positionSummaryText(item.position)}</ItemDescription>
-                      )}
                     </ItemContent>
                   </Item>
                 </Fragment>
@@ -354,7 +351,11 @@ export function PositionRecorderDialog({
                   <Item size="sm" role="listitem" className="min-h-14 rounded-none border-0">
                     <ItemContent className="min-w-0">
                       <ItemTitle>
+                        {previewItem?.color && !previewItem.error && (
+                          <span data-slot="position-color-dot" aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: previewItem.color }} />
+                        )}
                         <span className="truncate">{step.name}</span>
+                        {previewItem?.crossMonthVerified && !previewItem.error && <Badge variant="outline">跨月已验证</Badge>}
                         {pos?.mode === 'fixed' && <Badge variant="secondary">固定间隔</Badge>}
                         {!pos && <Badge variant="secondary">未录制</Badge>}
                       </ItemTitle>
@@ -363,14 +364,7 @@ export function PositionRecorderDialog({
                           ? '已跳过此业务，如需填报请重新录制。'
                           : previewItem?.error
                             ? <span className="text-destructive">{previewItem.error.message}</span>
-                            : <>
-                              <span>{positionSummaryText(pos)}</span>
-                              {previewItem?.address && (
-                                <span className="ml-2 text-muted-foreground">
-                                  {previewItem.sheet ? `${previewItem.sheet} · ` : ''}{previewItem.address}
-                                </span>
-                              )}
-                            </>}
+                            : formatMatchedDaysText(previewItem, pos.mode)}
                       </ItemDescription>
                     </ItemContent>
                     <ItemActions className="shrink-0">
@@ -509,20 +503,17 @@ export function PositionPreviewDialog({
                   <Item size="sm" role="listitem" className="min-h-14 rounded-none border-0">
                     <ItemContent className="min-w-0">
                       <ItemTitle>
+                        {entry?.color && !entry.error && (
+                          <span data-slot="position-color-dot" aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: entry.color }} />
+                        )}
                         <span className="truncate">{item.name}</span>
+                        {entry?.crossMonthVerified && !entry.error && <Badge variant="outline">跨月已验证</Badge>}
                         {item.position.status === 'configured' && item.position.mode === 'fixed' && <Badge variant="secondary">固定间隔</Badge>}
                       </ItemTitle>
                       <ItemDescription className="line-clamp-none text-xs">
                         {entry?.error
                           ? <span className="text-destructive">{entry.error.message}</span>
-                          : <>
-                            <span>{positionSummaryText(item.position)}</span>
-                            {entry?.address && (
-                              <span className="ml-2 text-muted-foreground">
-                                {entry.sheet ? `${entry.sheet} · ` : ''}{entry.address}
-                              </span>
-                            )}
-                          </>}
+                          : formatMatchedDaysText(entry, item.position.status === 'configured' ? item.position.mode : undefined)}
                       </ItemDescription>
                     </ItemContent>
                     <ItemActions className="shrink-0">

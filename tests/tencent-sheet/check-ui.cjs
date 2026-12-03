@@ -122,7 +122,16 @@ async function main(){
               date: '2027-01-01',
               dateReason: 'next-month',
               sheet: '下料、焊接（27年1月）',
-              items: sess.steps.map((s, idx) => ({ businessId: s.businessId, sheet: '下料、焊接（27年1月）', address: 'F' + (9 + idx) }))
+              items: sess.steps.map((s, idx) => ({
+                businessId: s.businessId,
+                sheet: '下料、焊接（27年1月）',
+                address: 'F' + (9 + idx),
+                color: ['#C2703D', '#2563EB', '#059669', '#7C3AED'][idx % 4],
+                matchedDays: 31,
+                firstDate: '2027-01-01',
+                lastDate: '2027-01-31',
+                crossMonthVerified: true
+              }))
             },
             errorCode: null, errorMessage: null, eventSeq: 2 + sess.polls, events: []
           };
@@ -133,7 +142,16 @@ async function main(){
             date: '2026-12-03',
             dateReason: 'today',
             sheet: '下料、焊接（26年12月）',
-            items: (request.payload.items || []).map((it, idx) => ({ businessId: it.businessId, sheet: '下料、焊接（26年12月）', address: 'H' + (9 + idx) }))
+            items: (request.payload.items || []).map((it, idx) => ({
+              businessId: it.businessId,
+              sheet: '下料、焊接（26年12月）',
+              address: 'H' + (9 + idx),
+              color: ['#C2703D', '#2563EB', '#059669', '#7C3AED'][idx % 4],
+              matchedDays: 31,
+              firstDate: '2026-12-01',
+              lastDate: '2026-12-31',
+              crossMonthVerified: false
+            }))
           };
         }
         if(request.operation==='tencentSheet.runs')data={runs:[{id:'old-run',businessDate:'2026-08-30',time:'2026-08-31 08:30:00',source:'automatic',status:'失败或待确认',phase:'write',error:'刷新回读未确认',data:[{Id:'cut',Name:'下料量',Value:0,Unit:'吨',Source:'本地历史来源',Period:'2026-08-30',RecordCount:1}]}]};

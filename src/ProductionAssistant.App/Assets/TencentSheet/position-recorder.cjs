@@ -45,6 +45,17 @@ function nextMonthFirstDay(isoDate) {
   return `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}-01`;
 }
 
+function monthDates(isoDate) {
+  const { year, month } = core.dateParts(isoDate);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const prefix = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-`;
+  const dates = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    dates.push(`${prefix}${String(d).padStart(2, '0')}`);
+  }
+  return dates;
+}
+
 function findCurrentMonthSheet(sheetNames, todayIso) {
   if (!Array.isArray(sheetNames) || sheetNames.length === 0) return null;
   const { year, month } = core.dateParts(todayIso);
@@ -752,6 +763,28 @@ function installRecorderPage({ token, bannerState }) {
         continue;
       }
 
+      if (sameSheet && Array.isArray(item.rangeCells)) {
+        for (const rc of item.rangeCells) {
+          const rbox = resolveCellBox(rc);
+          if (!rbox) continue;
+          const rangeEl = document.createElement('div');
+          rangeEl.dataset.paHighlightRange = item.businessId || '';
+          Object.assign(rangeEl.style, {
+            position: 'fixed',
+            left: `${rbox.left}px`,
+            top: `${rbox.top}px`,
+            width: `${rbox.width}px`,
+            height: `${rbox.height}px`,
+            border: `1px dashed ${color}99`,
+            background: `${color}1A`,
+            boxSizing: 'border-box',
+            borderRadius: '2px',
+            pointerEvents: 'none',
+          });
+          highlightLayer.appendChild(rangeEl);
+        }
+      }
+
       const boxEl = document.createElement('div');
       boxEl.dataset.paHighlightBusiness = item.businessId || '';
       boxEl.dataset.paHighlightAddress = item.address || '';
@@ -762,14 +795,14 @@ function installRecorderPage({ token, bannerState }) {
         width: `${box.width}px`,
         height: `${box.height}px`,
         border: `2px solid ${color}`,
-        background: `${color}22`,
+        background: `${color}2E`,
         boxSizing: 'border-box',
         borderRadius: '3px',
         pointerEvents: 'none',
       });
 
       const tagEl = document.createElement('div');
-      tagEl.textContent = item.label ? `${item.label} · ${item.address}` : item.address;
+      tagEl.textContent = item.label || item.address;
       Object.assign(tagEl.style, {
         position: 'absolute',
         left: '-2px',
@@ -806,7 +839,9 @@ function installRecorderPage({ token, bannerState }) {
           flexShrink: '0',
         });
         const text = document.createElement('span');
-        text.textContent = `${item.label || item.businessId} · ${item.address}${!sameSheet && item.sheet ? `（${item.sheet}）` : ''}`;
+        const daysSuffix = item.matchedDays > 0 ? `（已识别 ${item.matchedDays} 天）` : '';
+        const sheetSuffix = !sameSheet && item.sheet ? `（${item.sheet}）` : '';
+        text.textContent = `${item.label || item.businessId}${daysSuffix}${sheetSuffix}`;
         chip.append(dot, text);
         chipPanel.appendChild(chip);
       }
@@ -1640,7 +1675,14 @@ class PositionRecorder {
       gridSnapshot.documentIdentity(page.url()) === targetIdentity;
 
     if (!reuseVisible) {
-      page = await this.browser.backgroundPage(config);
+      if (request.highlight === true && typeof this.browser.open === 'function') {
+        await this.browser.open(config, false);
+        page = this.browser.page;
+      } else {
+        page = await this.browser.backgroundPage(config);
+      }
+    } else if (request.highlight === true) {
+      await page.bringToFront?.();
     }
 
     await site.assertNoLogin(page);
@@ -1650,6 +1692,8 @@ class PositionRecorder {
 
     const dateChoice = choosePreviewDate(items, sheetNames, activeSnapshot, explicitDate, this.now());
     const targetDate = dateChoice.date;
+    const allMonthDates = monthDates(targetDate);
+    const crossMonthVerified = dateChoice.reason === 'next-month';
 
     const snapshotsBySheet = new Map([[activeSnapshot.sheetName, activeSnapshot]]);
     const getSnapshotForSheet = async sheetName => {
@@ -1686,10 +1730,31 @@ class PositionRecorder {
           });
           continue;
         }
+        const rangeCells = [];
+        const matchedDates = [];
+        for (const iso of allMonthDates) {
+          const dayLoc = locateFixedPosition(pos, iso, sheetNames);
+          if (!dayLoc.ok || dayLoc.sheet !== fixedLoc.sheet || dayLoc.row < 0 || dayLoc.col < 0) continue;
+          matchedDates.push(iso);
+          rangeCells.push({
+            row: dayLoc.row,
+            col: dayLoc.col,
+            endRow: dayLoc.row,
+            endCol: dayLoc.col,
+          });
+        }
+        const firstDate = matchedDates[0] || targetDate;
+        const lastDate = matchedDates[matchedDates.length - 1] || targetDate;
+        const matchedDays = matchedDates.length || 1;
         resolvedItems.push({
           businessId,
           sheet: fixedLoc.sheet,
           address: fixedLoc.address,
+          color,
+          matchedDays,
+          firstDate,
+          lastDate,
+          crossMonthVerified,
         });
         highlights.push({
           businessId,
@@ -1701,6 +1766,8 @@ class PositionRecorder {
           endCol: fixedCoordEnd(fixedLoc.col),
           sheet: fixedLoc.sheet,
           color,
+          matchedDays,
+          rangeCells: rangeCells.length ? rangeCells : [{ row: fixedLoc.row, col: fixedLoc.col, endRow: fixedLoc.row, endCol: fixedLoc.col }],
         });
         continue;
       }
@@ -1743,11 +1810,33 @@ class PositionRecorder {
         continue;
       }
 
+      const rangeCells = [];
+      const matchedDates = [];
+      for (const iso of allMonthDates) {
+        const dayLoc = positionEngine.locate(targetSnapshot, id, iso);
+        if (!dayLoc.ok) continue;
+        const dayEff = gridSnapshot.effectiveCell(targetSnapshot, dayLoc.row, dayLoc.col);
+        matchedDates.push(iso);
+        rangeCells.push({
+          row: dayLoc.row,
+          col: dayLoc.col,
+          endRow: dayEff.merge ? dayEff.merge.endRow : dayLoc.row,
+          endCol: dayEff.merge ? dayEff.merge.endCol : dayLoc.col,
+        });
+      }
+      const firstDate = matchedDates[0] || targetDate;
+      const lastDate = matchedDates[matchedDates.length - 1] || targetDate;
+      const matchedDays = matchedDates.length || 1;
       const eff = gridSnapshot.effectiveCell(targetSnapshot, located.row, located.col);
       resolvedItems.push({
         businessId,
         sheet: located.sheet,
         address: located.address,
+        color,
+        matchedDays,
+        firstDate,
+        lastDate,
+        crossMonthVerified,
       });
       highlights.push({
         businessId,
@@ -1759,13 +1848,20 @@ class PositionRecorder {
         endCol: eff.merge ? eff.merge.endCol : located.col,
         sheet: located.sheet,
         color,
+        matchedDays,
+        rangeCells: rangeCells.length ? rangeCells : [{
+          row: located.row,
+          col: located.col,
+          endRow: eff.merge ? eff.merge.endRow : located.row,
+          endCol: eff.merge ? eff.merge.endCol : located.col,
+        }],
       });
     }
 
     const locatedSheets = [...new Set(resolvedItems.filter(r => r.sheet).map(r => r.sheet))];
     const primarySheet = locatedSheets.length === 1 ? locatedSheets[0] : activeSnapshot.sheetName;
 
-    if (request.highlight !== false && reuseVisible && highlights.length > 0) {
+    if (request.highlight !== false && (reuseVisible || request.highlight === true) && highlights.length > 0) {
       if (primarySheet && primarySheet !== activeSnapshot.sheetName) {
         await this.trySelectSheet(page, config, primarySheet);
       }
@@ -1824,6 +1920,7 @@ module.exports = {
   addDaysIso,
   daysBetweenIso,
   nextMonthFirstDay,
+  monthDates,
   findCurrentMonthSheet,
   inferFixedPosition,
   locateFixedPosition,

@@ -6,11 +6,10 @@ import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../components/ui/dropdown-menu'
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemSeparator, ItemTitle } from '../../components/ui/item'
+import { Item, ItemActions, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from '../../components/ui/item'
 import { BusinessConfigDialog } from './BusinessConfigDialog'
 import { PositionPreviewDialog, PositionRecorderDialog } from './BusinessPositionField'
 import {
-  positionSummaryText,
   type BusinessDataOption,
   type BusinessListItem,
   type ConfigurationSaveResult,
@@ -25,12 +24,6 @@ function badgeFor(item: BusinessListItem) {
   if (item.position.status === 'invalid') return { label: '需重新录制', variant: 'secondary' as const }
   if (item.position.mode === 'fixed') return { label: '固定间隔', variant: 'secondary' as const }
   return null
-}
-
-function rowDescription(item: BusinessListItem) {
-  const sourceLabel = item.dataSource?.label?.trim()
-  const posText = positionSummaryText(item.position)
-  return sourceLabel ? `${sourceLabel} · ${posText}` : posText
 }
 
 export function BusinessConfiguration({ items, dataOptions, adapter, save, refresh, canPick = false, connected = canPick }: {
@@ -124,7 +117,6 @@ export function BusinessConfiguration({ items, dataOptions, adapter, save, refre
                     <span className="min-w-0 truncate">{item.name}</span>
                     {badge && <Badge variant={badge.variant}>{badge.label}</Badge>}
                   </ItemTitle>
-                  <ItemDescription className="line-clamp-none text-xs">{rowDescription(item)}</ItemDescription>
                 </ItemContent>
                 <ItemActions className="shrink-0">
                   {needsRecord && (

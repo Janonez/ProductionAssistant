@@ -76,6 +76,11 @@ export type RecordingPreviewItem = {
   businessId: string
   sheet?: string
   address?: string
+  color?: string
+  matchedDays?: number
+  firstDate?: string
+  lastDate?: string
+  crossMonthVerified?: boolean
   error?: { code: string; message: string }
 }
 export type RecordingPreviewResult = {
@@ -150,13 +155,33 @@ export function positionSummaryText(position: BusinessPosition) {
     : basePath
 }
 
+export function formatMonthDay(iso: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  if (!match) return iso
+  return `${Number(match[2])}月${Number(match[3])}日`
+}
+
+export function formatMatchedDaysText(
+  item: Pick<RecordingPreviewItem, 'matchedDays' | 'firstDate' | 'lastDate'> | undefined,
+  mode?: 'identity' | 'fixed',
+) {
+  if (item?.matchedDays && item.firstDate && item.lastDate) {
+    const range = `${formatMonthDay(item.firstDate)} – ${formatMonthDay(item.lastDate)}`
+    return mode === 'fixed'
+      ? `已推算 ${item.matchedDays} 个填报日（${range}）· 表格结构变化后需重录`
+      : `已识别 ${item.matchedDays} 个填报日（${range}）`
+  }
+  if (mode === 'fixed') return '按固定间隔推算 · 表格结构变化后需重录'
+  return '已识别填报位置'
+}
+
 export function previewBannerText(preview: RecordingPreviewResult) {
   const sheetLabel = preview.sheet ? `「${preview.sheet}」` : '目标工作表'
   if (preview.dateReason === 'next-month') {
-    return `已在${sheetLabel}高亮预览 ${preview.date}（下月首日）的填写位置，顺带核对跨月换表。`
+    return `已在${sheetLabel}高亮下月填报范围，顺带验证跨月换表。`
   }
   if (preview.dateReason === 'nearest-available') {
-    return `今日不在当前表内，已在${sheetLabel}高亮预览最近一天 ${preview.date} 的填写位置。`
+    return `今日不在当前表内，已在${sheetLabel}高亮最近可用月份的填报范围。`
   }
-  return `已在${sheetLabel}高亮预览 ${preview.date} 的填写位置。`
+  return `已在${sheetLabel}高亮本月填报范围，请核对文档中的彩色标注。`
 }

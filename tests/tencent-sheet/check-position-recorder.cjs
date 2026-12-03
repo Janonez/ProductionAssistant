@@ -486,8 +486,17 @@ async function runBrowserAndStateMachineTests() {
     assert.equal(finished.activeSheetName, '下料、焊接（27年1月）');
     assert.equal(await page.locator('[data-pa-highlight-business]').count(), 4);
     const boxTexts = await page.locator('[data-pa-highlight-business]').allInnerTexts();
-    assert.ok(boxTexts.some(t => t.includes('下料量') && t.includes('F3')));
-    assert.ok(boxTexts.some(t => t.includes('板材入库量') && t.includes('G8')));
+    assert.ok(boxTexts.some(t => t.includes('下料量')));
+    assert.ok(boxTexts.some(t => t.includes('板材入库量')));
+    assert.equal(await page.locator('[data-pa-highlight-business="cut"]').getAttribute('data-pa-highlight-address'), 'F3');
+    assert.equal(await page.locator('[data-pa-highlight-business="plate_in"]').getAttribute('data-pa-highlight-address'), 'G8');
+    assert.equal(finished.preview.items[0].matchedDays, 5);
+    assert.equal(finished.preview.items[0].firstDate, '2027-01-01');
+    assert.equal(finished.preview.items[0].lastDate, '2027-01-05');
+    assert.equal(finished.preview.items[0].crossMonthVerified, true);
+    assert.ok(finished.preview.items[0].color);
+    assert.equal(await page.locator('[data-pa-highlight-range="cut"]').count(), 5);
+    assert.equal(await page.locator('[data-pa-highlight-range="plate_in"]').count(), 5);
     await full.cancel('user', fullStart.sessionId);
 
     // 6. Software action('skip') and fallback to fixed mode (DateAxisNotFound & RowAmbiguous)

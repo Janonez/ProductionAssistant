@@ -290,7 +290,16 @@ it('supports batch add and immediately records positions with polling, skip, sin
           date: '2027-01-01',
           dateReason: 'next-month',
           sheet: '下料、焊接（27年1月）',
-          items: [{ businessId: firstSteps[0].businessId, sheet: '下料、焊接（27年1月）', address: 'F9' }],
+          items: [{
+            businessId: firstSteps[0].businessId,
+            sheet: '下料、焊接（27年1月）',
+            address: 'F9',
+            color: '#C2703D',
+            matchedDays: 31,
+            firstDate: '2027-01-01',
+            lastDate: '2027-01-31',
+            crossMonthVerified: true,
+          }],
         },
         errorCode: null,
         errorMessage: null,
@@ -317,7 +326,16 @@ it('supports batch add and immediately records positions with polling, skip, sin
           date: '2027-01-01',
           dateReason: 'next-month',
           sheet: '下料、焊接（27年1月）',
-          items: [{ businessId: firstSteps[0].businessId, sheet: '下料、焊接（27年1月）', address: 'F9' }],
+          items: [{
+            businessId: firstSteps[0].businessId,
+            sheet: '下料、焊接（27年1月）',
+            address: 'F9',
+            color: '#C2703D',
+            matchedDays: 31,
+            firstDate: '2027-01-01',
+            lastDate: '2027-01-31',
+            crossMonthVerified: true,
+          }],
         },
         errorCode: null,
         errorMessage: null,
@@ -337,6 +355,11 @@ it('supports batch add and immediately records positions with polling, skip, sin
           businessId: it.businessId,
           sheet: '下料、焊接（27年1月）',
           address: `F${9 + idx}`,
+          color: idx === 0 ? '#C2703D' : '#2563EB',
+          matchedDays: 31,
+          firstDate: '2027-01-01',
+          lastDate: '2027-01-31',
+          crossMonthVerified: true,
         })),
       }
     },
@@ -362,8 +385,10 @@ it('supports batch add and immediately records positions with polling, skip, sin
   await act(async () => { await vi.advanceTimersByTimeAsync(10) })
   expect(actionSpy).toHaveBeenCalledWith('sess-1', 'skip', 2)
   expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('核对填报位置')
-  expect(dialog().textContent).toContain('下月首日')
+  expect(dialog().textContent).toContain('跨月已验证')
+  expect(dialog().textContent).toContain('已识别 31 个填报日（1月1日 – 1月31日）')
   expect(dialog().textContent).toContain('已跳过此业务')
+  expect(dialog().textContent).not.toContain('F9')
 
   // Single-item re-record from preview merges back and refreshes combined preview.
   const reRecordButtons = [...dialog().querySelectorAll<HTMLButtonElement>('button')].filter(b => b.textContent?.trim() === '重新录制')
@@ -372,6 +397,8 @@ it('supports batch add and immediately records positions with polling, skip, sin
   await act(async () => { await vi.advanceTimersByTimeAsync(260) })
   expect(previewSpy).toHaveBeenCalledTimes(1)
   expect(dialog().textContent).toContain('固定间隔')
+  expect(dialog().textContent).toContain('已推算 31 个填报日（1月1日 – 1月31日）')
+  expect(dialog().querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(2)
 
   await click(button('确认保存', dialog()))
   await act(async () => { await vi.advanceTimersByTimeAsync(10) })
@@ -385,12 +412,12 @@ it('supports batch add and immediately records positions with polling, skip, sin
   })
   expect(dialog()).toBeNull()
   expect(container.textContent).toContain('2/2 已定位')
-  expect(listItems()[0].textContent).not.toMatch(/起|每天|步长|日期轴|F9/)
-  expect(listItems()[1].textContent).toContain('固定间隔')
-  expect(listItems()[1].textContent).toContain('表格结构变化后需重录')
+  expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)
+  expect(listItems()[0].textContent).not.toMatch(/起|每天|步长|日期轴|按日期找列|F9/)
+  expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toBe('固定间隔')
 })
 
-it('shows human-readable states for configured, fixed, unconfigured and invalid items and supports standalone preview', async () => {
+it('shows minimalist states for configured, fixed, unconfigured and invalid items and supports standalone preview', async () => {
   const clearSpy = vi.fn(async () => ({ cleared: true }))
   adapter = createPositionTestAdapter({ onClear: clearSpy })
   await mount([
@@ -402,6 +429,7 @@ it('shows human-readable states for configured, fixed, unconfigured and invalid 
 
   expect(container.textContent).toContain('2/4 已定位')
   expect(button('录制填写位置', container)).not.toBeUndefined()
+  expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)
   expect(listItems()[0].querySelector('[data-slot=badge]')).toBeNull()
   expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toBe('固定间隔')
   expect(listItems()[2].querySelector('[data-slot=badge]')?.textContent).toBe('待录制位置')
@@ -412,7 +440,10 @@ it('shows human-readable states for configured, fixed, unconfigured and invalid 
   await click(button('预览位置', container))
   await settle()
   expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('预览填报位置')
-  expect(dialog().textContent).toContain('H9')
+  expect(dialog().textContent).toContain('已识别 31 个填报日（12月1日 – 12月31日）')
+  expect(dialog().textContent).toContain('已推算 31 个填报日（12月1日 – 12月31日）')
+  expect(dialog().textContent).not.toMatch(/H9|H10|按日期找列/)
+  expect(dialog().querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(2)
   await click(button('关闭', dialog()))
   await settle()
   expect(clearSpy).toHaveBeenCalled()
