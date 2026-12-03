@@ -88,9 +88,9 @@ async function loginChecks() {
     const success=await status(operation);
     assert.equal(success.loginState,'authenticated');assert.equal(success.authenticationSource,'server');
     assert.equal(success.editPermission,'unknown');assert.equal(permissionChecks,0);assert.equal(session.login,null);
-    assert.deepEqual(await session.connectionObservation(success,'sessionLoginStatus'),{authenticated:true,...metadata});
+    assert.deepEqual(await session.connectionObservation(success,'sessionLoginStatus'),{authenticated:true,...metadata,source:'sessionLoginStatus',reasonCode:'AuthenticationConfirmed'});
     const permission=await session.run('sessionVerify',config);
-    assert.deepEqual(await session.connectionObservation(permission,'sessionVerify'),{authenticated:true,...metadata,invalidation:'ReadOnly'});
+    assert.deepEqual(await session.connectionObservation(permission,'sessionVerify'),{authenticated:true,...metadata,invalidation:'ReadOnly',source:'sessionVerify',reasonCode:'ReadOnly'});
     assert.equal(permissionChecks,1);
     assert.equal(browser.context.pages().length,0,'success releases its preheated page and popup before the permission check');
 

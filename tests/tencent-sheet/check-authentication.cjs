@@ -78,6 +78,20 @@ async function authenticationChecks() {
   assert.ok(!JSON.stringify(metadata).includes('synthetic-cookie'));
   principalContext.cookies=async()=>[{value:'synthetic-cookie',expires:-1}];
   assert.equal((await principalAuth.connectionMetadata()).loginExpiresAt,null,'session cookies have no estimated expiration');
+  // Required snapshot expires after evidenceLifetimeMs and is immediately cleared on login success; waitForServerResult resolves immediately on arrival.
+  const waiterContext=new EventEmitter(),waiterAuth=new TencentAuthentication(waiterContext,{now:()=>clock});
+  const waiting=waiterAuth.waitForServerResult(5000);
+  waiterAuth.publish({authentication:'required',authenticationReason:'server-requires-login'});
+  assert.equal((await waiting).authentication,'required','waitForServerResult resolves immediately when user_info arrives');
+  clock+=evidenceLifetimeMs+1;
+  assert.equal(waiterAuth.snapshot().authentication,'unknown','required snapshot expires after lifetime');
+  assert.equal(waiterAuth.snapshot().authenticationStale,true);
+  waiterAuth.publish({authentication:'required',authenticationReason:'server-requires-login'});
+  assert.equal(waiterAuth.snapshot().authentication,'required');
+  waiterAuth.publish({authentication:'authenticated',authenticationReason:'server-confirmed'});
+  assert.equal(waiterAuth.snapshot().authentication,'authenticated','login success immediately clears required snapshot');
+  assert.equal(waiterAuth.snapshot().authenticationStale,false);
+  waiterAuth.dispose();
   principalAuth.dispose();
   console.log('PASS authentication: strict server classification, passive cache, bounded probe, merged calls, freshness, redaction, close and listener cleanup');
 }

@@ -200,6 +200,57 @@ public sealed class TencentConnectionSummaryTests : IDisposable
         Assert.Equal(TencentConnectionState.NeedsLogin, NewStore().Read(Second).State);
     }
 
+    [Fact]
+    public void Source_and_reason_code_accept_arbitrary_safe_tokens_and_reject_urls_or_page_content()
+    {
+        var store = NewStore();
+        Confirm(store, First);
+
+        var custom = JsonSerializer.SerializeToElement(new
+        {
+            invalidation = "LoginExpired",
+            source = "future.picker-v2",
+            reasonCode = "server-requires-login"
+        });
+        store.Apply(TencentConnectionSummaryStore.FromWorker(custom, First, null, Time.AddMinutes(2))!);
+        var saved = NewStore().Read(First);
+        Assert.Equal(TencentConnectionState.NeedsLogin, saved.State);
+        Assert.Equal("future.picker-v2", saved.Source);
+        Assert.Equal("server-requires-login", saved.ReasonCode);
+
+        var unsafePayload = JsonSerializer.SerializeToElement(new
+        {
+            invalidation = "LoginExpired",
+            source = "https://docs.qq.com/sheet/secret?cookie=abc",
+            reasonCode = "请重新登录 cookie=123"
+        });
+        store.Apply(TencentConnectionSummaryStore.FromWorker(unsafePayload, First, null, Time.AddMinutes(3))!);
+        var sanitized = NewStore().Read(First);
+        Assert.Null(sanitized.Source);
+        Assert.Equal("LoginExpired", sanitized.ReasonCode);
+        var raw = File.ReadAllText(Path.Combine(_folder, TencentConnectionSummaryStore.FileName));
+        Assert.DoesNotContain("cookie=abc", raw);
+        Assert.DoesNotContain("请重新登录", raw);
+    }
+
+    [Fact]
+    public void Unknown_authentication_diagnostic_keeps_connected_state_unchanged()
+    {
+        var store = NewStore();
+        Confirm(store, First);
+
+        var diagnostic = JsonSerializer.SerializeToElement(new
+        {
+            diagnostic = "PageIncomplete",
+            source = "inspect",
+            reasonCode = "AuthenticationUnknown"
+        });
+        store.Apply(TencentConnectionSummaryStore.FromWorker(diagnostic, First, null, Time.AddMinutes(1))!);
+        var actual = NewStore().Read(First);
+        Assert.Equal(TencentConnectionState.Connected, actual.State);
+        Assert.Equal(TencentConnectionDiagnostic.PageIncomplete, actual.LastDiagnostic);
+    }
+
     private TencentConnectionSummaryStore NewStore() => new(_folder, _ => { });
 
     private static void Confirm(TencentConnectionSummaryStore store, TencentConnectionDocument document) =>

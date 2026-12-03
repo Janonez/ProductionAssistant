@@ -59,7 +59,10 @@ class TencentSession {
     if(operation==='sessionLoginConsent')return this.confirmLoginAgreement(config);
     if(operation==='sessionOpen') {
       this.releaseLogin();this.cached=null;
-      try {await this.browser.open(config,false);return {...this.base(config),state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};}
+      try {
+        await this.browser.open(config,false);
+        return await this.observeOpenedPage(config);
+      }
       catch(error){return this.failure(config,error);}
     }
     if(operation!=='sessionVerify')throw Error('不支持的会话操作。');
@@ -67,6 +70,42 @@ class TencentSession {
     if(this.flight)return this.flight.key===key?this.flight.promise:this.unavailable(config,'SessionBusy','已有其他文档检测正在进行。');
     const promise=this.verify(config).finally(()=>{if(this.flight?.promise===promise)this.flight=null;});
     this.flight={key,promise};return promise;
+  }
+  async observeOpenedPage(config) {
+    const auth=this.browser.authentication;
+    if(!auth)return {...this.base(config),state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+    const generation=this.browser.generation;
+    const maxWaitMs=Math.min(4000,(config.timeout||15)*1000);
+    let authentication=await auth.waitForServerResult?.(maxWaitMs)??auth.snapshot();
+    if(authentication.authentication==='unknown'&&auth.verify)authentication=await auth.verify();
+    this.browser.checkGeneration(generation);
+    if(authentication.authentication==='unknown'&&authentication.authenticationReason==='token-not-observed'&&authentication.authenticationDiagnostics?.cookieEvidence==='empty')
+      return {...this.base(config),...authentication,state:'login-required',interaction:'qr',code:'LoginCredentialsMissing',message:'当前专属会话未发现保存的登录资料，请先登录后检测。'};
+    const base={...this.base(config),...authentication};
+    if(authentication.authentication==='required')
+      return {...base,state:'login-required',code:'LoginRequired',interaction:'qr',message:authentication.authenticationPreviouslyConfirmed?'当前认证已失效，请扫码登录。':'当前需要登录，请扫码登录。'};
+    if(authentication.authentication!=='authenticated'||authentication.authenticationSource!=='server'||authentication.authenticationStale)
+      return {...base,state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+    const page=this.browser.page;
+    const target=config.documentUrl;
+    if(!page||page.isClosed?.()||!this.browser.permissions||!target||new URL(target).hostname!=='docs.qq.com'||!/^\/sheets?\/[^/\s]+\/?$/.test(new URL(target).pathname))
+      return {...base,state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+    let result;
+    const until=Date.now()+Math.min(2500,(config.timeout||15)*1000);
+    do {
+      result=await this.inspectDocument(config,page);
+      if(result.documentAccess!=='unknown'||result.state==='unavailable')break;
+      await new Promise(resolve=>setTimeout(resolve,150));
+    } while(Date.now()<until&&!page.isClosed?.());
+    this.browser.checkGeneration(generation);
+    await auth.waitForObservation?.();
+    const latest=auth.snapshot();
+    if(latest.authentication==='required')
+      return {...this.base(config),...latest,state:'login-required',code:'LoginRequired',interaction:'qr',message:'当前认证已失效，请扫码登录。'};
+    if(latest.authentication!=='authenticated'||latest.authenticationSource!=='server'||latest.authenticationStale)
+      return {...this.base(config),...latest,state:'unverified',message:'已打开文档；打开网页不代表认证及编辑权限已确认。'};
+    this.cached={...result,...latest};
+    return this.cached;
   }
   failure(config,error) {
     if(error.code==='SessionClosed')return this.base(config);
@@ -156,27 +195,32 @@ class TencentSession {
       return this.cached;
     } catch(error){return this.failure(config,error);}
   }
-  async connectionObservation(result,operation) {
-    if(result.code==='LoginCleared')return {invalidation:'LoginCleared'};
+  async connectionObservation(result,source) {
+    const tag=(reasonCode)=>({...(source?{source}:{}),...(reasonCode?{reasonCode}:{})});
+    if(result.code==='LoginCleared')return {invalidation:'LoginCleared',...tag('LoginCleared')};
     if(result.loginState==='cancelled'||result.loginState==='timeout')
-      return {diagnostic:result.loginState==='cancelled'?'Cancelled':'Timeout'};
+      return {diagnostic:result.loginState==='cancelled'?'Cancelled':'Timeout',...tag(result.loginState==='cancelled'?'LoginCancelled':'LoginTimeout')};
     if(result.authentication==='required'&&result.authenticationSource==='server'&&!result.authenticationStale||
-       result.code==='LoginCredentialsMissing')return {invalidation:'LoginExpired'};
-    const metadata=result[loginMetadata]??(result.authentication==='authenticated'&&result.authenticationSource==='server'&&!result.authenticationStale
+       result.code==='LoginCredentialsMissing')
+      return {invalidation:'LoginExpired',...tag(result.code==='LoginCredentialsMissing'?'LoginCredentialsMissing':(result.authenticationReason||'server-requires-login'))};
+    const confirmedAuthenticated=result.authentication==='authenticated'&&result.authenticationSource==='server'&&!result.authenticationStale;
+    const metadata=result[loginMetadata]??(confirmedAuthenticated
       ? await this.browser.authentication?.connectionMetadata?.(result.authenticationObservedAt) : null);
     const connection=metadata?{authenticated:true,...metadata}:{};
-    if(result.documentAccess==='denied')return {...connection,invalidation:'AccessDenied'};
-    if(result.documentAccess==='allowed'&&result.editPermission==='read-only')return {...connection,invalidation:'ReadOnly'};
+    if(confirmedAuthenticated&&result.documentAccess==='denied')return {...connection,invalidation:'AccessDenied',...tag('AccessDenied')};
+    if(confirmedAuthenticated&&result.documentAccess==='allowed'&&result.editPermission==='read-only')return {...connection,invalidation:'ReadOnly',...tag('ReadOnly')};
     if(metadata&&result.documentAccess==='allowed'&&result.editPermission==='editable'&&result.documentType==='spreadsheet'&&result.documentIdentity&&result.documentCheckedAt)
-      return {...connection,documentIdentity:result.documentIdentity,documentName:result.documentName,editableConfirmedAt:result.documentCheckedAt};
-    if(operation==='sessionVerify'||result.state==='unavailable'||result.state==='profile-busy') {
+      return {...connection,documentIdentity:result.documentIdentity,documentName:result.documentName,editableConfirmedAt:result.documentCheckedAt,...tag('Confirmed')};
+    if(!confirmedAuthenticated&&(result.documentAccess==='denied'||result.editPermission==='read-only'))
+      return {diagnostic:'PageIncomplete',...tag(result.authenticationReason||'AuthenticationUnknown')};
+    if(source==='sessionVerify'||result.state==='unavailable'||result.state==='profile-busy') {
       const diagnostic=result.summaryDiagnostic||
         (result.authenticationReason==='timeout'||result.code==='PermissionInitializationTimeout'?'Timeout':
           result.authenticationReason==='network-error'?'NetworkError':
           ['PermissionPageChanged','PermissionConflict','AuthenticationUnknown','LoginFinishing','TargetMismatch',null].includes(result.code)?'PageIncomplete':'Unavailable');
-      return {...connection,diagnostic};
+      return {...connection,diagnostic,...tag(result.code||result.authenticationReason||diagnostic)};
     }
-    return metadata?connection:null;
+    return metadata?{...connection,...tag('AuthenticationConfirmed')}:null;
   }
   async inspectDocument(config,page) {
     const base=this.base(config);

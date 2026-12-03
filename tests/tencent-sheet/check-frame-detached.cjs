@@ -2,18 +2,19 @@
 const assert=require('node:assert/strict');
 const {assertNoLogin}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/site-adapter.cjs');
 
-function frame({child=false,visible=true,login=0,elementError,countError}={}) {
+function frame({child=false,visible=true,login=0,url='about:blank',elementError,countError}={}) {
   return {
     parentFrame:()=>child?{}:null,
     frameElement:async()=>{
       if(elementError)throw elementError;
       return {isVisible:async()=>visible};
     },
-    url:()=>'about:blank',
-    locator:()=>({filter:()=>({count:async()=>{
+    url:()=>url,
+    locator:selector=>({count:async()=>{
+      assert.equal(selector,'.login-modal:visible','assertNoLogin only queries the specific Tencent login modal element');
       if(countError)throw countError;
       return login;
-    }})}),
+    }}),
   };
 }
 
@@ -34,7 +35,7 @@ async function browserCheck() {
       stale.frameElement=async()=>{
         await document.locator('#embedded').evaluate(element=>element.remove());
         if(showLogin)await document.evaluate(()=>{
-          const dialog=document.createElement('dialog');dialog.textContent='请先登录';dialog.open=true;document.body.append(dialog);
+          const dialog=document.createElement('div');dialog.className='login-modal';dialog.textContent='企业微信登录';document.body.append(dialog);
         });
         return original();
       };
@@ -72,8 +73,12 @@ async function main() {
     assert.equal(failed.scans(),1,'other errors must not be retried');
   }
   const visibleLogin=page([frame({login:1})]);
-  await assert.rejects(assertNoLogin(visibleLogin),error=>error.code==='LoginRequired');
+  await assert.rejects(assertNoLogin(visibleLogin),error=>error.code==='LoginRequired'&&error.reasonCode==='LoginDialogDetected');
   assert.equal(visibleLogin.scans(),1);
+  const loginFrame=page([frame(),frame({child:true,url:'https://open.work.weixin.qq.com/wwopen/sso/qrConnect'})]);
+  await assert.rejects(assertNoLogin(loginFrame),error=>error.code==='LoginRequired'&&error.reasonCode==='LoginDialogDetected');
+  const genericDialog=page([frame({login:0,url:'https://docs.qq.com/sheet/one'})]);
+  await assertNoLogin(genericDialog);
   const hidden=page([frame(),frame({child:true,visible:false,countError:Error('hidden frame must not be queried')})]);
   await assertNoLogin(hidden);
   assert.equal(hidden.scans(),1);

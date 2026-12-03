@@ -34,7 +34,7 @@ function requestLocation(request) {
 class TencentAuthentication {
   constructor(context,{now=()=>Date.now()}={}) {
     this.context=context;this.now=now;this.stopped=false;this.token=null;this.tokenVersion=0;
-    this.sequence=0;this.records=new WeakMap();this.pending=new Set();this.cached=unknown('not-observed');
+    this.sequence=0;this.records=new WeakMap();this.pending=new Set();this.waiters=new Set();this.cached=unknown('not-observed');
     this.everAuthenticated=false;this.lastProbe=-Infinity;this.flight=null;
     this.scopeVersion=0;this.lastServerState=null;this.principalScope=null;
     this.traffic=[];this.trafficRecords=new WeakMap();this.userInfoSeen=0;this.userInfoAccepted=0;
@@ -98,7 +98,15 @@ class TencentAuthentication {
     if(serverObserved&&result.authentication!==this.lastServerState){if(this.lastServerState!==null)this.scopeVersion++;this.lastServerState=result.authentication;}
     this.cached={...result,authenticationSource:serverObserved?'server':null,authenticationObservedAt:serverObserved?new Date(this.now()).toISOString():null};
     if(result.authentication==='authenticated')this.everAuthenticated=true;
-    return this.snapshot();
+    const current=this.snapshot();
+    if(serverObserved&&current.authentication!=='unknown')this.wakeWaiters(current);
+    return current;
+  }
+  wakeWaiters(value) {
+    if(!this.waiters.size)return;
+    const pending=[...this.waiters];
+    this.waiters.clear();
+    for(const resolve of pending)resolve(value);
   }
   snapshot() {
     const value=this.cached,at=value.authenticationObservedAt;
@@ -162,9 +170,21 @@ class TencentAuthentication {
     const until=Date.now()+timeoutMs;
     while(!this.stopped&&this.cached.authenticationReason==='observation-pending'&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,25));
   }
+  async waitForServerResult(timeoutMs=probeTimeoutMs) {
+    const current=this.snapshot();
+    if(this.stopped||current.authentication!=='unknown'||timeoutMs<=0)return current;
+    return new Promise(resolve=>{
+      let timer;
+      const done=value=>{clearTimeout(timer);this.waiters.delete(done);resolve(value);};
+      this.waiters.add(done);
+      timer=setTimeout(()=>done(this.snapshot()),timeoutMs);
+      timer.unref?.();
+    });
+  }
   dispose() {
     if(this.stopped)return;
     this.stopped=true;this.token=null;this.tokenVersion++;this.sequence++;this.cached=unknown('session-closed');
+    this.wakeWaiters(this.snapshot());
     for(const [event,listener] of Object.entries(this.listeners))this.context.off(event,listener);
   }
 }

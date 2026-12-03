@@ -24,6 +24,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
   const [operation, setOperation] = useState<string>(), [confirmClear, setConfirmClear] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const latestRead = useRef(0), checkAfterSave = useRef(false)
+  const openedManualSession = useRef(false)
   const createAttempt = useRef<{ id: string; url: string; unknown: boolean } | undefined>(undefined)
   const flight = useRef<symbol | null>(null), generation = useRef(0), mounted = useRef(false)
   const busy = !!operation || loginOpen
@@ -60,8 +61,22 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     }
   }, [id, revision, savedUrl, refresh])
 
+  const syncManualSession = useCallback(async () => {
+    if (!id || !savedUrl || flight.current || !openedManualSession.current) return
+    const current = generation.current
+    try {
+      const status = await invoke<DocumentSessionEvidence>('tencentSheet.sessionStatus', { id, documentUrl: savedUrl, configRevision: revision }, 15000)
+      if (!mounted.current || current !== generation.current) return
+      if (status && !status.browserOpen) openedManualSession.current = false
+      await refresh().catch(() => {})
+    } catch {
+      if (mounted.current && current === generation.current) void refresh().catch(() => {})
+    }
+  }, [id, revision, savedUrl, refresh])
+
   useEffect(() => {
     generation.current++; flight.current = null; setOperation(undefined); setLoginOpen(false); setDraft(savedUrl); setEditing(!savedUrl)
+    openedManualSession.current = false
     const current = generation.current
     queueMicrotask(() => {
       if (!mounted.current || current !== generation.current) return
@@ -69,12 +84,14 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
       else void refresh().catch(() => {})
     })
     const readLatest = () => {
-      if (!document.hidden && !flight.current) void refresh().catch(() => {})
+      if (document.hidden || flight.current) return
+      if (openedManualSession.current) void syncManualSession()
+      else void refresh().catch(() => {})
     }
     const timer = window.setInterval(readLatest, 30000)
     window.addEventListener('focus', readLatest)
     return () => { window.clearInterval(timer); window.removeEventListener('focus', readLatest) }
-  }, [id, revision, savedUrl, refresh, check])
+  }, [id, revision, savedUrl, refresh, check, syncManualSession])
   useEffect(() => { onActive?.(busy); return () => onActive?.(false) }, [busy, onActive])
   useEffect(() => { onDirty?.(dirty) }, [dirty, onDirty])
   useEffect(() => { onReady(!!savedUrl && connection.state === 'connected' && !editing) }, [savedUrl, connection.state, editing, onReady])
@@ -141,8 +158,14 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     if (value === 'readSummary') { await refresh().catch(() => {}); return }
     if (value === 'check') { await check(); return }
     if (value === 'open') {
-      const token = Symbol(); flight.current = token; setOperation('open')
-      try { await invoke('tencentSheet.sessionOpen', { id, documentUrl: savedUrl, configRevision: revision }, 60000); await refresh() }
+      const token = Symbol(), current = generation.current
+      flight.current = token; setOperation('open')
+      try {
+        await invoke('tencentSheet.sessionOpen', { id, documentUrl: savedUrl, configRevision: revision }, 60000)
+        if (!mounted.current || current !== generation.current) return
+        openedManualSession.current = true
+        await refresh()
+      }
       catch { if (mounted.current) toast.error('打开文档失败，请重试') }
       finally { if (flight.current === token) flight.current = null; if (mounted.current) setOperation(undefined) }
     }
