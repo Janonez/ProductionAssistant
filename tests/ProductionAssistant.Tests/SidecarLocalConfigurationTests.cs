@@ -263,7 +263,21 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
             var business = new
             {
                 id = "business-fixture", name = "运行时长", dataSource = option,
-                position = new { status = "configured", first = new { date = "2026-11-16", cell = "F9" }, second = new { date = "2026-11-17", cell = "G9" }, direction = "right", step = 1 }
+                position = new
+                {
+                    status = "configured",
+                    mode = "identity",
+                    identity = new
+                    {
+                        version = 1,
+                        sheet = new { template = "日报（{yy}年{M}月）", sample = "日报（26年11月）" },
+                        axis = "columns",
+                        date = new { format = "{yyyy}年{M}月{d}日", span = 1, offset = 0 },
+                        crossLabels = Array.Empty<string>(),
+                        pathLabels = new[] { "设备", "运行时长" },
+                        evidence = new { date = "2026-11-16", address = "F9", sheet = "日报（26年11月）" }
+                    }
+                }
             };
             var businessSave = await first.SendAsync("groupSubmission.saveConfiguration", new { documentId = id, documentRevision = 0, revision = 0, business });
             AssertSuccess(businessSave);

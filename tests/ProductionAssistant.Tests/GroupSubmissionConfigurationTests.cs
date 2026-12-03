@@ -8,6 +8,7 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "group-submission-test-" + Guid.NewGuid().ToString("N"));
     private static readonly GroupSubmissionSource Source = new("table/field", "数据表 · 指标", "table", "field");
+    private static readonly GroupSubmissionSource SecondSource = new("table/field2", "数据表 · 指标2", "table", "field2");
     private static readonly GroupSubmissionDocument Document = new("fixture-document", 4);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private string FilePath => Path.Combine(_directory, GroupSubmissionConfigurationStore.FileName);
@@ -42,26 +43,164 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
     }
 
     [Fact]
-    public void Validates_business_names_sources_and_positions_and_recalculates_preview()
+    public void Validates_business_names_sources_identity_and_fixed_positions()
     {
-        var bad = Store.Save(BusinessPayload(0, Business("first", " ") with { Position = Business("first", "test").Position with { Step = 0 },
-            DataSource = Source with { FieldId = "unknown" } }), Document, [Source]);
+        var bad = Store.Save(BusinessPayload(0, FixedBusiness("first", " ") with
+        {
+            Position = FixedPosition() with { Step = 0 },
+            DataSource = Source with { FieldId = "unknown" }
+        }), Document, [Source]);
         Assert.Equal(new[] { "business.dataSource", "business.name", "business.position" }, bad.FieldErrors!.Keys.Order());
 
-        var saved = Store.Save(BusinessPayload(0, Business("first", "  自定义业务 ")), Document, [Source]).Configuration!;
-        var item = Assert.Single(saved.Businesses);
+        var legacyReject = Store.Save(BusinessPayload(0, new("first", "旧格式", Source,
+            new("configured", First: new("2026-11-16", "F9"), Second: new("2026-11-17", "G9"), Direction: "right", Step: 1, Preview: []))),
+            Document, [Source]);
+        Assert.Contains("business.position", legacyReject.FieldErrors!.Keys);
+
+        var fixedMissingSheet = Store.Save(BusinessPayload(0, new("first", "缺工作表", Source,
+            FixedPosition() with { Sheet = " " })), Document, [Source]);
+        Assert.Contains("business.position", fixedMissingSheet.FieldErrors!.Keys);
+
+        var savedIdentity = Store.Save(BusinessPayload(0, IdentityBusiness("first", "  自定义业务 ")), Document, [Source, SecondSource]).Configuration!;
+        var item = Assert.Single(savedIdentity.Businesses);
         Assert.Equal("自定义业务", item.Name);
-        Assert.Equal(new[] { "H9", "I9", "J9" }, item.Position.Preview.Select(sample => sample.Cell));
-        Assert.True(saved.HasBusiness);
-        var duplicate = Store.Save(BusinessPayload(1, Business("second", "自定义业务")), Document, [Source]);
+        Assert.Equal("identity", item.Position.Mode);
+        Assert.Equal("下料 · 滨海公司 · 吨", item.Position.Summary);
+        Assert.True(savedIdentity.HasBusiness);
+
+        var savedFixed = Store.Save(BusinessPayload(1, FixedBusiness("second", "固定业务") with { DataSource = SecondSource }),
+            Document, [Source, SecondSource]).Configuration!;
+        var fixedItem = Assert.Single(savedFixed.Businesses, b => b.Id == "second");
+        Assert.Equal("fixed", fixedItem.Position.Mode);
+        Assert.Equal(new[] { "H9", "I9", "J9" }, fixedItem.Position.Preview!.Select(sample => sample.Cell));
+
+        var duplicate = Store.Save(BusinessPayload(2, IdentityBusiness("third", "自定义业务")), Document, [Source, SecondSource]);
         Assert.Contains("business.name", duplicate.FieldErrors!.Keys);
-        Assert.Single(Store.Read(Document, [Source]).Businesses);
+        Assert.Equal(2, Store.Read(Document, [Source, SecondSource]).Businesses.Length);
         Assert.False(Store.Read(Document, []).HasBusiness);
-        var changedDocument = Store.Read(Document with { Revision = 5 }, [Source]);
-        Assert.Equal("invalid", Assert.Single(changedDocument.Businesses).Position.Status);
+
+        var changedDocument = Store.Read(Document with { Revision = 5 }, [Source, SecondSource]);
+        Assert.All(changedDocument.Businesses, b => Assert.Equal("invalid", b.Position.Status));
         Assert.False(changedDocument.HasBusiness);
         Assert.Null(changedDocument.NextRunAt);
-        Assert.True(Store.Save(BusinessPayload(1, Business("first", "旧文档位置")), Document with { Revision = 5 }, [Source]).Conflict);
+        Assert.True(Store.Save(BusinessPayload(2, IdentityBusiness("first", "旧文档位置")), Document with { Revision = 5 }, [Source]).Conflict);
+
+        // Editing an invalidated business's name while keeping status = invalid is allowed.
+        var renamedWhileInvalid = Store.Save(Json(new
+        {
+            revision = 2,
+            documentRevision = 5,
+            business = new GroupSubmissionBusiness("first", "改名后业务", Source, new("invalid"))
+        }), Document with { Revision = 5 }, [Source, SecondSource]);
+        Assert.NotNull(renamedWhileInvalid.Configuration);
+        Assert.Equal("invalid", Assert.Single(renamedWhileInvalid.Configuration.Businesses, b => b.Id == "first").Position.Status);
+    }
+
+    [Fact]
+    public void Supports_unconfigured_businesses_batch_add_and_atomic_batch_position_updates()
+    {
+        var batchAdd = Store.Save(Json(new
+        {
+            revision = 0,
+            documentRevision = Document.Revision,
+            businesses = new[]
+            {
+                new GroupSubmissionBusiness("b1", "下料量", Source, new("unconfigured")),
+                new GroupSubmissionBusiness("b2", "焊接量", SecondSource, new("unconfigured")),
+            }
+        }), Document, [Source, SecondSource]);
+
+        Assert.NotNull(batchAdd.Configuration);
+        Assert.Equal(2, batchAdd.Configuration.Businesses.Length);
+        Assert.All(batchAdd.Configuration.Businesses, b => Assert.Equal("unconfigured", b.Position.Status));
+        Assert.False(batchAdd.Configuration.HasBusiness);
+
+        var badBatchAdd = Store.Save(Json(new
+        {
+            revision = 1,
+            documentRevision = Document.Revision,
+            businesses = new[]
+            {
+                new GroupSubmissionBusiness("b3", "合法业务", Source, new("unconfigured")),
+                new GroupSubmissionBusiness("b4", "下料量", SecondSource, new("unconfigured")),
+            }
+        }), Document, [Source, SecondSource]);
+        Assert.Null(badBatchAdd.Configuration);
+        Assert.Contains("businesses[1].name", badBatchAdd.FieldErrors!.Keys);
+        Assert.Equal(2, Store.Read(Document, [Source, SecondSource]).Businesses.Length);
+
+        var badPositions = Store.Save(Json(new
+        {
+            revision = 1,
+            documentRevision = Document.Revision,
+            businessPositions = new[]
+            {
+                new GroupSubmissionPositionUpdate("b1", IdentityPosition()),
+                new GroupSubmissionPositionUpdate("unknown", IdentityPosition()),
+            }
+        }), Document, [Source, SecondSource]);
+        Assert.Null(badPositions.Configuration);
+        Assert.Contains("businessPositions[1].id", badPositions.FieldErrors!.Keys);
+        Assert.All(Store.Read(Document, [Source, SecondSource]).Businesses, b => Assert.Equal("unconfigured", b.Position.Status));
+
+        var updated = Store.Save(Json(new
+        {
+            revision = 1,
+            documentRevision = Document.Revision,
+            businessPositions = new[]
+            {
+                new GroupSubmissionPositionUpdate("b1", IdentityPosition()),
+                new GroupSubmissionPositionUpdate("b2", FixedPosition()),
+            }
+        }), Document, [Source, SecondSource]);
+        Assert.NotNull(updated.Configuration);
+        Assert.True(updated.Configuration.HasBusiness);
+        Assert.Equal("configured", updated.Configuration.Businesses[0].Position.Status);
+        Assert.Equal("identity", updated.Configuration.Businesses[0].Position.Mode);
+        Assert.Equal("configured", updated.Configuration.Businesses[1].Position.Status);
+        Assert.Equal("fixed", updated.Configuration.Businesses[1].Position.Mode);
+    }
+
+    [Fact]
+    public void Legacy_sample_positions_on_disk_are_marked_invalid_without_failing_validation()
+    {
+        Directory.CreateDirectory(_directory);
+        var legacyJson = JsonSerializer.Serialize(new
+        {
+            revision = 3,
+            rules = GroupSubmissionRules.Defaults(),
+            businesses = new[]
+            {
+                new
+                {
+                    id = "legacy-1",
+                    name = "旧示例业务",
+                    dataSource = Source,
+                    documentId = Document.Id,
+                    documentRevision = Document.Revision,
+                    position = new
+                    {
+                        status = "configured",
+                        first = new { date = "2026-11-16", cell = "F9" },
+                        second = new { date = "2026-11-17", cell = "G9" },
+                        direction = "right",
+                        step = 1,
+                        preview = new[] { new { date = "2026-11-18", cell = "H9" } },
+                    }
+                }
+            }
+        }, JsonOptions);
+        File.WriteAllText(FilePath, legacyJson);
+
+        var diagnostics = new List<string>();
+        var store = new GroupSubmissionConfigurationStore(FilePath, diagnostics.Add);
+        var view = store.Read(Document, [Source]);
+        Assert.Empty(diagnostics);
+        Assert.Equal(3, view.Revision);
+        Assert.False(view.HasBusiness);
+        var item = Assert.Single(view.Businesses);
+        Assert.Equal("旧示例业务", item.Name);
+        Assert.Equal("invalid", item.Position.Status);
     }
 
     [Fact]
@@ -126,7 +265,31 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
 
     private static JsonElement Json<T>(T value) => JsonSerializer.SerializeToElement(value, JsonOptions);
     private static JsonElement BusinessPayload(int revision, GroupSubmissionBusiness business) => Json(new { revision, documentRevision = Document.Revision, business });
-    private static GroupSubmissionBusiness Business(string id, string name) => new(id, name, Source,
-        new("configured", new("2026-11-16", "F9"), new("2026-11-17", "G9"), "right", 1, []));
+
+    private static GroupSubmissionPosition IdentityPosition() => new(
+        Status: "configured",
+        Mode: "identity",
+        Identity: new(
+            Version: 1,
+            Sheet: new("下料、焊接（{yy}年{M}月）", "下料、焊接（26年12月）"),
+            Axis: "columns",
+            Date: new("{yyyy}年{M}月{d}日", 1, 0),
+            CrossLabels: [],
+            PathLabels: ["下料", "滨海公司", "吨"],
+            Evidence: new("2026-12-01", "F9", "下料、焊接（26年12月）")));
+
+    private static GroupSubmissionPosition FixedPosition() => new(
+        Status: "configured",
+        Mode: "fixed",
+        Sheet: "日报",
+        First: new("2026-11-16", "F9"),
+        Second: new("2026-11-17", "G9"),
+        Direction: "right",
+        Step: 1,
+        Preview: []);
+
+    private static GroupSubmissionBusiness IdentityBusiness(string id, string name) => new(id, name, Source, IdentityPosition());
+    private static GroupSubmissionBusiness FixedBusiness(string id, string name) => new(id, name, Source, FixedPosition());
+
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true); }
 }

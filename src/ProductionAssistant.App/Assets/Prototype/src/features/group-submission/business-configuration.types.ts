@@ -1,17 +1,47 @@
-import { formatDate } from '../../lib/calendar'
-
 export type BusinessDataOption = { value: string; label: string; sourceId?: string; fieldId?: string }
 export type PositionSample = { date: string; cell: string }
-export type ConfiguredPosition = {
+export type CellIdentity = {
+  version: 1
+  sheet: { template: string; sample: string }
+  axis: 'columns' | 'rows'
+  date: { format: string; span: number; offset: number }
+  crossLabels: string[]
+  pathLabels: string[]
+  evidence: { date: string; address: string; sheet: string }
+}
+export type IdentityPosition = {
   status: 'configured'
+  mode: 'identity'
+  identity: CellIdentity
+  summary?: string
+}
+export type FixedPosition = {
+  status: 'configured'
+  mode: 'fixed'
+  sheet: string
   first: PositionSample
   second: PositionSample
   direction: 'right' | 'down'
   step: number
   preview: PositionSample[]
+  summary?: string
   range?: string
 }
-export type BusinessPosition = { status: 'unconfigured' } | ConfiguredPosition | (Omit<ConfiguredPosition, 'status'> & { status: 'invalid' })
+export type ConfiguredPosition = IdentityPosition | FixedPosition
+export type InvalidPosition = {
+  status: 'invalid'
+  mode?: 'identity' | 'fixed'
+  identity?: CellIdentity
+  summary?: string
+  sheet?: string
+  first?: PositionSample
+  second?: PositionSample
+  direction?: 'right' | 'down'
+  step?: number
+  preview?: PositionSample[]
+  range?: string
+}
+export type BusinessPosition = { status: 'unconfigured' } | ConfiguredPosition | InvalidPosition
 export type BusinessConfigValue = { name: string; dataSource?: BusinessDataOption; position: BusinessPosition }
 export type BusinessListItem = BusinessConfigValue & { id: string }
 export type ExecutionRules = {
@@ -30,29 +60,103 @@ export type SubmissionConfiguration = {
   nextRunAt: string | null
   dataOptions: BusinessDataOption[]
 }
-export type ConfigurationChange = { rules: ExecutionRules } | { business: BusinessListItem } | { deleteBusinessId: string }
+export type BusinessPositionUpdate = { id: string; position: ConfiguredPosition }
+export type ConfigurationChange =
+  | { rules: ExecutionRules }
+  | { business: BusinessListItem }
+  | { businesses: BusinessListItem[] }
+  | { businessPositions: BusinessPositionUpdate[] }
+  | { deleteBusinessId: string }
 export type ConfigurationSaveResult = { configuration?: SubmissionConfiguration; error?: string; fieldErrors?: Record<string, string>; conflict?: boolean }
 export type SaveConfiguration = (change: ConfigurationChange) => Promise<ConfigurationSaveResult>
-export type PickEvent =
-  | { type: 'waiting' }
-  | { type: 'confirmed'; cell: string }
-  | { type: 'cancelled' | 'timeout' }
-  | { type: 'error'; code: string; message: string }
-export type PickSession = { subscribe: (listener: (event: PickEvent) => void) => () => void; cancel: () => void }
+
+export type RecordingStepInput = { businessId: string; name: string }
+export type RecordingPreviewDateReason = 'explicit' | 'next-month' | 'nearest-available' | 'today'
+export type RecordingPreviewItem = {
+  businessId: string
+  sheet?: string
+  address?: string
+  error?: { code: string; message: string }
+}
+export type RecordingPreviewResult = {
+  date: string
+  dateReason: RecordingPreviewDateReason
+  sheet: string | null
+  items: RecordingPreviewItem[]
+}
+export type RecordingItemSnapshot = {
+  businessId: string
+  name: string
+  skipped: boolean
+  position: ConfiguredPosition | null
+}
+export type RecordingBannerSnapshot = {
+  capturing: boolean
+  status: string
+  stepText: string
+  echoText: string
+  showPrev: boolean
+  canPrev?: boolean
+  showSkip: boolean
+  canSkip?: boolean
+  cancelLabel?: string
+}
+export type RecordingEvent =
+  | { seq: number; type: 'step'; index: number; businessId: string }
+  | { seq: number; type: 'captured'; businessId: string; position: ConfiguredPosition; summary: string }
+  | { seq: number; type: 'fallback'; businessId: string; reason: string }
+  | { seq: number; type: 'finished' }
+  | { seq: number; type: 'cancelled'; reason?: string }
+  | { seq: number; type: 'error'; code: string; message: string }
+export type RecordingSessionSnapshot = {
+  sessionId: string
+  state: 'recording' | 'finished' | 'cancelled' | 'error'
+  stepIndex: number
+  totalSteps: number
+  currentBusinessId: string | null
+  stepMode: 'waiting' | 'fallback' | 'captured' | 'finished'
+  activeSheetName: string | null
+  banner: RecordingBannerSnapshot
+  items: RecordingItemSnapshot[]
+  preview: RecordingPreviewResult | null
+  errorCode: string | null
+  errorMessage: string | null
+  eventSeq: number
+  events: RecordingEvent[]
+}
+export type RecordingControlAction = 'prev' | 'skip' | 'retry'
 export interface SubmissionPositionAdapter {
-  isMock: boolean
-  startPick: (businessId: string, date: string) => PickSession
-  recognizePosition: (first: PositionSample, second: PositionSample) => Promise<ConfiguredPosition | null>
+  startRecording: (steps: RecordingStepInput[], options?: { referenceDate?: string }) => Promise<RecordingSessionSnapshot>
+  pollRecording: (sessionId: string, sinceEventSeq: number) => Promise<RecordingSessionSnapshot>
+  sendAction: (sessionId: string, action: RecordingControlAction, sinceEventSeq: number) => Promise<RecordingSessionSnapshot>
+  cancelRecording: (sessionId?: string) => Promise<{ cancelled: boolean }>
+  previewPositions: (items: { businessId: string; name?: string; position: BusinessPosition }[], options?: { date?: string; highlight?: boolean }) => Promise<RecordingPreviewResult>
+  clearPreview: () => Promise<{ cleared: boolean }>
 }
 
-export function defaultPositionDates() {
-  const today = new Date(), tomorrow = new Date(today)
-  tomorrow.setDate(today.getDate() + 1)
-  return { firstDate: formatDate(today), secondDate: formatDate(tomorrow) }
+export function defaultBusinessName(option: { label: string; value?: string }) {
+  const parts = option.label.split(' · ').map(part => part.trim()).filter(Boolean)
+  return parts.length > 1 ? parts[parts.length - 1] : option.label.trim()
 }
-export function directionText(position: ConfiguredPosition) {
-  return position.direction === 'right' ? '每天向右移 ' + position.step + ' 列' : '每天向下移 ' + position.step + ' 行'
+
+export function positionSummaryText(position: BusinessPosition) {
+  if (position.status === 'unconfigured') return '待录制位置'
+  if (position.status === 'invalid') return '位置已失效，请重新录制'
+  if (position.mode === 'fixed') return '按固定间隔定位（表格结构变化后需重录）'
+  if (position.summary?.trim()) return position.summary.trim()
+  const basePath = position.identity.pathLabels.join(' · ')
+  return position.identity.crossLabels.length > 0
+    ? `${basePath} · ${position.identity.crossLabels.join(' / ')}`
+    : basePath
 }
-export function positionSummary(position: ConfiguredPosition) {
-  return position.first.cell + ' 起 · ' + directionText(position)
+
+export function previewBannerText(preview: RecordingPreviewResult) {
+  const sheetLabel = preview.sheet ? `「${preview.sheet}」` : '目标工作表'
+  if (preview.dateReason === 'next-month') {
+    return `已在${sheetLabel}高亮预览 ${preview.date}（下月首日）的填写位置，顺带核对跨月换表。`
+  }
+  if (preview.dateReason === 'nearest-available') {
+    return `今日不在当前表内，已在${sheetLabel}高亮预览最近一天 ${preview.date} 的填写位置。`
+  }
+  return `已在${sheetLabel}高亮预览 ${preview.date} 的填写位置。`
 }

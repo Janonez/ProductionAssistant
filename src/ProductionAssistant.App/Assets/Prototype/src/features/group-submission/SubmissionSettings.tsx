@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Spinner } from '../../components/ui/spinner'
@@ -6,7 +6,7 @@ import { Toaster } from '../../components/ui/sonner'
 import { SubmissionConnection } from './SubmissionConnection'
 import { SubmissionExecutionRules } from './SubmissionExecutionRules'
 import { BusinessConfiguration } from './BusinessConfiguration'
-import { createPositionPreview } from './submission-settings.mock'
+import { createPositionAdapter } from './position-adapter'
 import { useSubmissionConfiguration } from './useSubmissionConfiguration'
 import { SubmissionSettingsLoading } from './SubmissionSettingsLoading'
 import type { ConnectionStatus } from './DocumentConnectionItem'
@@ -15,7 +15,10 @@ type Props = Omit<ComponentProps<typeof SubmissionConnection>, 'onReady' | 'onSt
   configurationLoading?: boolean; configurationError?: ReactNode
 }
 export function SubmissionSettings({ configurationLoading, configurationError, ...props }: Props) {
-  const [adapter] = useState(createPositionPreview)
+  const adapter = useMemo(
+    () => createPositionAdapter(props.job?.id, props.job?.configRevision),
+    [props.job?.id, props.job?.configRevision],
+  )
   const { configuration, loading, loadError, refresh, save } = useSubmissionConfiguration(props.job?.id, props.job?.configRevision)
   const [canPick, setCanPick] = useState(false)
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('unconfigured')
