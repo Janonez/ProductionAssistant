@@ -133,6 +133,8 @@ public sealed class ArchitectureTests
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.loginAgreement"));
         foreach (var action in new[] { "Status", "Open", "Verify", "Close" })
             Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSheet.session" + action));
+        foreach (var op in new[] { "positionRecordStart", "positionRecordStatus", "positionRecordAction", "positionRecordCancel", "positionPreview" })
+            Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSheet." + op));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSite.pick"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSite.testSheet"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSite.captureCell"));
@@ -176,7 +178,7 @@ public sealed class ArchitectureTests
     public void Prototype_bridge_allowlist_no_longer_contains_native_navigation()
     {
         Assert.DoesNotContain("app.navigateNative", PrototypeBridgeProtocol.AllowedOperations);
-        Assert.Equal(92, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Equal(97, PrototypeBridgeProtocol.AllowedOperations.Count);
     }
 
     [Fact]

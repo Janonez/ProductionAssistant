@@ -8,8 +8,11 @@ const site=require('./site-adapter.cjs');
 const browser=new TencentDocsBrowser(process.argv[2]);
 const {TencentSession,documentUrl}=require('./session.cjs');
 const {qrTiming}=require('./login.cjs');
+const {PositionRecorder}=require('./position-recorder.cjs');
 const session=new TencentSession(browser);
 const client=new TencentSheetClient(browser);
+const positionRecorder=new PositionRecorder(browser);
+let observedRecorderLoginId=null;
 let confirmation=null;
 let teaching=null;
 let siteValidation=null;
@@ -138,7 +141,23 @@ async function writeFailureObservation(error,config,source) {
 }
 async function dispatch(request,observe=()=>{}) {
   const {operation}=request;
-  if(['sessionStatus','sessionOpen','sessionVerify','sessionClose','sessionClear','sessionLoginBegin','sessionLoginStatus','sessionLoginRefresh','sessionLoginCancel','sessionLoginConsent'].includes(operation)) {
+  if(operation==='positionRecordCancel') {
+    if(request.sessionId!==undefined && request.sessionId!==null && (typeof request.sessionId!=='string' || request.sessionId.length>100))
+      throw Error('录制会话标识无效。');
+    return positionRecorder.cancel('user',request.sessionId||null);
+  }
+  if(operation==='positionRecordStatus') {
+    const res=await positionRecorder.status(request);
+    if(res.state==='error' && res.errorCode==='LoginRequired' && observedRecorderLoginId!==res.sessionId) {
+      observedRecorderLoginId=res.sessionId;
+      observe({invalidation:'LoginExpired',source:'positionRecordStatus',reasonCode:'LoginDialogDetected'});
+    }
+    return res;
+  }
+  if(operation==='positionRecordAction')return positionRecorder.action(request);
+  if(operation==='positionPreview' && request.clear===true)return positionRecorder.clearPreview();
+  if(['sessionOpen','sessionClose','sessionClear','sessionLoginBegin','sessionLoginRefresh'].includes(operation)) {
+    await positionRecorder.cancel('superseded');
     if(['sessionOpen','sessionClose','sessionClear','sessionLoginBegin','sessionLoginRefresh'].includes(operation)){confirmation=null;teaching=null;siteValidation=null;sheetValidation=null;siteTestCell=null;}
     const config={...request.config};
     if(config.documentUrl)config.documentUrl=documentUrl(config.documentUrl);
@@ -147,7 +166,16 @@ async function dispatch(request,observe=()=>{}) {
     if(result.qrImage)qrTiming('worker-return');
     return result;
   }
+  if(['sessionStatus','sessionVerify','sessionLoginStatus','sessionLoginCancel','sessionLoginConsent'].includes(operation)) {
+    const config={...request.config};
+    if(config.documentUrl)config.documentUrl=documentUrl(config.documentUrl);
+    const result=await session.run(operation,config);
+    observe(await session.connectionObservation(result,operation));
+    if(result.qrImage)qrTiming('worker-return');
+    return result;
+  }
   if(operation.startsWith('site')) {
+    await positionRecorder.cancel('superseded');
     confirmation=null;teaching=null;
     const tested=siteValidation;siteValidation=null;
     const config=normalize(request.config);
@@ -212,10 +240,32 @@ async function dispatch(request,observe=()=>{}) {
   const config=normalize(request.config);
   if(operation==='validate'){confirmation=null;teaching=null;return {config};}
   if(operation==='recognize'){confirmation=null;teaching=null;return client.recognize(config);}
-  if(operation==='teach')return teach(request,config);
+  if(operation==='positionRecordStart') {
+    confirmation=null;teaching=null;
+    try {
+      const res=await positionRecorder.start(config,request);
+      await ensureAuthenticated(config,'positionRecordStart',observe);
+      return res;
+    } catch(error) {
+      await positionRecorder.cancel('error');
+      observe(await writeFailureObservation(error,config,'positionRecordStart'));
+      throw error;
+    }
+  }
+  if(operation==='positionPreview') {
+    try {
+      await ensureAuthenticated(config,'positionPreview',observe);
+      return await readRetry(()=>positionRecorder.preview(config,request));
+    } catch(error) {
+      observe(await writeFailureObservation(error,config,'positionPreview'));
+      throw error;
+    }
+  }
+  if(operation==='teach'){await positionRecorder.cancel('superseded');return teach(request,config);}
   teaching=null;
   const plan=core.plan(config,request.date,request.values);
   if(operation==='background') {
+    await positionRecorder.cancel('superseded');
     confirmation=null;
     if(browser.context&&!browser.headless)throw Object.assign(Error('人工网页正在使用，本次后台填报未开始。'),{code:'ManualSessionBusy',phase:'check'});
     try {
@@ -256,6 +306,7 @@ async function dispatch(request,observe=()=>{}) {
     return {...inspection,date:plan.date,token,message:inspection.conflict?'目标格已有内容，请检查；不会覆盖。':'位置与空值检查通过，请确认本次数据后填报。'};
   }
   if(operation==='write') {
+    await positionRecorder.cancel('superseded');
     const saved=confirmation;confirmation=null;
     if(!saved||saved.token!==request.token||saved.expires<Date.now()||saved.signature!==signature(config,plan,request.jobId))throw Error('预览已失效，请重新检查本次数据。');
     await verifyWrite(config,plan,observe,'write');
@@ -268,7 +319,7 @@ async function main() {
   const input=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
   let closing,ended=false;
   // EOF must also interrupt an in-flight navigation, not wait for its timeout first.
-  input.once('close',()=>{ended=true;closing=browser.close();closing.catch(()=>{});});
+  input.once('close',()=>{ended=true;closing=positionRecorder.cancel('shutdown').catch(()=>{}).then(()=>browser.close());closing.catch(()=>{});});
   process.stdout.once('error',()=>input.close());
   const respond=value=>{if(!ended&&!process.stdout.destroyed)process.stdout.write(JSON.stringify(value)+'\n');};
   try {
@@ -279,7 +330,7 @@ async function main() {
       try {respond({ok:true,data:await dispatch(JSON.parse(line),observe),connection,browserOpen:!!browser.context});}
       catch(error){respond({ok:false,...explainError(error),connection,phase:error.phase||null,completed:error.completed||[],uncertainAddress:error.uncertainAddress||null,browserOpen:!!browser.context});}
     }
-  } finally {if(closing)await closing;else await browser.close();}
+  } finally {if(closing)await closing;else {await positionRecorder.cancel('shutdown').catch(()=>{});await browser.close();}}
 }
 if(require.main===module)main().catch(()=>process.exitCode=1);
 module.exports={normalize,readRetry,dispatch};

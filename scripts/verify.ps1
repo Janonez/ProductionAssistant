@@ -57,6 +57,8 @@ try {
     Assert-NativeSuccess 'TencentSheet read-only grid snapshot checks'
     node tests/tencent-sheet/check-position-engine.cjs
     Assert-NativeSuccess 'TencentSheet position engine checks'
+    node tests/tencent-sheet/check-position-recorder.cjs
+    Assert-NativeSuccess 'TencentSheet position recorder checks'
 
     Push-Location $prototype
     try {
