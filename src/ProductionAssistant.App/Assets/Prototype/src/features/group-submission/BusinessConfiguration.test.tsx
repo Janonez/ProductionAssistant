@@ -332,8 +332,13 @@ it('supports batch add and immediately records positions with polling, skip, sin
             address: 'F9',
             color: '#C2703D',
             matchedDays: 31,
+            totalDaysInMonth: 31,
             firstDate: '2027-01-01',
             lastDate: '2027-01-31',
+            firstAddress: 'F9',
+            lastAddress: 'AJ9',
+            spacingText: '逐列相邻',
+            missingDates: [],
             crossMonthVerified: true,
           }],
         },
@@ -357,8 +362,13 @@ it('supports batch add and immediately records positions with polling, skip, sin
           address: `F${9 + idx}`,
           color: idx === 0 ? '#C2703D' : '#2563EB',
           matchedDays: 31,
+          totalDaysInMonth: 31,
           firstDate: '2027-01-01',
           lastDate: '2027-01-31',
+          firstAddress: idx === 0 ? 'F9' : 'F19',
+          lastAddress: idx === 0 ? 'AJ9' : 'BN19',
+          spacingText: idx === 0 ? '逐列相邻' : '每隔 1 列',
+          missingDates: [],
           crossMonthVerified: true,
         })),
       }
@@ -386,9 +396,8 @@ it('supports batch add and immediately records positions with polling, skip, sin
   expect(actionSpy).toHaveBeenCalledWith('sess-1', 'skip', 2)
   expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('核对填报位置')
   expect(dialog().textContent).toContain('跨月已验证')
-  expect(dialog().textContent).toContain('已识别 31 个填报日（1月1日 – 1月31日）')
+  expect(dialog().textContent).toContain('F9 → AJ9 · 逐列相邻 · 1月1日 – 1月31日（31/31 天）')
   expect(dialog().textContent).toContain('已跳过此业务')
-  expect(dialog().textContent).not.toContain('F9')
 
   // Single-item re-record from preview merges back and refreshes combined preview.
   const reRecordButtons = [...dialog().querySelectorAll<HTMLButtonElement>('button')].filter(b => b.textContent?.trim() === '重新录制')
@@ -397,7 +406,7 @@ it('supports batch add and immediately records positions with polling, skip, sin
   await act(async () => { await vi.advanceTimersByTimeAsync(260) })
   expect(previewSpy).toHaveBeenCalledTimes(1)
   expect(dialog().textContent).toContain('固定间隔')
-  expect(dialog().textContent).toContain('已推算 31 个填报日（1月1日 – 1月31日）')
+  expect(dialog().textContent).toContain('F19 → BN19 · 每隔 1 列 · 1月1日 – 1月31日（31/31 天） · 表格结构变化后需重录')
   expect(dialog().querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(2)
 
   await click(button('确认保存', dialog()))
@@ -440,9 +449,9 @@ it('shows minimalist states for configured, fixed, unconfigured and invalid item
   await click(button('预览位置', container))
   await settle()
   expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('预览填报位置')
-  expect(dialog().textContent).toContain('已识别 31 个填报日（12月1日 – 12月31日）')
-  expect(dialog().textContent).toContain('已推算 31 个填报日（12月1日 – 12月31日）')
-  expect(dialog().textContent).not.toMatch(/H9|H10|按日期找列/)
+  expect(dialog().textContent).toContain('F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）')
+  expect(dialog().textContent).toContain('F10 → AJ10 · 逐列相邻 · 12月1日 – 12月31日（31/31 天） · 表格结构变化后需重录')
+  expect(dialog().textContent).not.toMatch(/按日期找列|步长/)
   expect(dialog().querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(2)
   await click(button('关闭', dialog()))
   await settle()

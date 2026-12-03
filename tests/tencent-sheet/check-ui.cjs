@@ -128,8 +128,13 @@ async function main(){
                 address: 'F' + (9 + idx),
                 color: ['#C2703D', '#2563EB', '#059669', '#7C3AED'][idx % 4],
                 matchedDays: 31,
+                totalDaysInMonth: 31,
                 firstDate: '2027-01-01',
                 lastDate: '2027-01-31',
+                firstAddress: 'F' + (9 + idx),
+                lastAddress: 'AJ' + (9 + idx),
+                spacingText: '逐列相邻',
+                missingDates: [],
                 crossMonthVerified: true
               }))
             },
@@ -148,8 +153,13 @@ async function main(){
               address: 'H' + (9 + idx),
               color: ['#C2703D', '#2563EB', '#059669', '#7C3AED'][idx % 4],
               matchedDays: 31,
+              totalDaysInMonth: 31,
               firstDate: '2026-12-01',
               lastDate: '2026-12-31',
+              firstAddress: 'F' + (9 + idx),
+              lastAddress: 'AJ' + (9 + idx),
+              spacingText: idx === 1 ? '每隔 1 列' : '逐列相邻',
+              missingDates: [],
               crossMonthVerified: false
             }))
           };

@@ -56,6 +56,78 @@ function monthDates(isoDate) {
   return dates;
 }
 
+function summarizeRange(entries, allMonthDates, axis = 'columns', fallbackStep = 1) {
+  const totalDaysInMonth = Array.isArray(allMonthDates) ? allMonthDates.length : entries.length;
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return {
+      matchedDays: 0,
+      totalDaysInMonth,
+      firstDate: null,
+      lastDate: null,
+      firstAddress: null,
+      lastAddress: null,
+      spacingText: '未识别到日期',
+      missingDates: Array.isArray(allMonthDates) ? allMonthDates.slice() : [],
+    };
+  }
+
+  const matchedSet = new Set(entries.map(e => e.date));
+  const missingDates = Array.isArray(allMonthDates) ? allMonthDates.filter(d => !matchedSet.has(d)) : [];
+
+  const rowSteps = [];
+  const colSteps = [];
+  let hasNonMonotonic = false;
+  for (let i = 1; i < entries.length; i++) {
+    const prev = entries[i - 1];
+    const curr = entries[i];
+    if (daysBetweenIso(prev.date, curr.date) !== 1) continue;
+    const dr = curr.row - prev.row;
+    const dc = curr.col - prev.col;
+    rowSteps.push(dr);
+    colSteps.push(dc);
+    if (dr < 0 || dc < 0 || (dr > 0 && dc > 0) || (dr === 0 && dc === 0)) {
+      hasNonMonotonic = true;
+    }
+  }
+
+  let spacingText;
+  if (hasNonMonotonic) {
+    spacingText = '按日期表头定位';
+  } else if (rowSteps.length > 0) {
+    const allRight = rowSteps.every(dr => dr === 0) && colSteps.every(dc => dc > 0);
+    const allDown = colSteps.every(dc => dc === 0) && rowSteps.every(dr => dr > 0);
+    if (allRight) {
+      const uniqueDc = [...new Set(colSteps)];
+      spacingText = uniqueDc.length === 1
+        ? (uniqueDc[0] === 1 ? '逐列相邻' : `每隔 ${uniqueDc[0] - 1} 列`)
+        : '按日期表头定位（含不规则间隔）';
+    } else if (allDown) {
+      const uniqueDr = [...new Set(rowSteps)];
+      spacingText = uniqueDr.length === 1
+        ? (uniqueDr[0] === 1 ? '逐行相邻' : `每隔 ${uniqueDr[0] - 1} 行`)
+        : '按日期表头定位（含不规则间隔）';
+    } else {
+      spacingText = '按日期表头定位（含不规则间隔）';
+    }
+  } else {
+    const step = Number.isInteger(fallbackStep) && fallbackStep >= 1 ? fallbackStep : 1;
+    spacingText = axis === 'rows'
+      ? (step === 1 ? '逐行相邻' : `每隔 ${step - 1} 行`)
+      : (step === 1 ? '逐列相邻' : `每隔 ${step - 1} 列`);
+  }
+
+  return {
+    matchedDays: entries.length,
+    totalDaysInMonth,
+    firstDate: entries[0].date,
+    lastDate: entries[entries.length - 1].date,
+    firstAddress: entries[0].address,
+    lastAddress: entries[entries.length - 1].address,
+    spacingText,
+    missingDates,
+  };
+}
+
 function findCurrentMonthSheet(sheetNames, todayIso) {
   if (!Array.isArray(sheetNames) || sheetNames.length === 0) return null;
   const { year, month } = core.dateParts(todayIso);
@@ -446,13 +518,14 @@ function installRecorderPage({ token, bannerState }) {
     pointerEvents: 'none',
     display: 'none',
     flexDirection: 'column',
-    gap: '6px',
-    maxWidth: '280px',
-    background: 'rgba(41, 37, 36, 0.92)',
+    gap: '8px',
+    minWidth: '280px',
+    maxWidth: '420px',
+    background: 'rgba(41, 37, 36, 0.94)',
     color: '#fafaf9',
     border: '1px solid #C2703D',
     borderRadius: '8px',
-    padding: '8px 10px',
+    padding: '10px 12px',
     fontFamily: 'system-ui, -apple-system, "Microsoft YaHei", sans-serif',
     fontSize: '12px',
     boxShadow: '0 4px 12px rgba(0, 0, 0, 0.24)',
@@ -820,12 +893,42 @@ function installRecorderPage({ token, bannerState }) {
       highlightLayer.appendChild(boxEl);
     }
 
+    const fmtMonthDay = iso => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+      return m ? `${Number(m[2])}月${Number(m[3])}日` : String(iso || '');
+    };
+    const fmtMissingSummary = missing => {
+      if (!Array.isArray(missing) || missing.length === 0) return '';
+      if (missing.length <= 4) return `未识别：${missing.map(fmtMonthDay).join('、')}`;
+      return `未识别：${fmtMonthDay(missing[0])}–${fmtMonthDay(missing[missing.length - 1])} 等 ${missing.length} 天`;
+    };
+
     if (missingChips.length > 0) {
       chipPanel.style.display = 'flex';
+      const hasRangeInfo = missingChips.some(({ item }) => item.firstAddress && item.lastAddress);
+      if (hasRangeInfo) {
+        const header = document.createElement('div');
+        header.textContent = currentSheet ? `填写范围核对 · ${currentSheet}` : '填写范围核对';
+        Object.assign(header.style, {
+          fontWeight: '600',
+          fontSize: '12px',
+          color: '#fed7aa',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.14)',
+          paddingBottom: '4px',
+        });
+        chipPanel.appendChild(header);
+      }
+
       for (const { item, sameSheet } of missingChips) {
         const chip = document.createElement('div');
         chip.dataset.paHighlightChip = item.businessId || '';
         Object.assign(chip.style, {
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '2px',
+        });
+        const row1 = document.createElement('div');
+        Object.assign(row1.style, {
           display: 'flex',
           alignItems: 'center',
           gap: '6px',
@@ -838,11 +941,42 @@ function installRecorderPage({ token, bannerState }) {
           background: item.color || '#C2703D',
           flexShrink: '0',
         });
-        const text = document.createElement('span');
-        const daysSuffix = item.matchedDays > 0 ? `（已识别 ${item.matchedDays} 天）` : '';
-        const sheetSuffix = !sameSheet && item.sheet ? `（${item.sheet}）` : '';
-        text.textContent = `${item.label || item.businessId}${daysSuffix}${sheetSuffix}`;
-        chip.append(dot, text);
+        const title = document.createElement('span');
+        title.style.fontWeight = '600';
+        const label = item.label || item.businessId;
+        if (item.firstAddress && item.lastAddress && item.targetDate && item.address) {
+          title.textContent = `${label} · ${fmtMonthDay(item.targetDate)} → ${item.address}`;
+        } else {
+          const sheetSuffix = !sameSheet && item.sheet ? `（${item.sheet}）` : '';
+          title.textContent = `${label}${sheetSuffix}`;
+        }
+        row1.append(dot, title);
+        chip.appendChild(row1);
+
+        if (item.firstAddress && item.lastAddress) {
+          const row2 = document.createElement('div');
+          Object.assign(row2.style, {
+            paddingLeft: '14px',
+            fontSize: '11px',
+            color: '#d6d3d1',
+          });
+          const sheetTag = !sameSheet && item.sheet ? ` · ${item.sheet}` : '';
+          row2.textContent = `${item.firstAddress} → ${item.lastAddress} · ${item.spacingText || '按日期表头定位'} · ${fmtMonthDay(item.firstDate)}–${fmtMonthDay(item.lastDate)}（${item.matchedDays}/${item.totalDaysInMonth} 天）${sheetTag}`;
+          chip.appendChild(row2);
+        }
+
+        const missingText = fmtMissingSummary(item.missingDates);
+        if (missingText) {
+          const row3 = document.createElement('div');
+          Object.assign(row3.style, {
+            paddingLeft: '14px',
+            fontSize: '11px',
+            color: '#fdba74',
+          });
+          row3.textContent = missingText;
+          chip.appendChild(row3);
+        }
+
         chipPanel.appendChild(chip);
       }
     } else {
@@ -1731,11 +1865,11 @@ class PositionRecorder {
           continue;
         }
         const rangeCells = [];
-        const matchedDates = [];
+        const matchedEntries = [];
         for (const iso of allMonthDates) {
           const dayLoc = locateFixedPosition(pos, iso, sheetNames);
           if (!dayLoc.ok || dayLoc.sheet !== fixedLoc.sheet || dayLoc.row < 0 || dayLoc.col < 0) continue;
-          matchedDates.push(iso);
+          matchedEntries.push({ date: iso, row: dayLoc.row, col: dayLoc.col, address: dayLoc.address });
           rangeCells.push({
             row: dayLoc.row,
             col: dayLoc.col,
@@ -1743,30 +1877,46 @@ class PositionRecorder {
             endCol: dayLoc.col,
           });
         }
-        const firstDate = matchedDates[0] || targetDate;
-        const lastDate = matchedDates[matchedDates.length - 1] || targetDate;
-        const matchedDays = matchedDates.length || 1;
+        const rangeSummary = summarizeRange(
+          matchedEntries.length ? matchedEntries : [{ date: targetDate, row: fixedLoc.row, col: fixedLoc.col, address: fixedLoc.address }],
+          allMonthDates,
+          pos.direction === 'down' ? 'rows' : 'columns',
+          pos.step
+        );
         resolvedItems.push({
           businessId,
           sheet: fixedLoc.sheet,
           address: fixedLoc.address,
           color,
-          matchedDays,
-          firstDate,
-          lastDate,
+          matchedDays: rangeSummary.matchedDays,
+          totalDaysInMonth: rangeSummary.totalDaysInMonth,
+          firstDate: rangeSummary.firstDate,
+          lastDate: rangeSummary.lastDate,
+          firstAddress: rangeSummary.firstAddress,
+          lastAddress: rangeSummary.lastAddress,
+          spacingText: rangeSummary.spacingText,
+          missingDates: rangeSummary.missingDates,
           crossMonthVerified,
         });
         highlights.push({
           businessId,
           label,
           address: fixedLoc.address,
+          targetDate,
           row: fixedLoc.row,
           col: fixedLoc.col,
           endRow: fixedLoc.row,
           endCol: fixedCoordEnd(fixedLoc.col),
           sheet: fixedLoc.sheet,
           color,
-          matchedDays,
+          matchedDays: rangeSummary.matchedDays,
+          totalDaysInMonth: rangeSummary.totalDaysInMonth,
+          firstDate: rangeSummary.firstDate,
+          lastDate: rangeSummary.lastDate,
+          firstAddress: rangeSummary.firstAddress,
+          lastAddress: rangeSummary.lastAddress,
+          spacingText: rangeSummary.spacingText,
+          missingDates: rangeSummary.missingDates,
           rangeCells: rangeCells.length ? rangeCells : [{ row: fixedLoc.row, col: fixedLoc.col, endRow: fixedLoc.row, endCol: fixedLoc.col }],
         });
         continue;
@@ -1811,12 +1961,12 @@ class PositionRecorder {
       }
 
       const rangeCells = [];
-      const matchedDates = [];
+      const matchedEntries = [];
       for (const iso of allMonthDates) {
         const dayLoc = positionEngine.locate(targetSnapshot, id, iso);
         if (!dayLoc.ok) continue;
         const dayEff = gridSnapshot.effectiveCell(targetSnapshot, dayLoc.row, dayLoc.col);
-        matchedDates.push(iso);
+        matchedEntries.push({ date: iso, row: dayLoc.row, col: dayLoc.col, address: dayLoc.address });
         rangeCells.push({
           row: dayLoc.row,
           col: dayLoc.col,
@@ -1824,31 +1974,47 @@ class PositionRecorder {
           endCol: dayEff.merge ? dayEff.merge.endCol : dayLoc.col,
         });
       }
-      const firstDate = matchedDates[0] || targetDate;
-      const lastDate = matchedDates[matchedDates.length - 1] || targetDate;
-      const matchedDays = matchedDates.length || 1;
+      const rangeSummary = summarizeRange(
+        matchedEntries.length ? matchedEntries : [{ date: targetDate, row: located.row, col: located.col, address: located.address }],
+        allMonthDates,
+        id.axis,
+        id.date?.span || 1
+      );
       const eff = gridSnapshot.effectiveCell(targetSnapshot, located.row, located.col);
       resolvedItems.push({
         businessId,
         sheet: located.sheet,
         address: located.address,
         color,
-        matchedDays,
-        firstDate,
-        lastDate,
+        matchedDays: rangeSummary.matchedDays,
+        totalDaysInMonth: rangeSummary.totalDaysInMonth,
+        firstDate: rangeSummary.firstDate,
+        lastDate: rangeSummary.lastDate,
+        firstAddress: rangeSummary.firstAddress,
+        lastAddress: rangeSummary.lastAddress,
+        spacingText: rangeSummary.spacingText,
+        missingDates: rangeSummary.missingDates,
         crossMonthVerified,
       });
       highlights.push({
         businessId,
         label,
         address: located.address,
+        targetDate,
         row: located.row,
         col: located.col,
         endRow: eff.merge ? eff.merge.endRow : located.row,
         endCol: eff.merge ? eff.merge.endCol : located.col,
         sheet: located.sheet,
         color,
-        matchedDays,
+        matchedDays: rangeSummary.matchedDays,
+        totalDaysInMonth: rangeSummary.totalDaysInMonth,
+        firstDate: rangeSummary.firstDate,
+        lastDate: rangeSummary.lastDate,
+        firstAddress: rangeSummary.firstAddress,
+        lastAddress: rangeSummary.lastAddress,
+        spacingText: rangeSummary.spacingText,
+        missingDates: rangeSummary.missingDates,
         rangeCells: rangeCells.length ? rangeCells : [{
           row: located.row,
           col: located.col,
@@ -1921,6 +2087,7 @@ module.exports = {
   daysBetweenIso,
   nextMonthFirstDay,
   monthDates,
+  summarizeRange,
   findCurrentMonthSheet,
   inferFixedPosition,
   locateFixedPosition,

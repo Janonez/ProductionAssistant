@@ -78,8 +78,13 @@ export type RecordingPreviewItem = {
   address?: string
   color?: string
   matchedDays?: number
+  totalDaysInMonth?: number
   firstDate?: string
   lastDate?: string
+  firstAddress?: string
+  lastAddress?: string
+  spacingText?: string
+  missingDates?: string[]
   crossMonthVerified?: boolean
   error?: { code: string; message: string }
 }
@@ -161,15 +166,40 @@ export function formatMonthDay(iso: string) {
   return `${Number(match[2])}月${Number(match[3])}日`
 }
 
+export function formatMissingDatesSummary(missingDates?: readonly string[]) {
+  if (!Array.isArray(missingDates) || missingDates.length === 0) return ''
+  if (missingDates.length <= 4) {
+    return `未识别 ${missingDates.map(formatMonthDay).join('、')}`
+  }
+  return `未识别 ${formatMonthDay(missingDates[0])}–${formatMonthDay(missingDates[missingDates.length - 1])} 等 ${missingDates.length} 天`
+}
+
 export function formatMatchedDaysText(
-  item: Pick<RecordingPreviewItem, 'matchedDays' | 'firstDate' | 'lastDate'> | undefined,
+  item: Pick<
+    RecordingPreviewItem,
+    'matchedDays' | 'totalDaysInMonth' | 'firstDate' | 'lastDate' | 'firstAddress' | 'lastAddress' | 'spacingText' | 'missingDates'
+  > | undefined,
   mode?: 'identity' | 'fixed',
 ) {
   if (item?.matchedDays && item.firstDate && item.lastDate) {
-    const range = `${formatMonthDay(item.firstDate)} – ${formatMonthDay(item.lastDate)}`
+    const dateRange = `${formatMonthDay(item.firstDate)} – ${formatMonthDay(item.lastDate)}`
+    const missing = formatMissingDatesSummary(item.missingDates)
+    const total = item.totalDaysInMonth && item.totalDaysInMonth >= item.matchedDays ? item.totalDaysInMonth : null
+    const countPart = total
+      ? `（${item.matchedDays}/${total} 天${missing ? `，${missing}` : ''}）`
+      : `（${item.matchedDays} 天${missing ? `，${missing}` : ''}）`
+
+    if (item.firstAddress && item.lastAddress) {
+      const parts = [`${item.firstAddress} → ${item.lastAddress}`]
+      if (item.spacingText) parts.push(item.spacingText)
+      parts.push(`${dateRange}${countPart}`)
+      if (mode === 'fixed') parts.push('表格结构变化后需重录')
+      return parts.join(' · ')
+    }
+
     return mode === 'fixed'
-      ? `已推算 ${item.matchedDays} 个填报日（${range}）· 表格结构变化后需重录`
-      : `已识别 ${item.matchedDays} 个填报日（${range}）`
+      ? `已推算 ${item.matchedDays} 个填报日（${dateRange}）· 表格结构变化后需重录`
+      : `已识别 ${item.matchedDays} 个填报日（${dateRange}）`
   }
   if (mode === 'fixed') return '按固定间隔推算 · 表格结构变化后需重录'
   return '已识别填报位置'

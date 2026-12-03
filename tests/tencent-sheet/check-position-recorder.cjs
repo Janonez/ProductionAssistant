@@ -7,6 +7,8 @@ const {
   beijingToday,
   addDaysIso,
   nextMonthFirstDay,
+  monthDates,
+  summarizeRange,
   findCurrentMonthSheet,
   inferFixedPosition,
   locateFixedPosition,
@@ -246,6 +248,55 @@ function runPureTests() {
   );
   assert.equal(findCurrentMonthSheet(['A（26年12月）', 'B（26年12月）'], '2026-12-03'), null);
   assert.equal(findCurrentMonthSheet(['全年总表'], '2026-12-03'), null);
+
+  // Range summary checks: adjacent cols, skipped cols, adjacent rows, irregular gap, missing dates
+  const decDates = monthDates('2026-12-01');
+  const fullColSum = summarizeRange(
+    decDates.map((date, idx) => ({ date, row: 8, col: 5 + idx, address: `C${idx}` })),
+    decDates,
+    'columns',
+    1
+  );
+  assert.equal(fullColSum.matchedDays, 31);
+  assert.equal(fullColSum.totalDaysInMonth, 31);
+  assert.equal(fullColSum.spacingText, '逐列相邻');
+  assert.deepEqual(fullColSum.missingDates, []);
+
+  const gapColSum = summarizeRange(
+    [
+      { date: '2026-12-01', row: 34, col: 5, address: 'F35' },
+      { date: '2026-12-02', row: 34, col: 7, address: 'H35' },
+      { date: '2026-12-03', row: 34, col: 9, address: 'J35' },
+    ],
+    decDates.slice(0, 5),
+    'columns',
+    2
+  );
+  assert.equal(gapColSum.spacingText, '每隔 1 列');
+  assert.deepEqual(gapColSum.missingDates, ['2026-12-04', '2026-12-05']);
+
+  const rowSum = summarizeRange(
+    [
+      { date: '2026-12-01', row: 3, col: 2, address: 'C4' },
+      { date: '2026-12-02', row: 4, col: 2, address: 'C5' },
+    ],
+    ['2026-12-01', '2026-12-02'],
+    'rows',
+    1
+  );
+  assert.equal(rowSum.spacingText, '逐行相邻');
+
+  const irregularSum = summarizeRange(
+    [
+      { date: '2026-12-01', row: 8, col: 5, address: 'F9' },
+      { date: '2026-12-02', row: 8, col: 6, address: 'G9' },
+      { date: '2026-12-03', row: 8, col: 8, address: 'I9' },
+    ],
+    decDates.slice(0, 3),
+    'columns',
+    1
+  );
+  assert.equal(irregularSum.spacingText, '按日期表头定位（含不规则间隔）');
 
   const rightFixed = inferFixedPosition(
     { sheet: '无日期表', row: 1, col: 1, date: '2026-12-03' },
@@ -491,9 +542,17 @@ async function runBrowserAndStateMachineTests() {
     assert.equal(await page.locator('[data-pa-highlight-business="cut"]').getAttribute('data-pa-highlight-address'), 'F3');
     assert.equal(await page.locator('[data-pa-highlight-business="plate_in"]').getAttribute('data-pa-highlight-address'), 'G8');
     assert.equal(finished.preview.items[0].matchedDays, 5);
+    assert.equal(finished.preview.items[0].totalDaysInMonth, 31);
     assert.equal(finished.preview.items[0].firstDate, '2027-01-01');
     assert.equal(finished.preview.items[0].lastDate, '2027-01-05');
+    assert.equal(finished.preview.items[0].firstAddress, 'F3');
+    assert.equal(finished.preview.items[0].lastAddress, 'J3');
+    assert.equal(finished.preview.items[0].spacingText, '逐列相邻');
+    assert.equal(finished.preview.items[0].missingDates.length, 26);
     assert.equal(finished.preview.items[0].crossMonthVerified, true);
+    assert.equal(finished.preview.items[3].firstAddress, 'G8');
+    assert.equal(finished.preview.items[3].lastAddress, 'O8');
+    assert.equal(finished.preview.items[3].spacingText, '每隔 1 列');
     assert.ok(finished.preview.items[0].color);
     assert.equal(await page.locator('[data-pa-highlight-range="cut"]').count(), 5);
     assert.equal(await page.locator('[data-pa-highlight-range="plate_in"]').count(), 5);

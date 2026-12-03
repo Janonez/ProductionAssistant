@@ -61,7 +61,7 @@ module.exports = async function checkBusinessConfiguration(page) {
   // Wait for recording flow to finish into preview confirmation
   await previewConfirmDialog.waitFor();
   await previewConfirmDialog.getByText(/跨月已验证/).first().waitFor();
-  await previewConfirmDialog.getByText(/已识别 31 个填报日（1月1日 – 1月31日）/).first().waitFor();
+  await previewConfirmDialog.getByText('F9 → AJ9 · 逐列相邻 · 1月1日 – 1月31日（31/31 天）', { exact: false }).first().waitFor();
   await previewConfirmDialog.getByRole('button', { name: '确认保存', exact: true }).click();
   await previewConfirmDialog.waitFor({ state: 'hidden' });
 
@@ -75,8 +75,8 @@ module.exports = async function checkBusinessConfiguration(page) {
   // Verify standalone preview dialog when all businesses are configured
   await business.getByRole('button', { name: '预览位置', exact: true }).click();
   await standalonePreviewDialog.waitFor();
-  await standalonePreviewDialog.getByText('已识别 31 个填报日（12月1日 – 12月31日）', { exact: false }).first().waitFor();
-  assert.ok(!(await standalonePreviewDialog.textContent()).includes('H9'));
+  await standalonePreviewDialog.getByText('F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）', { exact: false }).first().waitFor();
+  await standalonePreviewDialog.getByText('F10 → AJ10 · 每隔 1 列 · 12月1日 – 12月31日（31/31 天）', { exact: false }).first().waitFor();
   await standalonePreviewDialog.getByRole('button', { name: '关闭', exact: true }).first().click();
   await standalonePreviewDialog.waitFor({ state: 'hidden' });
 
