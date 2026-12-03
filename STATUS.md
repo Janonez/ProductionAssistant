@@ -2,15 +2,14 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入 PR #104（`0e76822`，统一集团填报登录状态判定顺序与事件上报）及切片 A1（只读表格快照模块与位置录制方案文档）。
-- **集团填报现状**：网页配置、企业微信扫码登录、连接摘要持久化、使用驱动的登录状态统一判定与事件上报、业务配置与执行规则持久化已完成；通用表格定位引擎方案已落盘（[group-submission-position-engine.md](docs/group-submission-position-engine.md)），切片 A1 页面层只读快照读取（[grid-snapshot.cjs](src/ProductionAssistant.App/Assets/TencentSheet/grid-snapshot.cjs)）已在真实文档完成只读可行性验证（显示文字、合并区域、隐藏行列与选区零变更）；前端位置选格仍为本地预览 Mock（[SubmissionSettings.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionSettings.tsx)），概览页取数/写入与新规则调度未接入（[SubmissionWorkbench.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionWorkbench.tsx)）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入 PR #104（`0e76822`，统一集团填报登录状态判定顺序与事件上报）及 PR #105（`2baf260`，只读表格快照模块与位置录制方案文档）；当前分支已完成切片 A2 纯函数表格定位引擎。
+- **集团填报现状**：网页配置、企业微信扫码登录、连接摘要持久化、使用驱动的登录状态统一判定与事件上报、业务配置与执行规则持久化已完成；通用表格定位引擎方案已落盘（[group-submission-position-engine.md](docs/group-submission-position-engine.md)），切片 A1 页面层只读快照读取（[grid-snapshot.cjs](src/ProductionAssistant.App/Assets/TencentSheet/grid-snapshot.cjs)）及切片 A2 纯函数表格定位引擎（[position-engine.cjs](src/ProductionAssistant.App/Assets/TencentSheet/position-engine.cjs)）均已完成并通过合成单测与真实脱敏快照往返验证；前端位置选格仍为本地预览 Mock（[SubmissionSettings.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionSettings.tsx)），页面录制会话（A3）、前端替换（A4）与概览页取数/写入/新规则调度（B–D）未接入（[SubmissionWorkbench.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionWorkbench.tsx)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
 1. **按依赖推进集团填报垂直切片**（方案见 [group-submission-position-engine.md](docs/group-submission-position-engine.md)）
-   - **切片 A2（优先）**：纯函数表格定位引擎（日期解析、`identify`、`locate`、工作表模板，以及上下双区块、日期竖排、纯数字日期、带星期日期、插列/累计列、同名分组、多命名模板的单元测试与往返性质测试）。
-   - **切片 A3**：文档页面录制会话（选区监听、顶部提示条步骤回显、文档内高亮、取消 / 上一步 / 跳过与 `fixed` 兜底）。
+   - **切片 A3（优先）**：文档页面录制会话（选区监听、顶部提示条步骤回显、文档内高亮、取消 / 上一步 / 跳过与 `fixed` 兜底）。
    - **切片 A4**：替换前端 `createPositionPreview` 与 [BusinessPositionField.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/BusinessPositionField.tsx) 的两点交互，接入统一录制入口、预览高亮与确认保存，并同步更新 `BusinessPosition` 持久化契约。
    - **切片 B**：概览页真实 Teable 取数与目标格定位/只读权限预检（[SubmissionWorkbench.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionWorkbench.tsx)）。
    - **切片 C**：手动确认写入、目标格已有不同内容时的授权暂停机制与刷新回读确认。
@@ -27,6 +26,7 @@
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
 
+- `2026-12-03` 切片 A2（纯函数表格定位引擎）：新增 [position-engine.cjs](src/ProductionAssistant.App/Assets/TencentSheet/position-engine.cjs) 与 [check-position-engine.cjs](tests/tencent-sheet/check-position-engine.cjs)（含 434 格往返性质测试及全量错误码/结构突变场景），接入 `scripts/verify.ps1`，并在本机脱敏真实快照 1,271 个数据格完成全量往返验证。
 - `2026-12-03` 集团填报填写位置录制方案定稿与切片 A1 可行性验证：落盘通用表格定位引擎方案（[group-submission-position-engine.md](docs/group-submission-position-engine.md)），实现页面层只读表格快照读取（[grid-snapshot.cjs](src/ProductionAssistant.App/Assets/TencentSheet/grid-snapshot.cjs)）及单测，并在真实共享表格完成 Headless 只读快照导出核验（65×67 网格、74 处合并区域、耗时约 38ms，选区零变更、零保存请求）。
 - `2026-12-02` PR #104（`0e76822`）：集团填报登录状态统一判定与事件上报，复用 `authentication.cjs` 服务端响应（事件驱动等待，无固定延迟），先账号后权限（认证未知时不采信只读/无权限），`TencentConnectionSummaryStore` 统一事件入口支持受控 `source`/`reasonCode`，收紧腾讯登录弹窗具体元素匹配，不新增主动/定时检测。
 - `2026-12-02` PR #103（`56b5847`）：统一每日焊接页面为 shadcn 组件并将 7 个路由页面改为静态导入，整理 `STATUS.md` 并补齐 `GEMINI.md`。
