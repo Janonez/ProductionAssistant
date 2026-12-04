@@ -45,6 +45,89 @@ function nextMonthFirstDay(isoDate) {
   return `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}-01`;
 }
 
+function monthDates(isoDate) {
+  const { year, month } = core.dateParts(isoDate);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const prefix = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-`;
+  const dates = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    dates.push(`${prefix}${String(d).padStart(2, '0')}`);
+  }
+  return dates;
+}
+
+function summarizeRange(entries, allMonthDates, axis = 'columns', fallbackStep = 1) {
+  const totalDaysInMonth = Array.isArray(allMonthDates) ? allMonthDates.length : entries.length;
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return {
+      matchedDays: 0,
+      totalDaysInMonth,
+      firstDate: null,
+      lastDate: null,
+      firstAddress: null,
+      lastAddress: null,
+      spacingText: '未识别到日期',
+      missingDates: Array.isArray(allMonthDates) ? allMonthDates.slice() : [],
+    };
+  }
+
+  const matchedSet = new Set(entries.map(e => e.date));
+  const missingDates = Array.isArray(allMonthDates) ? allMonthDates.filter(d => !matchedSet.has(d)) : [];
+
+  const rowSteps = [];
+  const colSteps = [];
+  let hasNonMonotonic = false;
+  for (let i = 1; i < entries.length; i++) {
+    const prev = entries[i - 1];
+    const curr = entries[i];
+    if (daysBetweenIso(prev.date, curr.date) !== 1) continue;
+    const dr = curr.row - prev.row;
+    const dc = curr.col - prev.col;
+    rowSteps.push(dr);
+    colSteps.push(dc);
+    if (dr < 0 || dc < 0 || (dr > 0 && dc > 0) || (dr === 0 && dc === 0)) {
+      hasNonMonotonic = true;
+    }
+  }
+
+  let spacingText;
+  if (hasNonMonotonic) {
+    spacingText = '按日期表头定位';
+  } else if (rowSteps.length > 0) {
+    const allRight = rowSteps.every(dr => dr === 0) && colSteps.every(dc => dc > 0);
+    const allDown = colSteps.every(dc => dc === 0) && rowSteps.every(dr => dr > 0);
+    if (allRight) {
+      const uniqueDc = [...new Set(colSteps)];
+      spacingText = uniqueDc.length === 1
+        ? (uniqueDc[0] === 1 ? '逐列相邻' : `每隔 ${uniqueDc[0] - 1} 列`)
+        : '按日期表头定位（含不规则间隔）';
+    } else if (allDown) {
+      const uniqueDr = [...new Set(rowSteps)];
+      spacingText = uniqueDr.length === 1
+        ? (uniqueDr[0] === 1 ? '逐行相邻' : `每隔 ${uniqueDr[0] - 1} 行`)
+        : '按日期表头定位（含不规则间隔）';
+    } else {
+      spacingText = '按日期表头定位（含不规则间隔）';
+    }
+  } else {
+    const step = Number.isInteger(fallbackStep) && fallbackStep >= 1 ? fallbackStep : 1;
+    spacingText = axis === 'rows'
+      ? (step === 1 ? '逐行相邻' : `每隔 ${step - 1} 行`)
+      : (step === 1 ? '逐列相邻' : `每隔 ${step - 1} 列`);
+  }
+
+  return {
+    matchedDays: entries.length,
+    totalDaysInMonth,
+    firstDate: entries[0].date,
+    lastDate: entries[entries.length - 1].date,
+    firstAddress: entries[0].address,
+    lastAddress: entries[entries.length - 1].address,
+    spacingText,
+    missingDates,
+  };
+}
+
 function findCurrentMonthSheet(sheetNames, todayIso) {
   if (!Array.isArray(sheetNames) || sheetNames.length === 0) return null;
   const { year, month } = core.dateParts(todayIso);
@@ -328,6 +411,7 @@ function installRecorderPage({ token, bannerState }) {
     highlights: [],
     activeSheetName: '',
     pendingPointer: null,
+    scrollSeq: 0,
     scrollTimer: null,
     clickTimer: null,
   };
@@ -435,13 +519,14 @@ function installRecorderPage({ token, bannerState }) {
     pointerEvents: 'none',
     display: 'none',
     flexDirection: 'column',
-    gap: '6px',
-    maxWidth: '280px',
-    background: 'rgba(41, 37, 36, 0.92)',
+    gap: '8px',
+    minWidth: '280px',
+    maxWidth: '420px',
+    background: 'rgba(41, 37, 36, 0.94)',
     color: '#fafaf9',
     border: '1px solid #C2703D',
     borderRadius: '8px',
-    padding: '8px 10px',
+    padding: '10px 12px',
     fontFamily: 'system-ui, -apple-system, "Microsoft YaHei", sans-serif',
     fontSize: '12px',
     boxShadow: '0 4px 12px rgba(0, 0, 0, 0.24)',
@@ -522,20 +607,131 @@ function installRecorderPage({ token, bannerState }) {
     };
   };
 
-  const isNonGridUiTarget = target => {
-    if (!target || typeof target.closest !== 'function') return false;
-    if (banner.contains(target) || highlightLayer.contains(target) || chipPanel.contains(target)) return true;
-    return Boolean(target.closest('[role="tab"],[role="tablist"],[role="toolbar"],[role="menubar"],.tab-bar-item,.sheets-bar,header,nav,input,textarea'));
+  const findGridCanvas = () => {
+    let best = null;
+    let bestArea = 0;
+    for (const canvas of document.querySelectorAll('canvas')) {
+      if (typeof canvas.getBoundingClientRect !== 'function') continue;
+      const r = canvas.getBoundingClientRect();
+      if (r.width >= 200 && r.height >= 100 && r.width * r.height > bestArea) {
+        best = canvas;
+        bestArea = r.width * r.height;
+      }
+    }
+    return best;
+  };
+
+  const readCanvasScrollOffset = () => {
+    const view = window.SpreadsheetApp?.view;
+    const areaData = view?.canvas?.areaData;
+    const rowOffset = areaData?.row?.flow?.offsetSize;
+    const colOffset = areaData?.col?.flow?.offsetSize;
+    let scrollTop = null;
+    let scrollLeft = null;
+    try {
+      const top = view?.getScrollTop?.();
+      if (Number.isFinite(top)) scrollTop = top;
+    } catch {}
+    try {
+      const left = view?.getScrollLeft?.();
+      if (Number.isFinite(left)) scrollLeft = left;
+    } catch {}
+    return {
+      rowOffset: Number.isFinite(rowOffset) ? rowOffset : null,
+      colOffset: Number.isFinite(colOffset) ? colOffset : null,
+      scrollTop,
+      scrollLeft,
+      winX: Number.isFinite(window.scrollX) ? window.scrollX : 0,
+      winY: Number.isFinite(window.scrollY) ? window.scrollY : 0,
+    };
+  };
+
+  const hasScrollChanged = (before, after) => {
+    if (!before || !after) return false;
+    return (
+      before.rowOffset !== after.rowOffset ||
+      before.colOffset !== after.colOffset ||
+      before.scrollTop !== after.scrollTop ||
+      before.scrollLeft !== after.scrollLeft ||
+      before.winX !== after.winX ||
+      before.winY !== after.winY
+    );
+  };
+
+  const isNonGridUiTarget = (target, event) => {
+    const el = target && target.nodeType === 1 ? target : target?.parentElement || null;
+    if (!el || typeof el.closest !== 'function') return false;
+    if (banner.contains(el) || highlightLayer.contains(el) || chipPanel.contains(el)) return true;
+    if (
+      el.closest(
+        '[role="tab"],[role="tablist"],[role="toolbar"],[role="menubar"],[role="menu"],[role="scrollbar"],[role="slider"],[role="dialog"],[role="status"],.tab-bar-item,.sheets-bar,header,nav,footer,button,a,input,textarea,select'
+      )
+    ) {
+      return true;
+    }
+
+    const hasPoint = Boolean(
+      event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY) && (event.clientX !== 0 || event.clientY !== 0)
+    );
+
+    for (let node = el, depth = 0; node && depth < 6 && node !== document.body && node !== document.documentElement; node = node.parentElement, depth++) {
+      if (node.getAttribute?.('role') === 'scrollbar' || node.getAttribute?.('data-role') === 'scrollbar') {
+        return true;
+      }
+      const cls = typeof node.className === 'string' ? node.className : (node.className?.baseVal || '');
+      const id = node.id || '';
+      if (/scrollbar|scroll[-_]?(?:bar|track|thumb|rail|slider|arrow|btn|handle)/i.test(`${id} ${cls}`)) {
+        return true;
+      }
+      if (hasPoint && typeof node.getBoundingClientRect === 'function') {
+        const r = node.getBoundingClientRect();
+        if (node.clientWidth > 0 && node.scrollHeight > node.clientHeight && event.clientX >= r.left + node.clientWidth && event.clientX <= r.right) {
+          return true;
+        }
+        if (node.clientHeight > 0 && node.scrollWidth > node.clientWidth && event.clientY >= r.top + node.clientHeight && event.clientY <= r.bottom) {
+          return true;
+        }
+      }
+    }
+
+    if (hasPoint) {
+      const gridCanvas = findGridCanvas();
+      if (gridCanvas) {
+        const cr = gridCanvas.getBoundingClientRect();
+        if (event.clientX < cr.left || event.clientX > cr.right || event.clientY < cr.top || event.clientY > cr.bottom) {
+          return true;
+        }
+        if (el !== gridCanvas && !el.closest('td[data-row][data-col]')) {
+          for (let node = el, depth = 0; node && depth < 3 && node !== document.body && node !== document.documentElement; node = node.parentElement, depth++) {
+            if (typeof node.getBoundingClientRect !== 'function') continue;
+            const r = node.getBoundingClientRect();
+            if (
+              (r.width > 0 && r.width <= 28 && r.height >= 40 && r.right >= cr.right - 24) ||
+              (r.height > 0 && r.height <= 28 && r.width >= 40 && r.bottom >= cr.bottom - 24)
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+
+    return false;
   };
 
   const onPointerDown = e => {
-    if (!state.capturing || e.button !== 0 || isNonGridUiTarget(e.target)) {
+    if (!state.capturing || e.button !== 0 || isNonGridUiTarget(e.target, e)) {
       state.pendingPointer = null;
       return;
     }
     const sel = readSelectionSnapshot();
     state.pendingPointer = {
       sheetIdBefore: sel.sheetId,
+      activeCellBefore: sel.activeCell ? { row: sel.activeCell.row, col: sel.activeCell.col } : null,
+      scrollSeqBefore: state.scrollSeq,
+      scrollBefore: readCanvasScrollOffset(),
+      x: Number.isFinite(e.clientX) ? e.clientX : null,
+      y: Number.isFinite(e.clientY) ? e.clientY : null,
       target: e.target,
       at: Date.now(),
     };
@@ -543,19 +739,25 @@ function installRecorderPage({ token, bannerState }) {
 
   const onPointerUp = e => {
     if (!state.capturing || e.button !== 0) return;
-    if (isNonGridUiTarget(e.target)) {
+    if (isNonGridUiTarget(e.target, e)) {
       state.pendingPointer = null;
       return;
     }
     const down = state.pendingPointer;
     state.pendingPointer = null;
+    if (!down) return;
+    const upX = Number.isFinite(e.clientX) ? e.clientX : null;
+    const upY = Number.isFinite(e.clientY) ? e.clientY : null;
+    const hasUpPoint = upX !== null && upY !== null && (upX !== 0 || upY !== 0);
     if (state.clickTimer) clearTimeout(state.clickTimer);
     state.clickTimer = setTimeout(() => {
       state.clickTimer = null;
       if (!state.capturing) return;
+      if (state.scrollSeq !== down.scrollSeqBefore) return;
+      if (hasScrollChanged(down.scrollBefore, readCanvasScrollOffset())) return;
       const sel = readSelectionSnapshot();
       if (!sel.activeCell || !sel.sheetId) return;
-      if (down && down.sheetIdBefore && sel.sheetId !== down.sheetIdBefore) return;
+      if (down.sheetIdBefore && sel.sheetId !== down.sheetIdBefore) return;
 
       let multiCell = false;
       if (sel.ranges.length > 1) {
@@ -581,6 +783,23 @@ function installRecorderPage({ token, bannerState }) {
             mergeRef.startColIndex === r.startColIndex &&
             mergeRef.endColIndex === r.endColIndex;
           if (!isSingleMerge) multiCell = true;
+        }
+      }
+
+      if (!multiCell && down.x !== null && down.y !== null && upX !== null && upY !== null && Math.hypot(upX - down.x, upY - down.y) > 8) {
+        return;
+      }
+
+      const selectionChanged =
+        !down.activeCellBefore ||
+        down.activeCellBefore.row !== sel.activeCell.row ||
+        down.activeCellBefore.col !== sel.activeCell.col;
+
+      if (!multiCell && !selectionChanged && hasUpPoint) {
+        const gridCanvas = findGridCanvas();
+        if (gridCanvas) {
+          const cr = gridCanvas.getBoundingClientRect();
+          if (upX >= cr.right - 20 || upY >= cr.bottom - 20) return;
         }
       }
 
@@ -752,6 +971,28 @@ function installRecorderPage({ token, bannerState }) {
         continue;
       }
 
+      if (sameSheet && Array.isArray(item.rangeCells)) {
+        for (const rc of item.rangeCells) {
+          const rbox = resolveCellBox(rc);
+          if (!rbox) continue;
+          const rangeEl = document.createElement('div');
+          rangeEl.dataset.paHighlightRange = item.businessId || '';
+          Object.assign(rangeEl.style, {
+            position: 'fixed',
+            left: `${rbox.left}px`,
+            top: `${rbox.top}px`,
+            width: `${rbox.width}px`,
+            height: `${rbox.height}px`,
+            border: `1px dashed ${color}99`,
+            background: `${color}1A`,
+            boxSizing: 'border-box',
+            borderRadius: '2px',
+            pointerEvents: 'none',
+          });
+          highlightLayer.appendChild(rangeEl);
+        }
+      }
+
       const boxEl = document.createElement('div');
       boxEl.dataset.paHighlightBusiness = item.businessId || '';
       boxEl.dataset.paHighlightAddress = item.address || '';
@@ -762,14 +1003,14 @@ function installRecorderPage({ token, bannerState }) {
         width: `${box.width}px`,
         height: `${box.height}px`,
         border: `2px solid ${color}`,
-        background: `${color}22`,
+        background: `${color}2E`,
         boxSizing: 'border-box',
         borderRadius: '3px',
         pointerEvents: 'none',
       });
 
       const tagEl = document.createElement('div');
-      tagEl.textContent = item.label ? `${item.label} · ${item.address}` : item.address;
+      tagEl.textContent = item.label || item.address;
       Object.assign(tagEl.style, {
         position: 'absolute',
         left: '-2px',
@@ -787,12 +1028,42 @@ function installRecorderPage({ token, bannerState }) {
       highlightLayer.appendChild(boxEl);
     }
 
+    const fmtMonthDay = iso => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+      return m ? `${Number(m[2])}月${Number(m[3])}日` : String(iso || '');
+    };
+    const fmtMissingSummary = missing => {
+      if (!Array.isArray(missing) || missing.length === 0) return '';
+      if (missing.length <= 4) return `未识别：${missing.map(fmtMonthDay).join('、')}`;
+      return `未识别：${fmtMonthDay(missing[0])}–${fmtMonthDay(missing[missing.length - 1])} 等 ${missing.length} 天`;
+    };
+
     if (missingChips.length > 0) {
       chipPanel.style.display = 'flex';
+      const hasRangeInfo = missingChips.some(({ item }) => item.firstAddress && item.lastAddress);
+      if (hasRangeInfo) {
+        const header = document.createElement('div');
+        header.textContent = currentSheet ? `填写范围核对 · ${currentSheet}` : '填写范围核对';
+        Object.assign(header.style, {
+          fontWeight: '600',
+          fontSize: '12px',
+          color: '#fed7aa',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.14)',
+          paddingBottom: '4px',
+        });
+        chipPanel.appendChild(header);
+      }
+
       for (const { item, sameSheet } of missingChips) {
         const chip = document.createElement('div');
         chip.dataset.paHighlightChip = item.businessId || '';
         Object.assign(chip.style, {
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '2px',
+        });
+        const row1 = document.createElement('div');
+        Object.assign(row1.style, {
           display: 'flex',
           alignItems: 'center',
           gap: '6px',
@@ -805,9 +1076,42 @@ function installRecorderPage({ token, bannerState }) {
           background: item.color || '#C2703D',
           flexShrink: '0',
         });
-        const text = document.createElement('span');
-        text.textContent = `${item.label || item.businessId} · ${item.address}${!sameSheet && item.sheet ? `（${item.sheet}）` : ''}`;
-        chip.append(dot, text);
+        const title = document.createElement('span');
+        title.style.fontWeight = '600';
+        const label = item.label || item.businessId;
+        if (item.firstAddress && item.lastAddress && item.targetDate && item.address) {
+          title.textContent = `${label} · ${fmtMonthDay(item.targetDate)} → ${item.address}`;
+        } else {
+          const sheetSuffix = !sameSheet && item.sheet ? `（${item.sheet}）` : '';
+          title.textContent = `${label}${sheetSuffix}`;
+        }
+        row1.append(dot, title);
+        chip.appendChild(row1);
+
+        if (item.firstAddress && item.lastAddress) {
+          const row2 = document.createElement('div');
+          Object.assign(row2.style, {
+            paddingLeft: '14px',
+            fontSize: '11px',
+            color: '#d6d3d1',
+          });
+          const sheetTag = !sameSheet && item.sheet ? ` · ${item.sheet}` : '';
+          row2.textContent = `${item.firstAddress} → ${item.lastAddress} · ${item.spacingText || '按日期表头定位'} · ${fmtMonthDay(item.firstDate)}–${fmtMonthDay(item.lastDate)}（${item.matchedDays}/${item.totalDaysInMonth} 天）${sheetTag}`;
+          chip.appendChild(row2);
+        }
+
+        const missingText = fmtMissingSummary(item.missingDates);
+        if (missingText) {
+          const row3 = document.createElement('div');
+          Object.assign(row3.style, {
+            paddingLeft: '14px',
+            fontSize: '11px',
+            color: '#fdba74',
+          });
+          row3.textContent = missingText;
+          chip.appendChild(row3);
+        }
+
         chipPanel.appendChild(chip);
       }
     } else {
@@ -823,10 +1127,15 @@ function installRecorderPage({ token, bannerState }) {
     }, 120);
   };
 
+  const onScroll = () => {
+    state.scrollSeq += 1;
+    scheduleHighlightRender();
+  };
+
   document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('pointerup', onPointerUp, true);
   document.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('scroll', scheduleHighlightRender, true);
+  window.addEventListener('scroll', onScroll, true);
   window.addEventListener('resize', scheduleHighlightRender, false);
 
   state.applyBanner = applyBanner;
@@ -842,7 +1151,7 @@ function installRecorderPage({ token, bannerState }) {
     document.removeEventListener('pointerdown', onPointerDown, true);
     document.removeEventListener('pointerup', onPointerUp, true);
     document.removeEventListener('keydown', onKeyDown, true);
-    window.removeEventListener('scroll', scheduleHighlightRender, true);
+    window.removeEventListener('scroll', onScroll, true);
     window.removeEventListener('resize', scheduleHighlightRender, false);
     banner.remove();
     highlightLayer.remove();
@@ -1640,7 +1949,14 @@ class PositionRecorder {
       gridSnapshot.documentIdentity(page.url()) === targetIdentity;
 
     if (!reuseVisible) {
-      page = await this.browser.backgroundPage(config);
+      if (request.highlight === true && typeof this.browser.open === 'function') {
+        await this.browser.open(config, false);
+        page = this.browser.page;
+      } else {
+        page = await this.browser.backgroundPage(config);
+      }
+    } else if (request.highlight === true) {
+      await page.bringToFront?.();
     }
 
     await site.assertNoLogin(page);
@@ -1650,6 +1966,8 @@ class PositionRecorder {
 
     const dateChoice = choosePreviewDate(items, sheetNames, activeSnapshot, explicitDate, this.now());
     const targetDate = dateChoice.date;
+    const allMonthDates = monthDates(targetDate);
+    const crossMonthVerified = dateChoice.reason === 'next-month';
 
     const snapshotsBySheet = new Map([[activeSnapshot.sheetName, activeSnapshot]]);
     const getSnapshotForSheet = async sheetName => {
@@ -1686,21 +2004,60 @@ class PositionRecorder {
           });
           continue;
         }
+        const rangeCells = [];
+        const matchedEntries = [];
+        for (const iso of allMonthDates) {
+          const dayLoc = locateFixedPosition(pos, iso, sheetNames);
+          if (!dayLoc.ok || dayLoc.sheet !== fixedLoc.sheet || dayLoc.row < 0 || dayLoc.col < 0) continue;
+          matchedEntries.push({ date: iso, row: dayLoc.row, col: dayLoc.col, address: dayLoc.address });
+          rangeCells.push({
+            row: dayLoc.row,
+            col: dayLoc.col,
+            endRow: dayLoc.row,
+            endCol: dayLoc.col,
+          });
+        }
+        const rangeSummary = summarizeRange(
+          matchedEntries.length ? matchedEntries : [{ date: targetDate, row: fixedLoc.row, col: fixedLoc.col, address: fixedLoc.address }],
+          allMonthDates,
+          pos.direction === 'down' ? 'rows' : 'columns',
+          pos.step
+        );
         resolvedItems.push({
           businessId,
           sheet: fixedLoc.sheet,
           address: fixedLoc.address,
+          color,
+          matchedDays: rangeSummary.matchedDays,
+          totalDaysInMonth: rangeSummary.totalDaysInMonth,
+          firstDate: rangeSummary.firstDate,
+          lastDate: rangeSummary.lastDate,
+          firstAddress: rangeSummary.firstAddress,
+          lastAddress: rangeSummary.lastAddress,
+          spacingText: rangeSummary.spacingText,
+          missingDates: rangeSummary.missingDates,
+          crossMonthVerified,
         });
         highlights.push({
           businessId,
           label,
           address: fixedLoc.address,
+          targetDate,
           row: fixedLoc.row,
           col: fixedLoc.col,
           endRow: fixedLoc.row,
           endCol: fixedCoordEnd(fixedLoc.col),
           sheet: fixedLoc.sheet,
           color,
+          matchedDays: rangeSummary.matchedDays,
+          totalDaysInMonth: rangeSummary.totalDaysInMonth,
+          firstDate: rangeSummary.firstDate,
+          lastDate: rangeSummary.lastDate,
+          firstAddress: rangeSummary.firstAddress,
+          lastAddress: rangeSummary.lastAddress,
+          spacingText: rangeSummary.spacingText,
+          missingDates: rangeSummary.missingDates,
+          rangeCells: rangeCells.length ? rangeCells : [{ row: fixedLoc.row, col: fixedLoc.col, endRow: fixedLoc.row, endCol: fixedLoc.col }],
         });
         continue;
       }
@@ -1743,29 +2100,74 @@ class PositionRecorder {
         continue;
       }
 
+      const rangeCells = [];
+      const matchedEntries = [];
+      for (const iso of allMonthDates) {
+        const dayLoc = positionEngine.locate(targetSnapshot, id, iso);
+        if (!dayLoc.ok) continue;
+        const dayEff = gridSnapshot.effectiveCell(targetSnapshot, dayLoc.row, dayLoc.col);
+        matchedEntries.push({ date: iso, row: dayLoc.row, col: dayLoc.col, address: dayLoc.address });
+        rangeCells.push({
+          row: dayLoc.row,
+          col: dayLoc.col,
+          endRow: dayEff.merge ? dayEff.merge.endRow : dayLoc.row,
+          endCol: dayEff.merge ? dayEff.merge.endCol : dayLoc.col,
+        });
+      }
+      const rangeSummary = summarizeRange(
+        matchedEntries.length ? matchedEntries : [{ date: targetDate, row: located.row, col: located.col, address: located.address }],
+        allMonthDates,
+        id.axis,
+        id.date?.span || 1
+      );
       const eff = gridSnapshot.effectiveCell(targetSnapshot, located.row, located.col);
       resolvedItems.push({
         businessId,
         sheet: located.sheet,
         address: located.address,
+        color,
+        matchedDays: rangeSummary.matchedDays,
+        totalDaysInMonth: rangeSummary.totalDaysInMonth,
+        firstDate: rangeSummary.firstDate,
+        lastDate: rangeSummary.lastDate,
+        firstAddress: rangeSummary.firstAddress,
+        lastAddress: rangeSummary.lastAddress,
+        spacingText: rangeSummary.spacingText,
+        missingDates: rangeSummary.missingDates,
+        crossMonthVerified,
       });
       highlights.push({
         businessId,
         label,
         address: located.address,
+        targetDate,
         row: located.row,
         col: located.col,
         endRow: eff.merge ? eff.merge.endRow : located.row,
         endCol: eff.merge ? eff.merge.endCol : located.col,
         sheet: located.sheet,
         color,
+        matchedDays: rangeSummary.matchedDays,
+        totalDaysInMonth: rangeSummary.totalDaysInMonth,
+        firstDate: rangeSummary.firstDate,
+        lastDate: rangeSummary.lastDate,
+        firstAddress: rangeSummary.firstAddress,
+        lastAddress: rangeSummary.lastAddress,
+        spacingText: rangeSummary.spacingText,
+        missingDates: rangeSummary.missingDates,
+        rangeCells: rangeCells.length ? rangeCells : [{
+          row: located.row,
+          col: located.col,
+          endRow: eff.merge ? eff.merge.endRow : located.row,
+          endCol: eff.merge ? eff.merge.endCol : located.col,
+        }],
       });
     }
 
     const locatedSheets = [...new Set(resolvedItems.filter(r => r.sheet).map(r => r.sheet))];
     const primarySheet = locatedSheets.length === 1 ? locatedSheets[0] : activeSnapshot.sheetName;
 
-    if (request.highlight !== false && reuseVisible && highlights.length > 0) {
+    if (request.highlight !== false && (reuseVisible || request.highlight === true) && highlights.length > 0) {
       if (primarySheet && primarySheet !== activeSnapshot.sheetName) {
         await this.trySelectSheet(page, config, primarySheet);
       }
@@ -1824,6 +2226,8 @@ module.exports = {
   addDaysIso,
   daysBetweenIso,
   nextMonthFirstDay,
+  monthDates,
+  summarizeRange,
   findCurrentMonthSheet,
   inferFixedPosition,
   locateFixedPosition,

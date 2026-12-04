@@ -1,26 +1,33 @@
 'use strict';
 const assert = require('node:assert/strict');
 
-// Real React dist with the existing localhost Bridge fixture. Cell picks are isolated mocks.
+// Real React dist with the existing localhost Bridge fixture. Position recording uses the Bridge fixture.
 module.exports = async function checkBusinessConfiguration(page) {
   const workbench = page.getByRole('region', { name: '集团填报工作台', exact: true });
   await workbench.getByRole('tab', { name: '设置', exact: true }).click();
   const settings = page.locator('[aria-label="集团填报设置"]');
-  // Modal dialogs aria-hide the background. Keep inspecting its committed list without changing modal behavior.
   const business = settings.getByRole('region', { name: '业务配置', exact: true, includeHidden: true });
-  const rows = business.getByRole('table', { name: '业务列表', exact: true, includeHidden: true }).locator('tbody tr');
-  const stepOne = page.getByRole('dialog', { name: /^(新建业务|编辑业务)$/ });
-  const stepTwo = page.getByRole('dialog', { name: '设置填报位置', exact: true });
+  const rows = business.locator('[aria-label="业务列表"] > [data-slot=item]');
+  const addDialog = page.getByRole('dialog', { name: '添加业务', exact: true });
+  const editDialog = page.getByRole('dialog', { name: '编辑业务', exact: true });
+  const recordDialog = page.getByRole('dialog', { name: '录制填写位置', exact: true });
+  const previewConfirmDialog = page.getByRole('dialog', { name: '核对填报位置', exact: true });
+  const standalonePreviewDialog = page.getByRole('dialog', { name: '预览填报位置', exact: true });
+
   await settings.getByRole('heading', { name: '执行规则', exact: true }).waitFor();
   assert.equal(await settings.locator('nav').count(), 0);
   assert.deepEqual(await settings.locator('h2').allTextContents(), ['网页配置', '业务配置', '执行规则']);
   assert.equal(await settings.locator('[data-slot=separator]').count(), 0);
-  const create = business.getByRole('button', { name: '新建业务', exact: true });
-  assert.equal(await create.isDisabled(), true);
-  await business.getByText('连接文档后方可新建业务', { exact: true }).waitFor();
+
+  const addButton = business.getByRole('button', { name: '添加业务', exact: true });
+  assert.equal(await addButton.isDisabled(), true);
+  await business.getByText('连接文档后方可添加业务', { exact: true }).waitFor();
+
   await page.evaluate(() => { window.verifyGroupConnection = true; });
   const operationsOutsideConfiguration = () => page.evaluate(() => window.operations.filter(operation =>
-    !operation.startsWith('groupSubmission.') && operation !== 'tencentSheet.getConnectionSummary'));
+    !operation.startsWith('groupSubmission.') &&
+    !operation.startsWith('tencentSheet.position') &&
+    operation !== 'tencentSheet.getConnectionSummary'));
   const operationsBeforeCheck = await operationsOutsideConfiguration();
   await settings.getByRole('button', { name: '连接', exact: true }).click();
   await settings.locator('[data-connection-state=connected]').waitFor();
@@ -28,62 +35,71 @@ module.exports = async function checkBusinessConfiguration(page) {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const operationsAfterCheck = await operationsOutsideConfiguration();
   assert.deepEqual(operationsAfterCheck, operationsBeforeCheck.concat('tencentSheet.sessionVerify'), 'window focus does not repeat link detection');
-  assert.equal(await create.isEnabled(), true);
+  assert.equal(await addButton.isEnabled(), true);
+
   const empty = business.getByRole('button', { name: /尚无业务/ });
   assert.equal(await empty.getByRole('button').count(), 0);
   await empty.click();
-  assert.equal(await stepOne.getByRole('button', { name: '下一步', exact: true }).isDisabled(), true);
-  const sources = stepOne.getByRole('combobox');
-  await sources.click(); await page.getByRole('option', { name: '设备 · 运行时长', exact: true }).click();
-  assert.equal(await stepOne.getByRole('textbox', { name: '业务名称', exact: true }).inputValue(), '设备 · 运行时长');
-  await stepOne.getByRole('textbox', { name: '业务名称', exact: true }).fill('自定义业务');
-  await sources.click(); await page.getByRole('option', { name: '设备 · 入库量', exact: true }).click();
-  assert.equal(await stepOne.getByRole('textbox', { name: '业务名称', exact: true }).inputValue(), '自定义业务');
-  await stepOne.getByRole('button', { name: '下一步', exact: true }).click(); await stepTwo.waitFor();
+  await addDialog.waitFor();
+  assert.equal(await addDialog.getByRole('button', { name: '添加并录制位置', exact: true }).isDisabled(), true);
+
+  // Batch check two sources, verify default names, and cancel without saving
+  await addDialog.getByRole('checkbox', { name: '设备 · 运行时长', exact: true }).click();
+  assert.equal(await addDialog.getByRole('textbox', { name: '设备 · 运行时长 业务名称', exact: true }).inputValue(), '运行时长');
+  await addDialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await addDialog.waitFor({ state: 'hidden' });
   assert.equal(await rows.count(), 0);
-  await stepTwo.getByRole('button', { name: '关闭', exact: true }).click();
-  await stepTwo.waitFor({ state: 'hidden' });
-  assert.equal(await rows.count(), 0);
-  await create.click(); await stepOne.waitFor();
-  await sources.click(); await page.getByRole('option', { name: '设备 · 入库量', exact: true }).click();
-  await stepOne.getByRole('textbox', { name: '业务名称', exact: true }).fill('自定义业务');
-  await stepOne.getByRole('button', { name: '下一步', exact: true }).click(); await stepTwo.waitFor();
-  for (const point of ['第一点', '第二点']) {
-    const group = stepTwo.getByRole('group', { name: point, exact: true });
-    await group.getByRole('button', { name: '选择单元格', exact: true }).click();
-    await group.getByRole('button', { name: '重新选择', exact: true }).waitFor();
-  }
-  await stepTwo.getByRole('button', { name: '保存', exact: true }).click();
-  await business.getByRole('row', { name: '编辑业务：自定义业务', exact: true }).waitFor();
-  assert.equal(await rows.count(), 1);
-  assert.equal(await rows.first().getByRole('cell').first().locator('span').first().textContent(), '自定义业务');
+
+  // Batch add and immediately record
+  await addButton.click();
+  await addDialog.waitFor();
+  await addDialog.getByRole('checkbox', { name: '设备 · 运行时长', exact: true }).click();
+  await addDialog.getByRole('checkbox', { name: '设备 · 入库量', exact: true }).click();
+  await addDialog.getByRole('textbox', { name: '设备 · 入库量 业务名称', exact: true }).fill('自定义入库');
+  await addDialog.getByRole('button', { name: '添加并录制位置', exact: true }).click();
+
+  // Wait for recording flow to finish into preview confirmation
+  await previewConfirmDialog.waitFor();
+  await previewConfirmDialog.getByText(/跨月已验证/).first().waitFor();
+  await previewConfirmDialog.getByText('F9 → AJ9 · 逐列相邻 · 1月1日 – 1月31日（31/31 天）', { exact: false }).first().waitFor();
+  await previewConfirmDialog.getByRole('button', { name: '确认保存', exact: true }).click();
+  await previewConfirmDialog.waitFor({ state: 'hidden' });
+
+  assert.equal(await rows.count(), 2);
+  await business.getByText('2/2 已定位', { exact: true }).waitFor();
+  assert.equal(await business.locator('[aria-label="业务列表"] [data-slot=item-description]').count(), 0);
   assert.equal(await rows.first().locator('[data-slot=badge]').count(), 0);
   assert.equal(await rows.first().getByRole('switch').count(), 0);
-  assert.deepEqual(await business.locator('th').allTextContents(), ['业务名称', '操作']);
-  assert.equal(await business.getByRole('table').evaluate(table => {
-    const wrapper = table.parentElement.parentElement;
-    return getComputedStyle(wrapper).borderTopWidth === '1px' && parseFloat(getComputedStyle(wrapper).borderRadius) > 0;
-  }), true);
+  assert.ok(!(await rows.first().textContent()).match(/起|每天|步长|日期轴|按日期找列|F9/));
+
+  // Verify standalone preview dialog when all businesses are configured
+  await business.getByRole('button', { name: '预览位置', exact: true }).click();
+  await standalonePreviewDialog.waitFor();
+  await standalonePreviewDialog.getByText('F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）', { exact: false }).first().waitFor();
+  await standalonePreviewDialog.getByText('F10 → AJ10 · 每隔 1 列 · 12月1日 – 12月31日（31/31 天）', { exact: false }).first().waitFor();
+  await standalonePreviewDialog.getByRole('button', { name: '关闭', exact: true }).first().click();
+  await standalonePreviewDialog.waitFor({ state: 'hidden' });
+
   const connectionItem = settings.locator('#submission-settings-web [data-slot=item][data-variant=outline]');
   assert.equal(await connectionItem.locator('[data-slot=item-media]').count(), 1);
   assert.equal(await connectionItem.locator('[data-slot=item-actions]').count(), 1);
   assert.equal((await connectionItem.boundingBox()).height, 56);
   assert.equal(await settings.locator('[aria-label="文档名称"]').textContent(), '腾讯文档');
-  await rows.first().press('Enter'); await stepOne.waitFor();
-  assert.equal(await stepOne.getByRole('button', { name: '删除业务', exact: true }).count(), 0);
-  await stepOne.getByRole('textbox', { name: '业务名称', exact: true }).fill('修改后业务');
-  await stepOne.getByRole('button', { name: '下一步', exact: true }).click(); await stepTwo.waitFor();
-  assert.equal(await stepTwo.getByRole('button', { name: '重新选取位置', exact: true }).isEnabled(), true);
-  await stepTwo.getByRole('button', { name: '保存', exact: true }).click();
-  await stepTwo.waitFor({ state: 'hidden' });
+
+  // Edit via row menu (single-step dialog)
+  const firstActions = () => rows.first().getByRole('button', { name: '更多操作：运行时长', exact: true });
+  await firstActions().click();
+  assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['重新录制位置', '编辑', '删除']);
+  await page.getByRole('menuitem', { name: '编辑', exact: true }).click();
+  await editDialog.waitFor();
+  assert.equal(await editDialog.getByRole('button', { name: '删除业务', exact: true }).count(), 0);
+  await editDialog.getByRole('textbox', { name: '业务名称', exact: true }).fill('修改后业务');
+  await editDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await editDialog.waitFor({ state: 'hidden' });
   assert.ok((await rows.first().textContent()).includes('修改后业务'));
   assert.equal(await page.getByRole('dialog').count(), 0);
-  const actions = () => rows.first().getByRole('button', { name: '更多操作：修改后业务', exact: true });
-  await actions().click();
-  assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['编辑', '删除']);
-  await page.getByRole('menuitem', { name: '编辑', exact: true }).click(); await stepOne.waitFor();
-  await stepOne.getByRole('button', { name: '取消', exact: true }).click();
-  await stepOne.waitFor({ state: 'hidden' });
+
+  // Test execution rules conflict recovery while businesses exist
   const execution = settings.getByRole('region', { name: '执行规则', exact: true });
   await page.evaluate(() => { window.rejectGroupSave = true; });
   await execution.getByRole('switch', { name: '自动填报', exact: true }).click();
@@ -96,18 +112,33 @@ module.exports = async function checkBusinessConfiguration(page) {
   await execution.getByLabel('执行时间', { exact: true }).fill('10:15');
   await execution.getByText(/下次执行：.*10:15/).waitFor();
   await execution.getByText('已保存', { exact: true }).waitFor();
-  await actions().click(); await page.getByRole('menuitem', { name: '删除', exact: true }).click();
-  const confirmation = page.getByRole('alertdialog', { name: '删除业务', exact: true });
-  await confirmation.waitFor(); assert.ok((await confirmation.textContent()).includes('修改后业务')); assert.equal(await rows.count(), 1);
-  await confirmation.getByRole('button', { name: '取消', exact: true }).click(); await confirmation.waitFor({ state: 'hidden' });
-  await actions().click(); await page.getByRole('menuitem', { name: '删除', exact: true }).click();
-  await confirmation.getByRole('button', { name: '删除业务', exact: true }).click(); await confirmation.waitFor({ state: 'hidden' });
+
+  // Delete both businesses and verify empty-business guard
+  for (const name of ['修改后业务', '自定义入库']) {
+    const rowMenu = business.getByRole('button', { name: `更多操作：${name}`, exact: true });
+    await rowMenu.click();
+    await page.getByRole('menuitem', { name: '删除', exact: true }).click();
+    const confirmation = page.getByRole('alertdialog', { name: '删除业务', exact: true });
+    await confirmation.waitFor();
+    assert.ok((await confirmation.textContent()).includes(name));
+    if (name === '修改后业务') {
+      await confirmation.getByRole('button', { name: '取消', exact: true }).click();
+      await confirmation.waitFor({ state: 'hidden' });
+      await rowMenu.click();
+      await page.getByRole('menuitem', { name: '删除', exact: true }).click();
+      await confirmation.waitFor();
+    }
+    await confirmation.getByRole('button', { name: '删除业务', exact: true }).click();
+    await confirmation.waitFor({ state: 'hidden' });
+  }
+
   assert.equal(await rows.count(), 0);
   await execution.getByText(/下次执行：—/).waitFor();
   await execution.getByText(/没有可填报的业务/).waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   assert.deepEqual(await operationsOutsideConfiguration(), operationsAfterCheck,
     'configuration saves do not recheck the connection or call business write operations');
+
   for (const width of [1600, 960, 720, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const layout = await settings.evaluate(element => ({ width: element.getBoundingClientRect().width, overflow: element.scrollWidth > element.clientWidth }));
@@ -118,5 +149,5 @@ module.exports = async function checkBusinessConfiguration(page) {
   }
   await page.setViewportSize({ width: 1200, height: 900 });
   await workbench.getByRole('tab', { name: '概览', exact: true }).click();
-  console.log('PASS: confirmed business saves, acknowledged scheduling changes, conflict recovery, empty-business guard, and unchanged document connection');
+  console.log('PASS: batch add, position recording & preview confirm, standalone preview, single-step edit, conflict recovery, and unchanged document connection');
 };

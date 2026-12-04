@@ -45,19 +45,124 @@ async function main(){
         if(request.operation==='tencentSheet.getConnectionSummary')data=summary;
         if(request.operation==='groupSubmission.getConfiguration')data=structuredClone(groupConfiguration);
         if(request.operation==='groupSubmission.saveConfiguration'){
-          const {revision, business, deleteBusinessId, rules} = request.payload;
+          const {revision, business, businesses, businessPositions, deleteBusinessId, rules} = request.payload;
           if(revision !== groupConfiguration.revision || window.rejectGroupSave) {
             window.rejectGroupSave = false;
             data = { error: '配置已在其他窗口更新。请刷新后核对你的修改。', conflict: true };
           } else {
-            if(business) groupConfiguration.businesses = [...groupConfiguration.businesses.filter(item => item.id !== business.id), business];
+            if(business) {
+              const exists = groupConfiguration.businesses.some(item => item.id === business.id);
+              groupConfiguration.businesses = exists
+                ? groupConfiguration.businesses.map(item => item.id === business.id ? business : item)
+                : [...groupConfiguration.businesses, business];
+            }
+            if(Array.isArray(businesses)) {
+              groupConfiguration.businesses = [...groupConfiguration.businesses, ...businesses];
+            }
+            if(Array.isArray(businessPositions)) {
+              const map = new Map(businessPositions.map(u => [u.id, u.position]));
+              groupConfiguration.businesses = groupConfiguration.businesses.map(item => map.has(item.id) ? {...item, position: map.get(item.id)} : item);
+            }
             if(deleteBusinessId) groupConfiguration.businesses = groupConfiguration.businesses.filter(item => item.id !== deleteBusinessId);
             if(rules) groupConfiguration.rules = rules;
-            groupConfiguration.hasBusiness = groupConfiguration.businesses.length > 0;
+            groupConfiguration.hasBusiness = groupConfiguration.businesses.some(item => item.position?.status === 'configured');
             groupConfiguration.nextRunAt = groupConfiguration.hasBusiness && groupConfiguration.rules.automatic ? '2026-11-25T'+groupConfiguration.rules.time+':00' : null;
             groupConfiguration.revision++;
             data = { configuration: structuredClone(groupConfiguration) };
           }
+        }
+        if(request.operation==='tencentSheet.positionRecordStart'){
+          const steps = request.payload.steps || [];
+          window.__posSession = { id: 'ui-pos-session', steps, polls: 0 };
+          data = {
+            sessionId: 'ui-pos-session',
+            state: 'recording',
+            stepIndex: 0,
+            totalSteps: steps.length,
+            currentBusinessId: steps[0]?.businessId ?? null,
+            stepMode: 'waiting',
+            activeSheetName: '下料、焊接（26年12月）',
+            banner: { capturing: true, status: 'waiting', stepText: `第 1/${steps.length} 步：请点击 ${steps[0]?.name || ''} 任意一天要填数的格子`, echoText: '', showPrev: true, canPrev: false, showSkip: true, canSkip: true, cancelLabel: '取消 (Esc)' },
+            items: steps.map(s => ({ businessId: s.businessId, name: s.name, skipped: false, position: null })),
+            preview: null, errorCode: null, errorMessage: null, eventSeq: 1, events: []
+          };
+        }
+        if(request.operation==='tencentSheet.positionRecordStatus'||request.operation==='tencentSheet.positionRecordAction'){
+          const sess = window.__posSession || { id: 'ui-pos-session', steps: [], polls: 0 };
+          sess.polls++;
+          data = {
+            sessionId: sess.id,
+            state: 'finished',
+            stepIndex: Math.max(0, sess.steps.length - 1),
+            totalSteps: sess.steps.length,
+            currentBusinessId: null,
+            stepMode: 'finished',
+            activeSheetName: '下料、焊接（26年12月）',
+            banner: { capturing: false, status: 'captured', stepText: '录制完成，已在表格中高亮预览位置，请返回软件确认保存', echoText: `已预览 ${sess.steps.length} 项`, showPrev: false, showSkip: false, cancelLabel: '关闭提示 (Esc)' },
+            items: sess.steps.map((s, idx) => ({
+              businessId: s.businessId,
+              name: s.name,
+              skipped: false,
+              position: {
+                status: 'configured',
+                mode: 'identity',
+                summary: `下料 · ${s.name} · 按日期找列`,
+                identity: {
+                  version: 1,
+                  sheet: { template: '下料、焊接（{yy}年{M}月）', sample: '下料、焊接（26年12月）' },
+                  axis: 'columns',
+                  date: { format: '{yyyy}年{M}月{d}日', span: 1, offset: 0 },
+                  crossLabels: [],
+                  pathLabels: ['下料', s.name, '吨'],
+                  evidence: { date: '2026-12-01', address: 'F' + (9 + idx), sheet: '下料、焊接（26年12月）' }
+                }
+              }
+            })),
+            preview: {
+              date: '2027-01-01',
+              dateReason: 'next-month',
+              sheet: '下料、焊接（27年1月）',
+              items: sess.steps.map((s, idx) => ({
+                businessId: s.businessId,
+                sheet: '下料、焊接（27年1月）',
+                address: 'F' + (9 + idx),
+                color: ['#C2703D', '#2563EB', '#059669', '#7C3AED'][idx % 4],
+                matchedDays: 31,
+                totalDaysInMonth: 31,
+                firstDate: '2027-01-01',
+                lastDate: '2027-01-31',
+                firstAddress: 'F' + (9 + idx),
+                lastAddress: 'AJ' + (9 + idx),
+                spacingText: '逐列相邻',
+                missingDates: [],
+                crossMonthVerified: true
+              }))
+            },
+            errorCode: null, errorMessage: null, eventSeq: 2 + sess.polls, events: []
+          };
+        }
+        if(request.operation==='tencentSheet.positionRecordCancel')data={cancelled:true};
+        if(request.operation==='tencentSheet.positionPreview'){
+          data = request.payload.clear ? { cleared: true } : {
+            date: '2026-12-03',
+            dateReason: 'today',
+            sheet: '下料、焊接（26年12月）',
+            items: (request.payload.items || []).map((it, idx) => ({
+              businessId: it.businessId,
+              sheet: '下料、焊接（26年12月）',
+              address: 'H' + (9 + idx),
+              color: ['#C2703D', '#2563EB', '#059669', '#7C3AED'][idx % 4],
+              matchedDays: 31,
+              totalDaysInMonth: 31,
+              firstDate: '2026-12-01',
+              lastDate: '2026-12-31',
+              firstAddress: 'F' + (9 + idx),
+              lastAddress: 'AJ' + (9 + idx),
+              spacingText: idx === 1 ? '每隔 1 列' : '逐列相邻',
+              missingDates: [],
+              crossMonthVerified: false
+            }))
+          };
         }
         if(request.operation==='tencentSheet.runs')data={runs:[{id:'old-run',businessDate:'2026-08-30',time:'2026-08-31 08:30:00',source:'automatic',status:'失败或待确认',phase:'write',error:'刷新回读未确认',data:[{Id:'cut',Name:'下料量',Value:0,Unit:'吨',Source:'本地历史来源',Period:'2026-08-30',RecordCount:1}]}]};
         if(request.operation==='tencentSheet.runs'&&Number.isInteger(window.historyCount))data.runs=Array.from({length:window.historyCount},(_,index)=>({...data.runs[0],id:`run-${index}`}));

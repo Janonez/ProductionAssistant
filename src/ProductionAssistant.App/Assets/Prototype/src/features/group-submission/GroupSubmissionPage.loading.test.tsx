@@ -35,7 +35,7 @@ it('renders settings on the first click and confines config reads and failures t
     expect(button('设置').getAttribute('aria-selected')).toBe('true')
     expect(panel().textContent).not.toContain('正在加载设置界面')
     expect(headings()).toEqual(['网页配置', '业务配置', '执行规则'])
-    expect(button('新建业务').disabled).toBe(true)
+    expect(button('添加业务').disabled).toBe(true)
     expect(panel().querySelector('[aria-label="本次填报数据"]')).toBeNull()
     expect(panel().querySelector('[aria-label="正在读取网页配置"]')).not.toBeNull()
     expect(panel().querySelector('form')).toBeNull()

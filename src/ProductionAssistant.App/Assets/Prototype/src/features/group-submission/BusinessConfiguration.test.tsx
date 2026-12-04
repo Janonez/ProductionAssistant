@@ -2,206 +2,482 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { BusinessConfiguration } from './BusinessConfiguration'
-import { createPositionPreview } from './submission-settings.mock'
+import { createFixedFixture, createIdentityFixture, createPositionTestAdapter } from './submission-settings.mock'
 import { configurationFixture } from './submission-configuration.test-fixture'
-import type { BusinessDataOption, BusinessListItem, ConfigurationChange, ConfiguredPosition, PickEvent, SubmissionPositionAdapter } from './business-configuration.types'
+import type {
+  BusinessDataOption,
+  BusinessListItem,
+  ConfigurationChange,
+  RecordingSessionSnapshot,
+  SubmissionPositionAdapter,
+} from './business-configuration.types'
 
-const options: BusinessDataOption[] = [{ value: 'source-a', label: '数据库指标甲' }, { value: 'source-b', label: '数据库指标乙' }]
-let container: HTMLDivElement, root: Root, adapter: SubmissionPositionAdapter, configured: BusinessListItem, mountId = 0
+const options: BusinessDataOption[] = [
+  { value: 'table/cut', label: '生产表 · 下料量', sourceId: 'table', fieldId: 'cut' },
+  { value: 'table/weld', label: '生产表 · 焊接量', sourceId: 'table', fieldId: 'weld' },
+  { value: 'table/profile', label: '生产表 · 型材入库量', sourceId: 'table', fieldId: 'profile' },
+]
+
+let container: HTMLDivElement
+let root: Root
+let adapter: SubmissionPositionAdapter
+let configured: BusinessListItem
+let mountId = 0
 const rejectSave = vi.fn()
 const calls = vi.fn()
-let captures: { emit: (event: PickEvent) => void; late: (event: PickEvent) => void; cancel: ReturnType<typeof vi.fn> }[]
-const originalScroll = HTMLElement.prototype.scrollIntoView
+
 const dialog = () => document.querySelector<HTMLElement>('[data-slot=dialog-content]')!
-const button = (text: string, parent: ParentNode = document) => [...parent.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent?.trim() === text)!
+const button = (text: string, parent: ParentNode = document) =>
+  [...parent.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent?.trim() === text)!
 const click = async (element: HTMLElement) => act(async () => { element.focus(); element.click() })
 const settle = async () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-const rows = () => [...container.querySelectorAll<HTMLElement>('tbody tr')]
-const changeName = async (value: string) => act(async () => {
-  const input = dialog().querySelector<HTMLInputElement>('#business-name')!
+const listItems = () => [...container.querySelectorAll<HTMLElement>('[aria-label="业务列表"] > [data-slot=item]')]
+const changeInput = async (input: HTMLInputElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
   input.dispatchEvent(new Event('input', { bubbles: true }))
 })
-function Harness({ initialItems, canPick, sources }: { initialItems: BusinessListItem[]; canPick: boolean; sources: BusinessDataOption[] }) {
+
+function Harness({ initialItems, canPick, connected = canPick, sources }: {
+  initialItems: BusinessListItem[]
+  canPick: boolean
+  connected?: boolean
+  sources: BusinessDataOption[]
+}) {
   const [items, setItems] = useState(initialItems)
   async function save(change: ConfigurationChange) {
     calls(change)
     const error = rejectSave()
     if (error) return error
-    const businesses = 'business' in change ? [...items.filter(item => item.id !== change.business.id), change.business]
-      : 'deleteBusinessId' in change ? items.filter(item => item.id !== change.deleteBusinessId) : items
+    let businesses = items
+    if ('business' in change) {
+      businesses = items.some(item => item.id === change.business.id)
+        ? items.map(item => item.id === change.business.id ? change.business : item)
+        : [...items, change.business]
+    } else if ('businesses' in change) {
+      businesses = [...items, ...change.businesses]
+    } else if ('businessPositions' in change) {
+      const updates = new Map(change.businessPositions.map(u => [u.id, u.position]))
+      businesses = items.map(item => updates.has(item.id) ? { ...item, position: updates.get(item.id)! } : item)
+    } else if ('deleteBusinessId' in change) {
+      businesses = items.filter(item => item.id !== change.deleteBusinessId)
+    }
     setItems(businesses)
     return { configuration: { ...configurationFixture(), businesses } }
   }
-  return <BusinessConfiguration items={items} dataOptions={sources} adapter={adapter} canPick={canPick} save={save} refresh={async () => undefined} />
+  return <BusinessConfiguration
+    items={items}
+    dataOptions={sources}
+    adapter={adapter}
+    connected={connected}
+    canPick={canPick}
+    save={save}
+    refresh={async () => undefined}
+  />
 }
-const mount = async (items: BusinessListItem[] = [], canPick = true, sources = options) => act(async () => root.render(<Harness key={++mountId} initialItems={items} canPick={canPick} sources={sources} />))
-async function chooseSource(label: string) {
-  const trigger = dialog().querySelector<HTMLButtonElement>('[role=combobox]')!
-  await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) }); await settle()
-  const item = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(value => value.textContent === label)!
-  await act(async () => { item.focus(); item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) }); await settle()
+
+const mount = async (items: BusinessListItem[] = [], canPick = true, sources = options, connected = canPick) =>
+  act(async () => root.render(<Harness key={++mountId} initialItems={items} canPick={canPick} connected={connected} sources={sources} />))
+
+async function menu(index: number, itemLabel: string) {
+  const trigger = listItems()[index].querySelector<HTMLButtonElement>('[data-slot=dropdown-menu-trigger]')!
+  await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+  await settle()
+  const choice = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(value => value.textContent === itemLabel)!
+  await click(choice)
+  await settle()
 }
-async function menu(index: number, item: string) {
-  const trigger = rows()[index].querySelector<HTMLButtonElement>('[data-slot=dropdown-menu-trigger]')!
-  await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) }); await settle()
-  const choice = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(value => value.textContent === item)!
-  await click(choice); await settle()
-}
-async function next() { await click(button('下一步', dialog())); await settle() }
-async function create(name = '任意业务') { await click(button('新建业务', container)); await chooseSource(options[0].label); await changeName(name); await next() }
-async function selectPoint(index: number, cell: string) {
-  const group = dialog().querySelector<HTMLElement>('[aria-label="' + (index === 0 ? '第一点' : '第二点') + '"]')!
-  await click(button('选择单元格', group)); await act(async () => captures.at(-1)!.emit({ type: 'confirmed', cell })); await settle()
-}
+
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(2026, 10, 13, 12))
-  HTMLElement.prototype.scrollIntoView = vi.fn()
-  rejectSave.mockReset(); calls.mockClear()
-  captures = []; const mock = createPositionPreview()
-  adapter = { ...mock, startPick: vi.fn(() => {
-    let listener: ((event: PickEvent) => void) | undefined, last: ((event: PickEvent) => void) | undefined
-    const cancel = vi.fn(() => listener?.({ type: 'cancelled' }))
-    captures.push({ emit: event => listener?.(event), late: event => last?.(event), cancel })
-    return { subscribe(next: (event: PickEvent) => void) { listener = last = next; next({ type: 'waiting' }); return () => { listener = undefined } }, cancel }
-  }) }
-  const position = await adapter.recognizePosition({ date: '2026-11-13', cell: 'F9' }, { date: '2026-11-14', cell: 'G9' }) as ConfiguredPosition
-  configured = { id: 'existing', name: '已有业务', dataSource: options[0], position: { ...position, range: 'B12:AF12' } }
-  container = document.createElement('div'); document.body.append(container); root = createRoot(container); await mount()
+  rejectSave.mockReset()
+  calls.mockClear()
+  adapter = createPositionTestAdapter()
+  configured = {
+    id: 'existing',
+    name: '下料量',
+    dataSource: options[0],
+    position: createIdentityFixture('滨海公司', 'F9'),
+  }
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  await mount()
 })
-afterEach(async () => { await act(async () => root.unmount()); await settle(); container.remove(); HTMLElement.prototype.scrollIntoView = originalScroll; vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals() })
+
+afterEach(async () => {
+  vi.useRealTimers()
+  await act(async () => root.unmount())
+  await settle()
+  container.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 it('shows the primary header button and a compact clickable empty state', async () => {
-  expect(button('新建业务', container).classList.contains('bg-primary')).toBe(true)
+  expect(button('添加业务', container).classList.contains('bg-primary')).toBe(true)
+  expect(container.querySelectorAll('[data-slot=card]')).toHaveLength(0)
   const empty = container.querySelector<HTMLButtonElement>('button.border-dashed')!
-  expect(empty.textContent).toBe('尚无业务业务由数据来源与文档中的填报位置构成，例如：设备运行时长，位于 AA9。')
-  expect(empty.querySelector('button, svg')).toBeNull()
+  expect(empty.textContent).toContain('尚无业务')
   await click(empty)
-  expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('新建业务')
+  expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('添加业务')
 })
-it('requires a source and autofills its name until the user edits it', async () => {
-  await click(button('新建业务', container)); expect(button('下一步', dialog()).disabled).toBe(true)
-  expect([...dialog().querySelectorAll('[data-slot=field-label]')].map(value => value.textContent)).toEqual(['数据来源（必填）', '业务名称'])
-  await chooseSource(options[0].label); expect(dialog().querySelector<HTMLInputElement>('#business-name')!.value).toBe(options[0].label)
-  await chooseSource(options[1].label); expect(dialog().querySelector<HTMLInputElement>('#business-name')!.value).toBe(options[1].label)
-  await changeName('自己命名'); await chooseSource(options[0].label)
-  expect(dialog().querySelector<HTMLInputElement>('#business-name')!.value).toBe('自己命名')
+
+it('disables adding before connection and blocks recording before login while allowing adding', async () => {
+  await mount([], false, options, false)
+  expect(button('添加业务', container).disabled).toBe(true)
+  expect(container.querySelector('p.border-dashed')?.textContent).toBe('连接文档后方可添加业务')
+
+  await mount([configured], false, options, true)
+  expect(container.textContent).toContain('请先完成网页配置并登录')
+  expect(button('添加业务', container).disabled).toBe(false)
+  expect(button('预览位置', container).disabled).toBe(true)
 })
-it('keeps an incomplete business inside the dialog and discards it on Cancel', async () => {
-  await click(button('新建业务', container)); await chooseSource(options[0].label)
-  await act(async () => { const form = dialog().querySelector('form')!; form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
-  expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('设置填报位置')
-  expect(button('保存', dialog()).disabled).toBe(true)
-  expect(rows()).toHaveLength(0)
-  await click(dialog().querySelector<HTMLElement>('[aria-label=关闭]')!); await settle()
-  expect(rows()).toHaveLength(0)
+
+it('supports batch-selecting data sources, marks added items, validates names, and saves without recording', async () => {
+  await mount([configured], false, options, true)
+  await click(button('添加业务', container))
+  const checkboxes = [...dialog().querySelectorAll<HTMLButtonElement>('[data-slot=checkbox]')]
+  expect(checkboxes[0].disabled).toBe(true)
+  expect(dialog().textContent).toContain('已添加')
+
+  await click(checkboxes[1])
+  await click(checkboxes[2])
+  const weldInput = dialog().querySelector<HTMLInputElement>('input[aria-label="生产表 · 焊接量 业务名称"]')!
+  const profileInput = dialog().querySelector<HTMLInputElement>('input[aria-label="生产表 · 型材入库量 业务名称"]')!
+  expect(weldInput.value).toBe('焊接量')
+  expect(profileInput.value).toBe('型材入库量')
+
+  await changeInput(weldInput, '下料量')
+  await click(button('仅添加', dialog()))
+  expect(dialog().textContent).toContain('业务名称已存在')
   expect(calls).not.toHaveBeenCalled()
+
+  await changeInput(weldInput, '滨海焊接量')
+  await click(button('仅添加', dialog()))
+  await settle()
+
+  expect(calls).toHaveBeenCalledWith({
+    businesses: [
+      expect.objectContaining({ name: '滨海焊接量', dataSource: options[1], position: { status: 'unconfigured' } }),
+      expect.objectContaining({ name: '型材入库量', dataSource: options[2], position: { status: 'unconfigured' } }),
+    ],
+  })
   expect(dialog()).toBeNull()
+  expect(listItems()).toHaveLength(3)
+  expect(container.textContent).toContain('1/3 已定位')
 })
-it('offers a real empty source Select without fabricated options', async () => {
-  await mount([], true, []); await click(button('新建业务', container))
-  const trigger = dialog().querySelector<HTMLButtonElement>('[role=combobox]')!
-  await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))); await settle()
-  expect(document.querySelectorAll('[role=option]')).toHaveLength(0)
-  expect(document.querySelector('[data-slot=select-content]')?.textContent).toContain('暂无可填报数据')
-})
-it('disables the header and the empty-state action before connection', async () => {
-  await mount([], false)
-  expect(button('新建业务', container).disabled).toBe(true)
-  expect(container.querySelector('p.border-dashed')?.textContent).toBe('连接文档后方可新建业务')
-  expect(container.querySelector('button.border-dashed')).toBeNull()
-  expect(adapter.startPick).not.toHaveBeenCalled()
-})
-it('disables every control except Cancel while waiting and ignores late confirmations after cancellation', async () => {
-  await create(); await click(button('选择单元格', dialog()))
-  expect(dialog().textContent).toContain('等待你在文档里点击…')
-  expect([...dialog().querySelectorAll<HTMLButtonElement>('button')].every(value => value.textContent?.trim() === '取消' || value.disabled)).toBe(true)
-  expect(dialog().querySelector('[aria-label=关闭]')).toBeNull()
-  const first = captures[0]; await click(button('取消', dialog()))
-  expect(first.cancel).toHaveBeenCalledOnce()
-  await act(async () => first.late({ type: 'confirmed', cell: 'Z99' }))
-  expect(dialog().textContent).not.toContain('Z99')
-  expect(button('保存', dialog()).disabled).toBe(true)
-})
-it.each([{ type: 'timeout' } as PickEvent, { type: 'error', code: 'lost', message: '文档连接已断开' } as PickEvent])('returns to idle on $type and displays an Alert', async event => {
-  await create(); await click(button('选择单元格', dialog())); await act(async () => captures[0].emit(event))
-  expect(dialog().querySelector('[role=alert]')?.textContent).toContain(event.type === 'timeout' ? '超时' : '文档连接已断开')
-  expect(button('选择单元格', dialog()).disabled).toBe(false)
-  expect(button('保存', dialog()).disabled).toBe(true)
-})
-it('recognizes two supplied cells, previews three days and saves without inventing a range', async () => {
-  await create(); await selectPoint(0, 'F9'); await selectPoint(1, 'G9')
-  expect(adapter.startPick).toHaveBeenNthCalledWith(1, expect.any(String), '2026-11-13')
-  expect(adapter.startPick).toHaveBeenNthCalledWith(2, expect.any(String), '2026-11-14')
-  expect(dialog().textContent).toContain('已识别：每天向右移 1 列')
-  expect(dialog().querySelectorAll('tbody tr')).toHaveLength(3)
-  await click(button('保存', dialog())); await settle()
-  expect(calls).toHaveBeenCalledOnce()
-  expect(rows()[0].querySelector('[data-slot=badge]')).toBeNull()
-  expect(rows()[0].textContent).not.toMatch(/起|每天|步长|日期轴/)
-  expect(rows()[0].textContent).not.toMatch(/F9|G9/)
-  expect(rows()[0].querySelector('[role=switch]')).toBeNull()
+
+it('supports batch add and immediately records positions with polling, skip, single re-record, preview and confirm save', async () => {
+  vi.useFakeTimers()
+  const pollSpy = vi.fn<SubmissionPositionAdapter['pollRecording']>()
+  const startSpy = vi.fn<SubmissionPositionAdapter['startRecording']>()
+  const actionSpy = vi.fn<SubmissionPositionAdapter['sendAction']>()
+  const previewSpy = vi.fn<SubmissionPositionAdapter['previewPositions']>()
+  const clearSpy = vi.fn<SubmissionPositionAdapter['clearPreview']>(async () => ({ cleared: true }))
+  const cancelSpy = vi.fn<SubmissionPositionAdapter['cancelRecording']>(async () => ({ cancelled: true }))
+
+  let firstSteps: { businessId: string; name: string }[] = []
+  let pollCall = 0
+  let startCall = 0
+  adapter = {
+    async startRecording(steps) {
+      startSpy(steps)
+      startCall += 1
+      if (startCall === 1) firstSteps = steps
+      return {
+        sessionId: `sess-${startCall}`,
+        state: 'recording',
+        stepIndex: 0,
+        totalSteps: steps.length,
+        currentBusinessId: steps[0].businessId,
+        stepMode: 'waiting',
+        activeSheetName: '下料、焊接（26年12月）',
+        banner: {
+          capturing: true,
+          status: 'waiting',
+          stepText: `第 1/${steps.length} 步：请点击 ${steps[0].name} 任意一天要填数的格子`,
+          echoText: '',
+          showPrev: true,
+          canPrev: false,
+          showSkip: true,
+          canSkip: true,
+          cancelLabel: '取消 (Esc)',
+        },
+        items: steps.map(s => ({ businessId: s.businessId, name: s.name, skipped: false, position: null })),
+        preview: null,
+        errorCode: null,
+        errorMessage: null,
+        eventSeq: 1,
+        events: [{ seq: 1, type: 'step', index: 0, businessId: steps[0].businessId }],
+      }
+    },
+    async pollRecording(sessionId, sinceEventSeq) {
+      pollSpy(sessionId, sinceEventSeq)
+      pollCall += 1
+      if (sessionId === 'sess-1' && pollCall === 1) {
+        return {
+          sessionId,
+          state: 'recording',
+          stepIndex: 1,
+          totalSteps: 2,
+          currentBusinessId: firstSteps[1].businessId,
+          stepMode: 'fallback',
+          activeSheetName: '下料、焊接（26年12月）',
+          banner: {
+            capturing: true,
+            status: 'fallback',
+            stepText: `第 2/2 步（${firstSteps[1].name}）：这张表没找到日期表头，请再点一下明天这个业务的格子`,
+            echoText: '已选第一点 F19',
+            showPrev: true,
+            canPrev: true,
+            showSkip: true,
+            canSkip: true,
+            cancelLabel: '取消 (Esc)',
+          },
+          items: [
+            { businessId: firstSteps[0].businessId, name: firstSteps[0].name, skipped: false, position: createIdentityFixture(firstSteps[0].name, 'F9') },
+            { businessId: firstSteps[1].businessId, name: firstSteps[1].name, skipped: false, position: null },
+          ],
+          preview: null,
+          errorCode: null,
+          errorMessage: null,
+          eventSeq: 2,
+          events: [],
+        }
+      }
+      if (sessionId === 'sess-2') {
+        return {
+          sessionId,
+          state: 'finished',
+          stepIndex: 0,
+          totalSteps: 1,
+          currentBusinessId: null,
+          stepMode: 'finished',
+          activeSheetName: '日报',
+          banner: { capturing: false, status: 'captured', stepText: '录制完成', echoText: '', showPrev: false, showSkip: false },
+          items: [{
+            businessId: firstSteps[1].businessId,
+            name: firstSteps[1].name,
+            skipped: false,
+            position: createFixedFixture('F19', 'G19'),
+          }],
+          preview: {
+            date: '2026-12-03',
+            dateReason: 'today',
+            sheet: '日报',
+            items: [{ businessId: firstSteps[1].businessId, sheet: '日报', address: 'H19' }],
+          },
+          errorCode: null,
+          errorMessage: null,
+          eventSeq: 4,
+          events: [{ seq: 4, type: 'finished' }],
+        }
+      }
+      return {
+        sessionId,
+        state: 'finished',
+        stepIndex: 1,
+        totalSteps: 2,
+        currentBusinessId: null,
+        stepMode: 'finished',
+        activeSheetName: '下料、焊接（26年12月）',
+        banner: { capturing: false, status: 'captured', stepText: '录制完成', echoText: '', showPrev: false, showSkip: false },
+        items: [
+          { businessId: firstSteps[0].businessId, name: firstSteps[0].name, skipped: false, position: createIdentityFixture(firstSteps[0].name, 'F9') },
+          { businessId: firstSteps[1].businessId, name: firstSteps[1].name, skipped: true, position: null },
+        ],
+        preview: {
+          date: '2027-01-01',
+          dateReason: 'next-month',
+          sheet: '下料、焊接（27年1月）',
+          items: [{
+            businessId: firstSteps[0].businessId,
+            sheet: '下料、焊接（27年1月）',
+            address: 'F9',
+            color: '#C2703D',
+            matchedDays: 31,
+            firstDate: '2027-01-01',
+            lastDate: '2027-01-31',
+            crossMonthVerified: true,
+          }],
+        },
+        errorCode: null,
+        errorMessage: null,
+        eventSeq: 3,
+        events: [{ seq: 3, type: 'finished' }],
+      }
+    },
+    async sendAction(sessionId, action, sinceEventSeq) {
+      actionSpy(sessionId, action, sinceEventSeq)
+      const finished: RecordingSessionSnapshot = {
+        sessionId,
+        state: 'finished',
+        stepIndex: 1,
+        totalSteps: 2,
+        currentBusinessId: null,
+        stepMode: 'finished',
+        activeSheetName: '下料、焊接（26年12月）',
+        banner: { capturing: false, status: 'captured', stepText: '录制完成', echoText: '', showPrev: false, showSkip: false },
+        items: [
+          { businessId: firstSteps[0].businessId, name: firstSteps[0].name, skipped: false, position: createIdentityFixture(firstSteps[0].name, 'F9') },
+          { businessId: firstSteps[1].businessId, name: firstSteps[1].name, skipped: true, position: null },
+        ],
+        preview: {
+          date: '2027-01-01',
+          dateReason: 'next-month',
+          sheet: '下料、焊接（27年1月）',
+          items: [{
+            businessId: firstSteps[0].businessId,
+            sheet: '下料、焊接（27年1月）',
+            address: 'F9',
+            color: '#C2703D',
+            matchedDays: 31,
+            totalDaysInMonth: 31,
+            firstDate: '2027-01-01',
+            lastDate: '2027-01-31',
+            firstAddress: 'F9',
+            lastAddress: 'AJ9',
+            spacingText: '逐列相邻',
+            missingDates: [],
+            crossMonthVerified: true,
+          }],
+        },
+        errorCode: null,
+        errorMessage: null,
+        eventSeq: 3,
+        events: [{ seq: 3, type: 'finished' }],
+      }
+      return finished
+    },
+    cancelRecording: cancelSpy,
+    async previewPositions(items) {
+      previewSpy(items)
+      return {
+        date: '2027-01-01',
+        dateReason: 'next-month',
+        sheet: '下料、焊接（27年1月）',
+        items: items.map((it, idx) => ({
+          businessId: it.businessId,
+          sheet: '下料、焊接（27年1月）',
+          address: `F${9 + idx}`,
+          color: idx === 0 ? '#C2703D' : '#2563EB',
+          matchedDays: 31,
+          totalDaysInMonth: 31,
+          firstDate: '2027-01-01',
+          lastDate: '2027-01-31',
+          firstAddress: idx === 0 ? 'F9' : 'F19',
+          lastAddress: idx === 0 ? 'AJ9' : 'BN19',
+          spacingText: idx === 0 ? '逐列相邻' : '每隔 1 列',
+          missingDates: [],
+          crossMonthVerified: true,
+        })),
+      }
+    },
+    clearPreview: clearSpy,
+  }
+
+  await click(button('添加业务', container))
+  const checkboxes = [...dialog().querySelectorAll<HTMLButtonElement>('[data-slot=checkbox]')]
+  await click(checkboxes[0])
+  await click(checkboxes[1])
+  await click(button('添加并录制位置', dialog()))
+  await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+
+  expect(startSpy).toHaveBeenCalledTimes(1)
+  expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('录制填写位置')
+  expect(dialog().textContent).toContain('第 1/2 步')
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(260) })
+  expect(pollSpy).toHaveBeenCalledTimes(1)
+  expect(dialog().textContent).toContain('请再点明天格子')
+
+  await click(button('跳过', dialog()))
+  await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+  expect(actionSpy).toHaveBeenCalledWith('sess-1', 'skip', 2)
+  expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('核对填报位置')
+  expect(dialog().textContent).toContain('跨月已验证')
+  expect(dialog().textContent).toContain('F9 → AJ9 · 逐列相邻 · 1月1日 – 1月31日（31/31 天）')
+  expect(dialog().textContent).toContain('已跳过此业务')
+
+  // Single-item re-record from preview merges back and refreshes combined preview.
+  const reRecordButtons = [...dialog().querySelectorAll<HTMLButtonElement>('button')].filter(b => b.textContent?.trim() === '重新录制')
+  expect(reRecordButtons).toHaveLength(2)
+  await click(reRecordButtons[1])
+  await act(async () => { await vi.advanceTimersByTimeAsync(260) })
+  expect(previewSpy).toHaveBeenCalledTimes(1)
+  expect(dialog().textContent).toContain('固定间隔')
+  expect(dialog().textContent).toContain('F19 → BN19 · 每隔 1 列 · 1月1日 – 1月31日（31/31 天） · 表格结构变化后需重录')
+  expect(dialog().querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(2)
+
+  await click(button('确认保存', dialog()))
+  await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+
+  expect(clearSpy).toHaveBeenCalled()
+  expect(calls).toHaveBeenLastCalledWith({
+    businessPositions: [
+      expect.objectContaining({ id: firstSteps[0].businessId, position: expect.objectContaining({ mode: 'identity' }) }),
+      expect.objectContaining({ id: firstSteps[1].businessId, position: expect.objectContaining({ mode: 'fixed' }) }),
+    ],
+  })
   expect(dialog()).toBeNull()
+  expect(container.textContent).toContain('2/2 已定位')
+  expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)
+  expect(listItems()[0].textContent).not.toMatch(/起|每天|步长|日期轴|按日期找列|F9/)
+  expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toBe('固定间隔')
 })
-it('rejects irregular points and leaves Save disabled', async () => {
-  await create(); await selectPoint(0, 'F9'); await selectPoint(1, 'G10')
-  expect(dialog().textContent).toContain('两个位置没有规律，请重新选择')
-  expect(button('保存', dialog()).disabled).toBe(true)
+
+it('shows minimalist states for configured, fixed, unconfigured and invalid items and supports standalone preview', async () => {
+  const clearSpy = vi.fn(async () => ({ cleared: true }))
+  adapter = createPositionTestAdapter({ onClear: clearSpy })
+  await mount([
+    configured,
+    { id: 'fixed-1', name: '固定业务', dataSource: options[1], position: createFixedFixture() },
+    { id: 'unconf-1', name: '未录业务', dataSource: options[2], position: { status: 'unconfigured' } },
+    { id: 'inv-1', name: '失效业务', dataSource: options[2], position: { status: 'invalid' } },
+  ])
+
+  expect(container.textContent).toContain('2/4 已定位')
+  expect(button('录制填写位置', container)).not.toBeUndefined()
+  expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)
+  expect(listItems()[0].querySelector('[data-slot=badge]')).toBeNull()
+  expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toBe('固定间隔')
+  expect(listItems()[2].querySelector('[data-slot=badge]')?.textContent).toBe('待录制位置')
+  expect(listItems()[3].querySelector('[data-slot=badge]')?.textContent).toBe('需重新录制')
+
+  // When all businesses are configured, header exposes "预览位置"
+  await mount([configured, { id: 'fixed-1', name: '固定业务', dataSource: options[1], position: createFixedFixture() }])
+  await click(button('预览位置', container))
+  await settle()
+  expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('预览填报位置')
+  expect(dialog().textContent).toContain('F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）')
+  expect(dialog().textContent).toContain('F10 → AJ10 · 逐列相邻 · 12月1日 – 12月31日（31/31 天） · 表格结构变化后需重录')
+  expect(dialog().textContent).not.toMatch(/按日期找列|步长/)
+  expect(dialog().querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(2)
+  await click(button('关闭', dialog()))
+  await settle()
+  expect(clearSpy).toHaveBeenCalled()
 })
-it('edits through the same wizard, keeps the saved position when reselecting is cancelled, and excludes deletion', async () => {
-  await mount([configured]); await click(rows()[0])
+
+it('edits business name/source in a single-step dialog and requires confirmation before deletion', async () => {
+  await mount([configured])
+  await menu(0, '编辑')
   expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('编辑业务')
-  expect(button('删除业务', dialog())).toBeUndefined()
-  await changeName('修改后名称'); await next()
-  expect(dialog().textContent).toContain('F9 起 · 每天向右移 1 列')
-  await click(button('重新选取位置', dialog()))
-  expect(button('保存', dialog()).disabled).toBe(true)
-  await click(button('取消重新选取', dialog()))
-  expect(button('保存', dialog()).disabled).toBe(false)
-  await click(dialog().querySelector<HTMLElement>('[aria-label=关闭]')!); await settle()
-  expect(rows()[0].textContent).toContain('已有业务')
-  expect(rows()[0].textContent).not.toContain('B12:AF12')
-})
-it('retains a rejected name and both picked cells so the user can correct the field and save', async () => {
-  rejectSave.mockReturnValueOnce({ error: '请检查标记的字段。', fieldErrors: { 'business.name': '业务名称已存在。' } })
-  await create(); await selectPoint(0, 'F9'); await selectPoint(1, 'G9')
-  await click(button('保存', dialog())); await settle()
-  expect(rows()).toHaveLength(0)
-  expect(dialog().querySelector('#business-name-error')?.textContent).toContain('业务名称已存在')
-  expect(dialog().querySelector<HTMLInputElement>('#business-name')?.value).toBe('任意业务')
-  await changeName('修改后名称'); await next()
-  expect(button('保存', dialog()).disabled).toBe(false)
-  await click(button('保存', dialog())); await settle()
-  expect(rows()[0].textContent).toContain('修改后名称')
-})
-it('uses two columns and badges only for missing or invalid positions', async () => {
-  await mount([configured, { id: 'new', name: '未配置业务', position: { status: 'unconfigured' } },
-    { ...configured, id: 'invalid', name: '失效业务', position: { ...(configured.position as ConfiguredPosition), status: 'invalid' } }])
-  const table = container.querySelector('table')!
-  expect(table.parentElement?.parentElement?.className).toContain('rounded-md border')
-  expect([...table.querySelectorAll('th')].map(value => value.textContent)).toEqual(['业务名称', '操作'])
-  expect(button('新建业务', container).classList.contains('bg-primary')).toBe(false)
-  expect(container.querySelector('[role=switch]')).toBeNull()
-  expect(rows()[0].querySelector('[data-slot=badge]')).toBeNull()
-  expect(rows()[0].textContent).not.toMatch(/F9|B12:AF12|起|每天/)
-  expect(rows()[1].querySelector('[data-slot=badge]')?.textContent).toBe('未设置位置')
-  expect(rows()[2].querySelector('[data-slot=badge]')?.textContent).toBe('需要重新设置位置')
-})
-it('edits from the row menu and requires confirmation before deletion', async () => {
-  await mount([configured]); await menu(0, '编辑')
-  expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('编辑业务')
-  await click(dialog().querySelector<HTMLElement>('[aria-label=关闭]')!); await settle()
-  await menu(0, '删除'); const confirm = document.querySelector<HTMLElement>('[role=alertdialog]')!
-  expect(confirm.textContent).toContain('已有业务'); expect(rows()).toHaveLength(1)
-  await click(button('取消', confirm)); await settle(); expect(rows()).toHaveLength(1)
-  await menu(0, '删除'); await click(button('删除业务', document.querySelector('[role=alertdialog]')!)); await settle()
-  expect(rows()).toHaveLength(0); expect(container.querySelector('button.border-dashed')).not.toBeNull()
-  expect(document.activeElement).toBe(button('新建业务', container))
-})
-it('does not save a cancelled first step and keeps row keyboard editing accessible', async () => {
-  await mount([configured]); await act(async () => rows()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
-  await changeName('丢弃名称'); await click(button('取消', dialog())); await settle()
-  expect(rows()[0].textContent).toContain('已有业务'); expect(rows()[0].textContent).not.toContain('丢弃名称')
-  expect(document.activeElement).toBe(rows()[0])
+  const nameInput = dialog().querySelector<HTMLInputElement>('#business-name')!
+  await changeInput(nameInput, '修改后名称')
+  await click(button('保存', dialog()))
+  await settle()
+  expect(listItems()[0].textContent).toContain('修改后名称')
+
+  await menu(0, '删除')
+  const confirm = document.querySelector<HTMLElement>('[role=alertdialog]')!
+  expect(confirm.textContent).toContain('修改后名称')
+  await click(button('取消', confirm))
+  await settle()
+  expect(listItems()).toHaveLength(1)
+
+  await menu(0, '删除')
+  await click(button('删除业务', document.querySelector('[role=alertdialog]')!))
+  await settle()
+  expect(listItems()).toHaveLength(0)
+  expect(document.activeElement).toBe(button('添加业务', container))
 })

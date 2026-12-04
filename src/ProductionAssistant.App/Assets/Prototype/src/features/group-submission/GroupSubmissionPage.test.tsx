@@ -184,7 +184,7 @@ it('allows all tabs while a document probe runs and reuses that request when ret
   await mount(); await tab('设置')
   await act(async () => button('连接').click())
   expect(container.querySelector('[data-connection-state=checking]')).not.toBeNull()
-  expect(button('新建业务').disabled).toBe(true)
+  expect(button('添加业务').disabled).toBe(true)
   await tab('记录')
   expect(button('记录').getAttribute('aria-selected')).toBe('true')
   await tab('概览'); await tab('设置')
