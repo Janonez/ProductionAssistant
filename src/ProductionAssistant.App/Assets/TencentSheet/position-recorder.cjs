@@ -411,6 +411,7 @@ function installRecorderPage({ token, bannerState }) {
     highlights: [],
     activeSheetName: '',
     pendingPointer: null,
+    scrollSeq: 0,
     scrollTimer: null,
     clickTimer: null,
   };
@@ -606,20 +607,131 @@ function installRecorderPage({ token, bannerState }) {
     };
   };
 
-  const isNonGridUiTarget = target => {
-    if (!target || typeof target.closest !== 'function') return false;
-    if (banner.contains(target) || highlightLayer.contains(target) || chipPanel.contains(target)) return true;
-    return Boolean(target.closest('[role="tab"],[role="tablist"],[role="toolbar"],[role="menubar"],.tab-bar-item,.sheets-bar,header,nav,input,textarea'));
+  const findGridCanvas = () => {
+    let best = null;
+    let bestArea = 0;
+    for (const canvas of document.querySelectorAll('canvas')) {
+      if (typeof canvas.getBoundingClientRect !== 'function') continue;
+      const r = canvas.getBoundingClientRect();
+      if (r.width >= 200 && r.height >= 100 && r.width * r.height > bestArea) {
+        best = canvas;
+        bestArea = r.width * r.height;
+      }
+    }
+    return best;
+  };
+
+  const readCanvasScrollOffset = () => {
+    const view = window.SpreadsheetApp?.view;
+    const areaData = view?.canvas?.areaData;
+    const rowOffset = areaData?.row?.flow?.offsetSize;
+    const colOffset = areaData?.col?.flow?.offsetSize;
+    let scrollTop = null;
+    let scrollLeft = null;
+    try {
+      const top = view?.getScrollTop?.();
+      if (Number.isFinite(top)) scrollTop = top;
+    } catch {}
+    try {
+      const left = view?.getScrollLeft?.();
+      if (Number.isFinite(left)) scrollLeft = left;
+    } catch {}
+    return {
+      rowOffset: Number.isFinite(rowOffset) ? rowOffset : null,
+      colOffset: Number.isFinite(colOffset) ? colOffset : null,
+      scrollTop,
+      scrollLeft,
+      winX: Number.isFinite(window.scrollX) ? window.scrollX : 0,
+      winY: Number.isFinite(window.scrollY) ? window.scrollY : 0,
+    };
+  };
+
+  const hasScrollChanged = (before, after) => {
+    if (!before || !after) return false;
+    return (
+      before.rowOffset !== after.rowOffset ||
+      before.colOffset !== after.colOffset ||
+      before.scrollTop !== after.scrollTop ||
+      before.scrollLeft !== after.scrollLeft ||
+      before.winX !== after.winX ||
+      before.winY !== after.winY
+    );
+  };
+
+  const isNonGridUiTarget = (target, event) => {
+    const el = target && target.nodeType === 1 ? target : target?.parentElement || null;
+    if (!el || typeof el.closest !== 'function') return false;
+    if (banner.contains(el) || highlightLayer.contains(el) || chipPanel.contains(el)) return true;
+    if (
+      el.closest(
+        '[role="tab"],[role="tablist"],[role="toolbar"],[role="menubar"],[role="menu"],[role="scrollbar"],[role="slider"],[role="dialog"],[role="status"],.tab-bar-item,.sheets-bar,header,nav,footer,button,a,input,textarea,select'
+      )
+    ) {
+      return true;
+    }
+
+    const hasPoint = Boolean(
+      event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY) && (event.clientX !== 0 || event.clientY !== 0)
+    );
+
+    for (let node = el, depth = 0; node && depth < 6 && node !== document.body && node !== document.documentElement; node = node.parentElement, depth++) {
+      if (node.getAttribute?.('role') === 'scrollbar' || node.getAttribute?.('data-role') === 'scrollbar') {
+        return true;
+      }
+      const cls = typeof node.className === 'string' ? node.className : (node.className?.baseVal || '');
+      const id = node.id || '';
+      if (/scrollbar|scroll[-_]?(?:bar|track|thumb|rail|slider|arrow|btn|handle)/i.test(`${id} ${cls}`)) {
+        return true;
+      }
+      if (hasPoint && typeof node.getBoundingClientRect === 'function') {
+        const r = node.getBoundingClientRect();
+        if (node.clientWidth > 0 && node.scrollHeight > node.clientHeight && event.clientX >= r.left + node.clientWidth && event.clientX <= r.right) {
+          return true;
+        }
+        if (node.clientHeight > 0 && node.scrollWidth > node.clientWidth && event.clientY >= r.top + node.clientHeight && event.clientY <= r.bottom) {
+          return true;
+        }
+      }
+    }
+
+    if (hasPoint) {
+      const gridCanvas = findGridCanvas();
+      if (gridCanvas) {
+        const cr = gridCanvas.getBoundingClientRect();
+        if (event.clientX < cr.left || event.clientX > cr.right || event.clientY < cr.top || event.clientY > cr.bottom) {
+          return true;
+        }
+        if (el !== gridCanvas && !el.closest('td[data-row][data-col]')) {
+          for (let node = el, depth = 0; node && depth < 3 && node !== document.body && node !== document.documentElement; node = node.parentElement, depth++) {
+            if (typeof node.getBoundingClientRect !== 'function') continue;
+            const r = node.getBoundingClientRect();
+            if (
+              (r.width > 0 && r.width <= 28 && r.height >= 40 && r.right >= cr.right - 24) ||
+              (r.height > 0 && r.height <= 28 && r.width >= 40 && r.bottom >= cr.bottom - 24)
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+
+    return false;
   };
 
   const onPointerDown = e => {
-    if (!state.capturing || e.button !== 0 || isNonGridUiTarget(e.target)) {
+    if (!state.capturing || e.button !== 0 || isNonGridUiTarget(e.target, e)) {
       state.pendingPointer = null;
       return;
     }
     const sel = readSelectionSnapshot();
     state.pendingPointer = {
       sheetIdBefore: sel.sheetId,
+      activeCellBefore: sel.activeCell ? { row: sel.activeCell.row, col: sel.activeCell.col } : null,
+      scrollSeqBefore: state.scrollSeq,
+      scrollBefore: readCanvasScrollOffset(),
+      x: Number.isFinite(e.clientX) ? e.clientX : null,
+      y: Number.isFinite(e.clientY) ? e.clientY : null,
       target: e.target,
       at: Date.now(),
     };
@@ -627,19 +739,25 @@ function installRecorderPage({ token, bannerState }) {
 
   const onPointerUp = e => {
     if (!state.capturing || e.button !== 0) return;
-    if (isNonGridUiTarget(e.target)) {
+    if (isNonGridUiTarget(e.target, e)) {
       state.pendingPointer = null;
       return;
     }
     const down = state.pendingPointer;
     state.pendingPointer = null;
+    if (!down) return;
+    const upX = Number.isFinite(e.clientX) ? e.clientX : null;
+    const upY = Number.isFinite(e.clientY) ? e.clientY : null;
+    const hasUpPoint = upX !== null && upY !== null && (upX !== 0 || upY !== 0);
     if (state.clickTimer) clearTimeout(state.clickTimer);
     state.clickTimer = setTimeout(() => {
       state.clickTimer = null;
       if (!state.capturing) return;
+      if (state.scrollSeq !== down.scrollSeqBefore) return;
+      if (hasScrollChanged(down.scrollBefore, readCanvasScrollOffset())) return;
       const sel = readSelectionSnapshot();
       if (!sel.activeCell || !sel.sheetId) return;
-      if (down && down.sheetIdBefore && sel.sheetId !== down.sheetIdBefore) return;
+      if (down.sheetIdBefore && sel.sheetId !== down.sheetIdBefore) return;
 
       let multiCell = false;
       if (sel.ranges.length > 1) {
@@ -665,6 +783,23 @@ function installRecorderPage({ token, bannerState }) {
             mergeRef.startColIndex === r.startColIndex &&
             mergeRef.endColIndex === r.endColIndex;
           if (!isSingleMerge) multiCell = true;
+        }
+      }
+
+      if (!multiCell && down.x !== null && down.y !== null && upX !== null && upY !== null && Math.hypot(upX - down.x, upY - down.y) > 8) {
+        return;
+      }
+
+      const selectionChanged =
+        !down.activeCellBefore ||
+        down.activeCellBefore.row !== sel.activeCell.row ||
+        down.activeCellBefore.col !== sel.activeCell.col;
+
+      if (!multiCell && !selectionChanged && hasUpPoint) {
+        const gridCanvas = findGridCanvas();
+        if (gridCanvas) {
+          const cr = gridCanvas.getBoundingClientRect();
+          if (upX >= cr.right - 20 || upY >= cr.bottom - 20) return;
         }
       }
 
@@ -992,10 +1127,15 @@ function installRecorderPage({ token, bannerState }) {
     }, 120);
   };
 
+  const onScroll = () => {
+    state.scrollSeq += 1;
+    scheduleHighlightRender();
+  };
+
   document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('pointerup', onPointerUp, true);
   document.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('scroll', scheduleHighlightRender, true);
+  window.addEventListener('scroll', onScroll, true);
   window.addEventListener('resize', scheduleHighlightRender, false);
 
   state.applyBanner = applyBanner;
@@ -1011,7 +1151,7 @@ function installRecorderPage({ token, bannerState }) {
     document.removeEventListener('pointerdown', onPointerDown, true);
     document.removeEventListener('pointerup', onPointerUp, true);
     document.removeEventListener('keydown', onKeyDown, true);
-    window.removeEventListener('scroll', scheduleHighlightRender, true);
+    window.removeEventListener('scroll', onScroll, true);
     window.removeEventListener('resize', scheduleHighlightRender, false);
     banner.remove();
     highlightLayer.remove();

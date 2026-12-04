@@ -119,6 +119,7 @@ function buildSyntheticSheetHtml() {
 </head>
 <body>
 <div id="grid-wrap"></div>
+<div class="alloy-scrollbar-v" role="scrollbar" style="position:fixed;right:4px;top:80px;width:14px;height:200px;"><div class="alloy-scroll-thumb" style="width:100%;height:60px;"></div></div>
 <div class="sheets-bar" role="tablist">
   <button type="button" role="tab" class="tab-bar-item" data-sheet="历史表（26年11月）">历史表（26年11月）</button>
   <button type="button" role="tab" class="tab-bar-item" data-sheet="下料、焊接（26年12月）">下料、焊接（26年12月）</button>
@@ -204,6 +205,23 @@ function buildSyntheticSheetHtml() {
 
   window.setMultiSelection = () => {
     selectionRanges = [{ sheetId: activeSheetId, startRowIndex: 2, endRowIndex: 3, startColIndex: 5, endColIndex: 6 }];
+  };
+  window.setActiveCell = (r, c) => {
+    activeCell = { rowIndex: r, colIndex: c };
+    selectionRanges = [{ sheetId: activeSheetId, startRowIndex: r, endRowIndex: r, startColIndex: c, endColIndex: c }];
+    renderTable();
+  };
+  window.setCanvasScrollOffset = (rowOffset, colOffset) => {
+    window.SpreadsheetApp.view.canvas = {
+      areaData: {
+        row: { flow: { offsetSize: rowOffset } },
+        col: { flow: { offsetSize: colOffset } },
+      },
+    };
+  };
+  window.clearCanvasMock = () => {
+    delete window.SpreadsheetApp.view.canvas;
+    document.getElementById('pa-test-canvas')?.remove();
   };
 
   window.SpreadsheetApp = {
@@ -434,10 +452,13 @@ async function runBrowserAndStateMachineTests() {
     };
 
     const config = { documentUrl: targetUrl, timeout: 10 };
+    // Anchor simulated clock at 2026-12-03 10:00 CST while letting elapsed time advance naturally.
+    const baseOffset = Date.parse('2026-12-03T10:00:00+08:00') - Date.now();
+    const anchoredNow = () => Date.now() + baseOffset;
     const recorder = new PositionRecorder(fakeBrowser, {
       autoAdvanceMs: 120,
       tickIntervalMs: 30,
-      now: () => Date.now(),
+      now: anchoredNow,
     });
 
     const steps = [
@@ -471,10 +492,89 @@ async function runBrowserAndStateMachineTests() {
     const afterMulti = await recorder.status({ sessionId: started.sessionId });
     assert.equal(afterMulti.stepIndex, 0);
     assert.match(afterMulti.banner.echoText, /不要框选多个单元格/);
+
+    // 3b. Scrollbar clicks, drags, scroll changes, and canvas gutter clicks must NOT capture default active cell
+    await page.evaluate(() => window.setActiveCell(2, 5)); // Default highlighted valid data cell F3
+
+    await page.click('.alloy-scrollbar-v');
+    await page.click('.alloy-scroll-thumb');
+    await new Promise(r => setTimeout(r, 120));
+    let guardSnap = await recorder.status({ sessionId: started.sessionId });
+    assert.equal(guardSnap.stepIndex, 0);
+    assert.equal(guardSnap.items[0]?.position ?? null, null, 'scrollbar click must not capture default cell');
+
+    // Mousedown on scrollbar thumb, mouseup on data cell -> must NOT capture
+    const thumbBox = await page.locator('.alloy-scroll-thumb').boundingBox();
+    const f3Box = await page.locator('td[data-row="2"][data-col="5"]').boundingBox();
+    await page.mouse.move(thumbBox.x + thumbBox.width / 2, thumbBox.y + thumbBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(f3Box.x + f3Box.width / 2, f3Box.y + f3Box.height / 2);
+    await page.mouse.up();
+    await new Promise(r => setTimeout(r, 120));
+    guardSnap = await recorder.status({ sessionId: started.sessionId });
+    assert.equal(guardSnap.items[0]?.position ?? null, null, 'pointerup after scrollbar pointerdown must not capture');
+
+    // Drag > 8px on grid without multi-cell selection -> must NOT capture
+    await page.mouse.move(f3Box.x + 6, f3Box.y + 6);
+    await page.mouse.down();
+    await page.mouse.move(f3Box.x + 26, f3Box.y + 6);
+    await page.mouse.up();
+    await new Promise(r => setTimeout(r, 120));
+    guardSnap = await recorder.status({ sessionId: started.sessionId });
+    assert.equal(guardSnap.items[0]?.position ?? null, null, 'drag > 8px without multi-cell must not capture');
+
+    // Canvas virtual scroll offset change between pointerdown and pointerup -> must NOT capture
+    await page.mouse.move(f3Box.x + f3Box.width / 2, f3Box.y + f3Box.height / 2);
+    await page.mouse.down();
+    await page.evaluate(() => window.setCanvasScrollOffset(120, 0));
+    await page.mouse.up();
+    await new Promise(r => setTimeout(r, 120));
+    guardSnap = await recorder.status({ sessionId: started.sessionId });
+    assert.equal(guardSnap.items[0]?.position ?? null, null, 'scroll change during click must not capture');
+    await page.evaluate(() => window.clearCanvasMock());
+
+    // Canvas sheet mode: clicks outside canvas or in right/bottom 20px edge (unchanged activeCell) must NOT capture,
+    // while clean click in canvas interior (even when activeCell is unchanged) DOES capture
+    await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.id = 'pa-test-canvas';
+      Object.assign(c.style, {
+        position: 'fixed',
+        left: '40px',
+        top: '80px',
+        width: '600px',
+        height: '400px',
+        zIndex: '10',
+      });
+      document.body.appendChild(c);
+    });
+    await page.mouse.click(8, 200); // Outside canvas (left margin)
+    await page.mouse.click(40 + 600 - 8, 200); // Rightmost 20px canvas scrollbar gutter
+    await page.mouse.click(200, 80 + 400 - 8); // Bottommost 20px canvas scrollbar gutter
+    await new Promise(r => setTimeout(r, 120));
+    guardSnap = await recorder.status({ sessionId: started.sessionId });
+    assert.equal(guardSnap.items[0]?.position ?? null, null, 'outside-canvas and canvas edge gutter must not capture');
+
+    await page.mouse.click(160, 200); // Clean interior canvas click with unchanged default activeCell (2, 5)
+    await new Promise(r => setTimeout(r, 120));
+    guardSnap = await recorder.status({ sessionId: started.sessionId });
+    assert.equal(guardSnap.items[0]?.position?.mode, 'identity', 'clean click on already-selected canvas cell must capture');
+    await page.evaluate(() => window.clearCanvasMock());
+
     await recorder.cancel('user', started.sessionId);
 
+    // 3c. Clean click on an already-selected default DOM data cell (no drag, no scroll) must STILL capture
+    const defaultRec = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 120, tickIntervalMs: 30, now: anchoredNow });
+    const defaultStart = await defaultRec.start(config, { steps: [steps[0]], referenceDate: '2026-12-03' });
+    await page.evaluate(() => window.setActiveCell(2, 5));
+    await page.click('td[data-row="2"][data-col="5"]');
+    await new Promise(r => setTimeout(r, 120));
+    const defaultSnap = await defaultRec.status({ sessionId: defaultStart.sessionId });
+    assert.equal(defaultSnap.items[0]?.position?.mode, 'identity');
+    await defaultRec.cancel('user', defaultStart.sessionId);
+
     // 4. Click wrong data cell (焊接 row 3 instead of 下料 row 2), then overwrite within 1s window!
-    const slowRecorder = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 600, tickIntervalMs: 30 });
+    const slowRecorder = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 600, tickIntervalMs: 30, now: anchoredNow });
     const slowStart = await slowRecorder.start(config, { steps: [steps[0], steps[1]], referenceDate: '2026-12-03' });
     await page.click('td[data-row="3"][data-col="5"]');
     await new Promise(r => setTimeout(r, 120));
@@ -509,11 +609,8 @@ async function runBrowserAndStateMachineTests() {
     const full = new PositionRecorder(fakeBrowser, {
       autoAdvanceMs: 120,
       tickIntervalMs: 30,
-      now: () => Date.now(),
+      now: anchoredNow,
     });
-    // Anchor simulated clock at 2026-12-03 10:00 CST while letting elapsed time advance naturally.
-    const baseOffset = Date.parse('2026-12-03T10:00:00+08:00') - Date.now();
-    full.now = () => Date.now() + baseOffset;
     const fullStart = await full.start(config, { steps, referenceDate: '2026-12-03', autoAdvanceMs: 120 });
 
     const clickCells = [
@@ -559,7 +656,7 @@ async function runBrowserAndStateMachineTests() {
     await full.cancel('user', fullStart.sessionId);
 
     // 6. Software action('skip') and fallback to fixed mode (DateAxisNotFound & RowAmbiguous)
-    const fallbackRec = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 80, tickIntervalMs: 30 });
+    const fallbackRec = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 80, tickIntervalMs: 30, now: anchoredNow });
     const fbStart = await fallbackRec.start(config, {
       steps: [
         { businessId: 'fb1', name: '无日期业务' },
@@ -601,7 +698,7 @@ async function runBrowserAndStateMachineTests() {
     await fallbackRec.cancel('user', fbStart.sessionId);
 
     // RowAmbiguous fallback
-    const ambRec = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 80, tickIntervalMs: 30 });
+    const ambRec = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 80, tickIntervalMs: 30, now: anchoredNow });
     const ambStart = await ambRec.start(config, {
       steps: [{ businessId: 'amb', name: '同名业务' }],
       referenceDate: '2026-12-01',
@@ -629,7 +726,7 @@ async function runBrowserAndStateMachineTests() {
     assert.equal(await page.locator('[data-pa-position-recorder="banner"]').count(), 0);
 
     // 8. Login dialog interruption during recording -> error LoginRequired + cleanup
-    const loginRec = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 80, tickIntervalMs: 30 });
+    const loginRec = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 80, tickIntervalMs: 30, now: anchoredNow });
     const loginStart = await loginRec.start(config, { steps: [steps[0]], referenceDate: '2026-12-03' });
     await page.evaluate(() => {
       const m = document.createElement('div');
@@ -652,7 +749,7 @@ async function runBrowserAndStateMachineTests() {
     assert.deepEqual(clearRes, { cleared: true, items: [] });
 
     // 10. Page closed interruption
-    const closeRec = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 80, tickIntervalMs: 30 });
+    const closeRec = new PositionRecorder(fakeBrowser, { autoAdvanceMs: 80, tickIntervalMs: 30, now: anchoredNow });
     const closeStart = await closeRec.start(config, { steps: [steps[0]], referenceDate: '2026-12-03' });
     await page.close();
     const closedSnap = await closeRec.status({ sessionId: closeStart.sessionId });
