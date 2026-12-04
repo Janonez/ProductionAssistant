@@ -2,18 +2,22 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入 PR #104（`0e76822`，登录状态统一判定）、PR #105（`2baf260`，只读表格快照 A1）、PR #106（`5201f76`，纯函数定位引擎 A2）、PR #107（`e7dafe1`，页面录制会话 A3）与 PR #108（`61336b3`，切片 A4 前端位置录制与业务配置重构）。
-- **集团填报现状**：网页配置、企业微信扫码登录、连接摘要持久化、登录状态统一判定、业务配置与执行规则持久化已完成；通用表格定位方案（[group-submission-position-engine.md](docs/group-submission-position-engine.md)）的切片 A1–A4 已合入 `main` 并通过 Electron Development 真机验收：业务配置支持批量勾选添加、统一位置录制（含滚动条与非网格区域防误触）、右上角整月填写范围核对卡片与颜色对照确认，[GroupSubmissionConfigurationStore.cs](src/ProductionAssistant.Infrastructure/Services/GroupSubmissionConfigurationStore.cs) 支持 `identity`/`fixed`/`unconfigured` 契约、批量更新及旧格式位置自动标为 `invalid`；概览页取数/写入/新规则调度（B–D）尚未接入（[SubmissionWorkbench.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionWorkbench.tsx)）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入 PR #104–#108 与 PR #109（交接文档同步）。
+- **数据层重构进度（当前分支 `codex/data-layer-slice2-provider-foundation`，含切片 2–3 改动，已提交至当前分支，待继续切片 4 或推送验收）**：
+  - **切片 1**（只读审计与 Teable API 实测）已完成，基线见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)。
+  - **切片 2**（拆断校验连坐 + `IDataProvider` 底座）已完成代码与单测：新增 `IDataProvider` / `DataProviderRegistry` / `DataCatalog` 契约、[TeableDataProvider.cs](src/ProductionAssistant.Infrastructure/Services/Data/TeableDataProvider.cs) 与 [DataConnectionStore.cs](src/ProductionAssistant.Infrastructure/Services/Data/DataConnectionStore.cs)；拆断 `SaveSettingsConnectionAsync` → `GetSchemaAsync` → `ValidateAsync` 连坐链路；[TeableBusinessStore.cs](src/ProductionAssistant.Infrastructure/Services/TeableBusinessStore.cs) 支持按必需字段 `fieldId` 优先校验、改名静默刷新、损坏单条 `NeedsRebind` 与旧 `fieldName` 配置懒迁移。
+  - **切片 3**（`BusinessDataDefinition` 持久化与参数化查询引擎）已完成代码、单测与真实只读取数验证：新增 [BusinessDataDefinitionModels.cs](src/ProductionAssistant.Core/Data/BusinessDataDefinitionModels.cs)、[IDataQueryService.cs](src/ProductionAssistant.Core/Data/IDataQueryService.cs)、[BusinessDataDefinitionStore.cs](src/ProductionAssistant.Infrastructure/Services/Data/BusinessDataDefinitionStore.cs)（独立 `business-data-definitions.json`）、[GroupSubmissionBusinessDataReferenceInspector.cs](src/ProductionAssistant.Infrastructure/Services/Data/GroupSubmissionBusinessDataReferenceInspector.cs)、[BusinessDataDefinitionService.cs](src/ProductionAssistant.Infrastructure/Services/Data/BusinessDataDefinitionService.cs) 与 [DataQueryService.cs](src/ProductionAssistant.Infrastructure/Services/Data/DataQueryService.cs)；补齐 `TeableClient` 聚合/条件分页方法与 `TeableDataProvider.QueryAsync`（`Asia/Shanghai` 自然日过滤、服务端聚合下推 + 5,000 条自动分页兜底、0 记录 `Value = null`、前 20 条样本与错误脱敏）。
+- **集团填报现状**：网页配置、企业微信扫码登录、连接摘要持久化、登录状态统一判定、业务配置与执行规则持久化及位置录制（切片 A1–A4）已合入 `main` 并通过 Electron Development 真机验收；概览页取数/写入/新规则调度（B–D）尚未接入（[SubmissionWorkbench.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionWorkbench.tsx)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **数据库选择展示层设计与改造（独立新会话，优先）**
-   - 按真实 Teable 结构分级展示（类型 → 表名 → 字段，方案 2a），由用户在新会话提供既有方案后对齐实施，替换当前平铺/占位业务源选择。
-2. **按依赖推进集团填报后续垂直切片**（方案见 [group-submission-position-engine.md](docs/group-submission-position-engine.md)）
-   - **切片 B**：概览页真实 Teable 取数与目标格定位/只读权限预检（[SubmissionWorkbench.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionWorkbench.tsx)）。
-   - **切片 C**：手动确认写入、目标格已有不同内容时的授权暂停机制与刷新回读确认。
-   - **切片 D**：新执行规则的 Windows 计划任务调度与通知。
+1. **数据层重构 · 切片 4（Bridge + 全局设置数据来源管理与查看页，优先）**
+   - 按 [metis-data-layer-refactor-plan.md](docs/metis-data-layer-refactor-plan.md) 推进：扩展 Bridge / `OperationDispatcher` 协议与前端类型，在全局设置落地独立“数据库连接”与“业务数据定义”管理（动态拉取 `DataCatalog` 级联表单、删除引用保护、`NeedsRebind` 修复交互及带前 20 条命中明细的独立测试取数面板）。
+2. **数据层重构 · 切片 5（集团填报真实接入与全链路回归收尾）**
+   - 接入集团填报业务配置、移除 Mock、接入全局来源引用保护与防丢状态跳转，并在 Teable 测试副本表完成改名/删列抗压验证及全量 `verify.ps1`。
+3. **按依赖推进集团填报后续垂直切片**（方案见 [group-submission-position-engine.md](docs/group-submission-position-engine.md)）
+   - **切片 B–D**：概览页真实取数与预检、手动确认写入与冲突暂停、计划任务调度与通知。
 
 ## 待人工验收与待决策
 

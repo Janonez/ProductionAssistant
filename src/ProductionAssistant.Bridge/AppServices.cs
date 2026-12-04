@@ -1,9 +1,11 @@
+using ProductionAssistant.Data;
 using ProductionAssistant.Services;
 
 namespace ProductionAssistant;
 
 internal static class AppServices
 {
+    internal static DataProviderRegistry DataProviders { get; } = new([new TeableDataProvider()]);
     internal static INotionImportService Notion { get; } = BusinessImportFactory.Create();
     internal static IDatabaseQueryProvider DatabaseProvider { get; } = DatabaseProviderFactory.Create();
     internal static TencentSheetNotionService TencentNotion { get; } = new(DatabaseProvider);

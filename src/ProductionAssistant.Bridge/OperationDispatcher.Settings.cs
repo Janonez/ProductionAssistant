@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using ProductionAssistant.Data;
 using ProductionAssistant.Models;
 using ProductionAssistant.Services;
 
@@ -9,10 +10,11 @@ public sealed partial class OperationDispatcher
 {
     private static readonly DailyReportService SettingsNotifications = new();
 
-    private async Task<object> SaveSettingsConnectionAsync(
+    internal async Task<object> SaveSettingsConnectionAsync(
         JsonElement payload,
         bool refresh,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IDataProvider? dataProvider = null)
     {
         var settings = BusinessDatabaseSettingsStore.Load();
         var connection = TeableSettingsStore.Load();
@@ -20,17 +22,28 @@ public sealed partial class OperationDispatcher
         var newToken = ReadString(payload, "token").Trim();
         if (!string.IsNullOrWhiteSpace(serverUrl)) connection.ServerUrl = serverUrl;
         if (!string.IsNullOrWhiteSpace(newToken)) connection.Token = newToken;
-        // 新连接先验证全部已绑定字段，失败不覆盖当前可用凭据。
-        var store = new TeableBusinessStore(TeableQuerySettingsStore.Load(),
-            () => new TeableClient(connection.ServerUrl, connection.Token));
-        if (store.Sources.Count == 0) throw new InvalidOperationException("请先导入 Teable 生产数据库映射。");
-        foreach (var source in store.Sources) await store.GetSchemaAsync(source.Id, cancellationToken);
+
+        // L1 连接校验：仅检查地址、凭据与数据空间可读，严禁连坐任何表结构或字段映射。
+        var provider = dataProvider ?? AppServices.DataProviders.Get("teable");
+        var profile = new DataConnectionProfile(
+            DataConnectionStore.DefaultTeableConnectionId,
+            "Teable",
+            provider.ProviderType,
+            connection.ServerUrl,
+            connection.Token);
+        var testResult = await provider.TestConnectionAsync(profile, cancellationToken);
+        if (!testResult.Succeeded)
+            throw new InvalidOperationException(testResult.Message);
+
         TeableSettingsStore.Save(connection);
-        settings.CachedDataSources = store.Sources.ToList();
+        var mapping = TeableQuerySettingsStore.Load();
+        settings.CachedDataSources = mapping.Sources
+            .Select(source => new NotionDataSourceOption(source.Id, source.Name, source.Path))
+            .ToList();
         settings.DataSourcesCachedAtUtc = DateTime.UtcNow;
         BusinessDatabaseSettingsStore.Save(settings);
         settings.TeableConfigured = true;
-        return SettingsResult("Teable 连接及生产数据源已验证。", settings);
+        return SettingsResult(testResult.Message, settings);
     }
 
     private object SaveSettingsNotification(JsonElement payload)

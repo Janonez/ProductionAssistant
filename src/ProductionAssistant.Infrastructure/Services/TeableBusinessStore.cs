@@ -4,8 +4,27 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ProductionAssistant.Data;
 
 namespace ProductionAssistant.Services;
+
+/// <summary>Raised when a required field binding is missing, incompatible, or has drifted and needs user rebinding.</summary>
+public sealed class TeableBindingNeedsRebindException : InvalidOperationException
+{
+    public string SourceId { get; }
+    public string TableId { get; }
+    public BindingValidationResult Validation { get; }
+
+    public TeableBindingNeedsRebindException(string sourceId, string tableId, BindingValidationResult validation)
+        : base(validation.Issues.Count > 0
+            ? string.Join("；", validation.Issues.Select(issue => issue.Message))
+            : "Teable 字段绑定已失效，请重新绑定后再试。")
+    {
+        SourceId = sourceId;
+        TableId = tableId;
+        Validation = validation;
+    }
+}
 
 /// <summary>
 /// 原生 Teable 业务读写。沿用已有业务校验所使用的属性结构，不调用 Notion 网络或读取其凭据。
@@ -14,17 +33,24 @@ namespace ProductionAssistant.Services;
 public sealed class TeableBusinessStore
 {
     private static readonly SemaphoreSlim Writes = new(1);
-    private readonly TeableQuerySettings _mapping;
     private readonly Func<TeableClient> _client;
+    private readonly Action<TeableQuerySettings>? _saveMapping;
     private readonly string _journalDirectory;
     private readonly ConcurrentDictionary<string, string> _recordSources = new();
     private readonly ConcurrentDictionary<string, JsonObject> _snapshots = new();
+    private readonly ConcurrentDictionary<(string SourceId, string FieldId), HashSet<string>> _fieldNameAliases = new();
+    private TeableQuerySettings _mapping;
 
-    public TeableBusinessStore(TeableQuerySettings mapping, Func<TeableClient>? client = null, string? journalDirectory = null)
+    public TeableBusinessStore(
+        TeableQuerySettings mapping,
+        Func<TeableClient>? client = null,
+        string? journalDirectory = null,
+        Action<TeableQuerySettings>? saveMapping = null)
     {
         _mapping = mapping;
         _client = client ?? (() => { var settings = TeableSettingsStore.Load(); return new(settings.ServerUrl, settings.Token); });
         _journalDirectory = journalDirectory ?? Path.Combine(RuntimeEnvironment.DataDirectory, "teable-write-journal");
+        _saveMapping = saveMapping;
     }
 
     public IReadOnlyList<NotionDataSourceOption> Sources => _mapping.Sources.Select(source =>
@@ -32,60 +58,301 @@ public sealed class TeableBusinessStore
 
     private TeableQuerySource Source(string id) => _mapping.Sources.SingleOrDefault(source => Normalize(source.Id) == Normalize(id))
         ?? throw new InvalidOperationException("目标生产数据库尚未映射到 Teable。");
-    private static string Normalize(string id) => id.Replace("-", "", StringComparison.Ordinal);
-    private static TeableQueryField Field(TeableQuerySource source, string key) => source.Fields.SingleOrDefault(field =>
-        field.Name == key || Uri.UnescapeDataString(field.Id) == Uri.UnescapeDataString(key))
-        ?? throw new InvalidOperationException($"未映射的业务字段：{key}。");
 
-    private async Task<JsonArray> ValidateAsync(TeableClient client, TeableQuerySource source, CancellationToken cancellationToken)
+    private static string Normalize(string id) => id.Replace("-", "", StringComparison.Ordinal);
+
+    private TeableQueryField? TryFindField(TeableQuerySource source, string key)
     {
-        var fields = await client.ReadFieldsAsync(source.TableId, cancellationToken);
-        foreach (var field in source.Fields)
-        {
-            var actual = fields.SingleOrDefault(item => item?["id"]?.GetValue<string>() == field.TeableId);
-            if (actual?["type"]?.GetValue<string>() != field.TeableType || actual?["name"]?.GetValue<string>() != field.Name)
-                throw new InvalidOperationException("Teable 字段发生变化，请核对映射后再写入。");
-            if (field.Type == "relation")
-            {
-                var foreignId = actual?["options"]?["foreignTableId"]?.GetValue<string>();
-                var foreign = _mapping.Sources.SingleOrDefault(item => item.TableId == foreignId);
-                if (foreign is null || (!string.IsNullOrEmpty(field.RelationSourceId) && Normalize(foreign.Id) != Normalize(field.RelationSourceId)))
-                    throw new InvalidOperationException("Teable 关联目标发生变化，已停止读写。");
-            }
-        }
-        return fields;
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        var unescaped = Uri.UnescapeDataString(key);
+        return source.Fields.SingleOrDefault(field =>
+            field.Name == key ||
+            Uri.UnescapeDataString(field.Id) == unescaped ||
+            (!string.IsNullOrWhiteSpace(field.TeableId) && field.TeableId == key) ||
+            (_fieldNameAliases.TryGetValue((source.Id, field.Id), out var aliases) && aliases.Contains(key)));
     }
 
+    private TeableQueryField Field(TeableQuerySource source, string key) =>
+        TryFindField(source, key) ?? throw new InvalidOperationException($"未映射的业务字段：{key}。");
+
+    /// <summary>L2/L3 绑定校验：仅校验指定必需字段，按 fieldId 优先；改名静默刷新缓存，损坏仅返回 NeedsRebind。</summary>
+    public async Task<BindingValidationResult> ValidateBindingAsync(
+        string sourceId,
+        IEnumerable<string>? requiredFieldKeys = null,
+        CancellationToken cancellationToken = default)
+    {
+        var source = Source(sourceId);
+        using var client = _client();
+        var fields = await client.ReadFieldsAsync(source.TableId, cancellationToken);
+        return EvaluateBinding(source, fields, requiredFieldKeys);
+    }
+
+    private BindingValidationResult EvaluateBinding(
+        TeableQuerySource source,
+        JsonArray actualFields,
+        IEnumerable<string>? requiredFieldKeys)
+    {
+        var issues = new List<FieldBindingIssue>();
+        var refreshedDisplayNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        var resolvedFieldIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        var targetFields = ResolveTargetFields(source, requiredFieldKeys, issues);
+
+        var updatedFields = source.Fields.ToList();
+        var mappingChanged = false;
+
+        foreach (var field in targetFields)
+        {
+            var index = updatedFields.FindIndex(item => item.Id == field.Id);
+            if (!string.IsNullOrWhiteSpace(field.TeableId))
+            {
+                var actual = actualFields.FirstOrDefault(item => item?["id"]?.GetValue<string>() == field.TeableId);
+                if (actual is null)
+                {
+                    issues.Add(new(field.Id, field.TeableId, field.Name, "missing_field",
+                        $"表“{source.Name}”的原字段“{field.Name}”已不可用，请重新选择。"));
+                    continue;
+                }
+
+                var actualName = actual["name"]?.GetValue<string>() ?? field.Name;
+                var actualType = actual["type"]?.GetValue<string>() ?? string.Empty;
+                var actualCellValueType = actual["cellValueType"]?.GetValue<string>();
+                if (!IsTeableTypeCompatible(field.Type, field.TeableType, actualType, actualCellValueType))
+                {
+                    issues.Add(new(field.Id, field.TeableId, field.Name, "incompatible_type",
+                        $"表“{source.Name}”的字段“{actualName}”类型已变更为 {actualType}，与原映射不兼容，请重新选择。"));
+                    continue;
+                }
+
+                if (field.Type == "relation")
+                {
+                    var foreignId = actual["options"]?["foreignTableId"]?.GetValue<string>();
+                    var foreign = _mapping.Sources.SingleOrDefault(item => item.TableId == foreignId);
+                    if (foreign is null || (!string.IsNullOrEmpty(field.RelationSourceId) && Normalize(foreign.Id) != Normalize(field.RelationSourceId)))
+                    {
+                        issues.Add(new(field.Id, field.TeableId, field.Name, "relation_drift",
+                            $"表“{source.Name}”的关联字段“{actualName}”目标表已变化，请重新选择。"));
+                        continue;
+                    }
+                }
+
+                if (!string.Equals(actualName, field.Name, StringComparison.Ordinal))
+                {
+                    RecordAlias(source.Id, field.Id, field.Name);
+                    refreshedDisplayNames[field.TeableId] = actualName;
+                    if (index >= 0)
+                    {
+                        updatedFields[index] = field with { Name = actualName };
+                        mappingChanged = true;
+                    }
+                }
+            }
+            else
+            {
+                // 兼容历史仅含 fieldName 的配置：唯一命中则懒迁移补全 TeableId，否则平滑标为 NeedsRebind。
+                var nameMatches = actualFields
+                    .Where(item => string.Equals(item?["name"]?.GetValue<string>(), field.Name, StringComparison.Ordinal))
+                    .ToArray();
+                if (nameMatches.Length == 0)
+                {
+                    issues.Add(new(field.Id, string.Empty, field.Name, "missing_field",
+                        $"表“{source.Name}”的原字段“{field.Name}”已不可用，请重新选择。"));
+                    continue;
+                }
+                if (nameMatches.Length > 1)
+                {
+                    issues.Add(new(field.Id, string.Empty, field.Name, "ambiguous_name",
+                        $"表“{source.Name}”中存在多个名为“{field.Name}”的字段，请重新选择。"));
+                    continue;
+                }
+
+                var actual = nameMatches[0]!;
+                var actualId = actual["id"]?.GetValue<string>() ?? string.Empty;
+                var actualType = actual["type"]?.GetValue<string>() ?? string.Empty;
+                var actualCellValueType = actual["cellValueType"]?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(actualId) ||
+                    !IsTeableTypeCompatible(field.Type, field.TeableType, actualType, actualCellValueType))
+                {
+                    issues.Add(new(field.Id, actualId, field.Name, "incompatible_type",
+                        $"表“{source.Name}”的字段“{field.Name}”类型不兼容，请重新选择。"));
+                    continue;
+                }
+
+                if (field.Type == "relation")
+                {
+                    var foreignId = actual["options"]?["foreignTableId"]?.GetValue<string>();
+                    var foreign = _mapping.Sources.SingleOrDefault(item => item.TableId == foreignId);
+                    if (foreign is null || (!string.IsNullOrEmpty(field.RelationSourceId) && Normalize(foreign.Id) != Normalize(field.RelationSourceId)))
+                    {
+                        issues.Add(new(field.Id, actualId, field.Name, "relation_drift",
+                            $"表“{source.Name}”的关联字段“{field.Name}”目标表已变化，请重新选择。"));
+                        continue;
+                    }
+                }
+
+                resolvedFieldIds[field.Id] = actualId;
+                if (index >= 0)
+                {
+                    updatedFields[index] = field with
+                    {
+                        TeableId = actualId,
+                        TeableType = string.IsNullOrWhiteSpace(field.TeableType) ? actualType : field.TeableType
+                    };
+                    mappingChanged = true;
+                }
+            }
+        }
+
+        if (mappingChanged)
+            PersistUpdatedSource(source with { Fields = updatedFields });
+
+        var status = issues.Count == 0 ? BindingHealthStatus.Valid : BindingHealthStatus.NeedsRebind;
+        return new(status, issues, refreshedDisplayNames, resolvedFieldIds);
+    }
+
+    private List<TeableQueryField> ResolveTargetFields(
+        TeableQuerySource source,
+        IEnumerable<string>? requiredFieldKeys,
+        List<FieldBindingIssue> issues)
+    {
+        if (requiredFieldKeys is null)
+            return source.Fields.ToList();
+
+        var selected = new List<TeableQueryField>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var rawKey in requiredFieldKeys)
+        {
+            if (string.IsNullOrWhiteSpace(rawKey)) continue;
+            var field = TryFindField(source, rawKey);
+            if (field is null)
+            {
+                issues.Add(new(rawKey, string.Empty, rawKey, "missing_field",
+                    $"表“{source.Name}”缺少必需字段“{rawKey}”，请重新选择。"));
+                continue;
+            }
+            if (seen.Add(field.Id))
+                selected.Add(field);
+        }
+        return selected;
+    }
+
+    private void RecordAlias(string sourceId, string fieldId, string previousName)
+    {
+        if (string.IsNullOrWhiteSpace(previousName)) return;
+        var set = _fieldNameAliases.GetOrAdd((sourceId, fieldId), _ => new HashSet<string>(StringComparer.Ordinal));
+        lock (set) set.Add(previousName);
+    }
+
+    private void PersistUpdatedSource(TeableQuerySource updatedSource)
+    {
+        var sources = _mapping.Sources
+            .Select(item => Normalize(item.Id) == Normalize(updatedSource.Id) ? updatedSource : item)
+            .ToArray();
+        _mapping = _mapping with { Sources = sources };
+        _saveMapping?.Invoke(_mapping);
+    }
+
+    internal static bool IsTeableTypeCompatible(string logicalType, string expectedTeableType, string actualTeableType, string? actualCellValueType)
+    {
+        if (string.IsNullOrWhiteSpace(actualTeableType)) return false;
+        if (!string.IsNullOrWhiteSpace(expectedTeableType) && string.Equals(expectedTeableType, actualTeableType, StringComparison.Ordinal))
+            return true;
+
+        return logicalType switch
+        {
+            "title" or "rich_text" => actualTeableType is "singleLineText" or "longText",
+            "number" => actualTeableType is "number" or "rating" or "autoNumber" ||
+                        (actualTeableType is "formula" or "rollup" && string.Equals(actualCellValueType, "number", StringComparison.OrdinalIgnoreCase)),
+            "date" => actualTeableType is "date" or "createdTime" or "lastModifiedTime" ||
+                      (actualTeableType is "formula" or "rollup" && string.Equals(actualCellValueType, "dateTime", StringComparison.OrdinalIgnoreCase)),
+            "checkbox" => actualTeableType == "checkbox",
+            "select" or "status" => actualTeableType == "singleSelect",
+            "relation" => actualTeableType == "link",
+            "url" or "email" or "phone_number" => actualTeableType is "singleLineText" or "longText",
+            "formula" or "rollup" => actualTeableType is "formula" or "rollup",
+            _ => false
+        };
+    }
+
+    private async Task<(TeableQuerySource Source, JsonArray Schema)> ValidateRequiredAsync(
+        TeableClient client,
+        string sourceId,
+        IEnumerable<string> requiredFieldKeys,
+        CancellationToken cancellationToken)
+    {
+        var source = Source(sourceId);
+        var fields = await client.ReadFieldsAsync(source.TableId, cancellationToken);
+        var result = EvaluateBinding(source, fields, requiredFieldKeys);
+        if (result.Status == BindingHealthStatus.NeedsRebind)
+            throw new TeableBindingNeedsRebindException(source.Id, source.TableId, result);
+        return (Source(sourceId), fields);
+    }
+
+    /// <summary>纯只读元数据拉取：按实时字段目录返回并静默刷新缓存显示名，绝不抛写入映射异常。</summary>
     public async Task<NotionSchemaResult> GetSchemaAsync(string sourceId, CancellationToken cancellationToken = default)
     {
         var source = Source(sourceId);
         using var client = _client();
-        var fields = await ValidateAsync(client, source, cancellationToken);
-        return new(true, "", source.Fields.Select(field =>
+        var actualFields = await client.ReadFieldsAsync(source.TableId, cancellationToken);
+        EvaluateBinding(source, actualFields, requiredFieldKeys: null);
+        source = Source(sourceId);
+
+        var properties = new List<NotionPropertyOption>(actualFields.Count);
+        var coveredTeableIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in source.Fields)
         {
-            var actual = fields.Single(item => item?["id"]?.GetValue<string>() == field.TeableId)!;
+            if (string.IsNullOrWhiteSpace(field.TeableId)) continue;
+            var actual = actualFields.FirstOrDefault(item => item?["id"]?.GetValue<string>() == field.TeableId);
+            if (actual is null) continue;
+            coveredTeableIds.Add(field.TeableId);
+            var actualName = actual["name"]?.GetValue<string>() ?? field.Name;
             var foreignId = actual["options"]?["foreignTableId"]?.GetValue<string>();
             var relationId = _mapping.Sources.SingleOrDefault(item => item.TableId == foreignId)?.Id ?? "";
-            return new NotionPropertyOption(field.Name, field.Type, relationId, field.Id);
-        }).ToArray());
+            properties.Add(new NotionPropertyOption(actualName, field.Type, relationId, field.Id));
+        }
+
+        // 暴露新增且尚未映射的字段，供只读查看，不阻断已有映射。
+        foreach (var actual in actualFields)
+        {
+            var actualId = actual?["id"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(actualId) || coveredTeableIds.Contains(actualId)) continue;
+            var actualName = actual?["name"]?.GetValue<string>() ?? actualId;
+            var rawType = actual?["type"]?.GetValue<string>() ?? string.Empty;
+            var normalizedType = TeableDataProvider.NormalizeFieldType(rawType);
+            var foreignId = actual?["options"]?["foreignTableId"]?.GetValue<string>();
+            var relationId = _mapping.Sources.SingleOrDefault(item => item.TableId == foreignId)?.Id ?? "";
+            properties.Add(new NotionPropertyOption(actualName, normalizedType, relationId, actualId));
+        }
+
+        return new(true, "", properties.ToArray());
     }
 
     public async Task<List<JsonElement>> QueryAsync(string sourceId, object? filter, CancellationToken cancellationToken = default)
     {
         var source = Source(sourceId);
         var rule = filter is null ? null : JsonSerializer.SerializeToNode(filter);
-        if (rule is not null) ValidateFilter(source, rule);
+        var requiredKeys = new List<string>();
+        if (rule is not null) ValidateFilter(source, rule, requiredKeys);
         using var client = _client();
-        var schema = await ValidateAsync(client, source, cancellationToken);
-        var native = await ReadAllAsync(client, source, schema, cancellationToken);
-        return native.Select(record => ToPage(source, record)).Where(page => rule is null || Matches(source, page, rule))
+        var (resolvedSource, schema) = await ValidateRequiredAsync(client, sourceId, requiredKeys, cancellationToken);
+        // 同步刷新表中其余健康字段的显示名/懒迁移 ID，但不因未涉及字段缺失而阻断本次查询。
+        EvaluateBinding(resolvedSource, schema, requiredFieldKeys: null);
+        resolvedSource = Source(sourceId);
+        var native = await ReadAllAsync(client, resolvedSource, schema, cancellationToken);
+        return native.Select(record => ToPage(resolvedSource, record, schema)).Where(page => rule is null || Matches(resolvedSource, page, rule))
             .Select(page => JsonSerializer.SerializeToElement(page)).ToList();
     }
 
     private async Task<List<JsonObject>> ReadAllAsync(TeableClient client, TeableQuerySource source, JsonArray schema, CancellationToken cancellationToken)
     {
-        var projection = source.Fields.Select(field => field.TeableId).Concat(source.Fields.Select(field => field.EndFieldId)
-            .OfType<string>().Where(id => schema.Any(field => field?["id"]?.GetValue<string>() == id))).ToArray();
+        var existingIds = schema.Select(field => field?["id"]?.GetValue<string>()).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var projection = source.Fields
+            .Select(field => field.TeableId)
+            .Concat(source.Fields.Select(field => field.EndFieldId).OfType<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id) && existingIds.Contains(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (projection.Length == 0)
+            projection = existingIds.ToArray();
         var records = new List<JsonObject>();
         var ids = new HashSet<string>();
         // ponytail: 当前库不超过千条；到十万条停止，增长后改服务端过滤，不能返回截断统计。
@@ -107,12 +374,15 @@ public sealed class TeableBusinessStore
         }
     }
 
-    private static JsonObject ToPage(TeableQuerySource source, JsonObject record)
+    private static JsonObject ToPage(TeableQuerySource source, JsonObject record, JsonArray schema)
     {
         var cells = record["fields"]?.AsObject() ?? throw new InvalidOperationException("Teable 记录缺少字段。");
+        var existingIds = schema.Select(field => field?["id"]?.GetValue<string>()).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var properties = new JsonObject();
         foreach (var field in source.Fields)
         {
+            if (string.IsNullOrWhiteSpace(field.TeableId) || !existingIds.Contains(field.TeableId))
+                continue;
             var value = cells[field.TeableId];
             JsonNode? propertyValue = field.Type switch
             {
@@ -137,19 +407,22 @@ public sealed class TeableBusinessStore
             : value is JsonValue boolean && boolean.TryGetValue<bool>(out _) ? "boolean" : "string";
         return new JsonObject { ["type"] = type, [type] = value?.DeepClone() };
     }
+
     private static string LocalDate(JsonNode value) => DateTimeOffset.Parse(value.GetValue<string>(), CultureInfo.InvariantCulture,
         DateTimeStyles.AssumeUniversal).ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-ddTHH:mm:ss.fffffffzzz", CultureInfo.InvariantCulture);
 
-    private static void ValidateFilter(TeableQuerySource source, JsonNode rule)
+    private void ValidateFilter(TeableQuerySource source, JsonNode rule, ICollection<string> referencedKeys)
     {
         foreach (var group in new[] { "and", "or" })
             if (rule[group] is JsonArray children)
             {
                 if (rule.AsObject().Count != 1 || children.Count == 0) throw new InvalidOperationException("业务筛选组合无效。");
-                foreach (var child in children) ValidateFilter(source, child ?? throw new InvalidOperationException("业务筛选为空。"));
+                foreach (var child in children) ValidateFilter(source, child ?? throw new InvalidOperationException("业务筛选为空。"), referencedKeys);
                 return;
             }
-        var field = Field(source, rule["property"]?.GetValue<string>() ?? throw new InvalidOperationException("业务筛选缺少字段。"));
+        var propertyKey = rule["property"]?.GetValue<string>() ?? throw new InvalidOperationException("业务筛选缺少字段。");
+        var field = Field(source, propertyKey);
+        referencedKeys.Add(field.Id);
         var condition = rule.AsObject().Single(pair => pair.Key != "property");
         var operation = condition.Value!.AsObject().Single();
         if (condition.Key != field.Type || condition.Key is not ("title" or "rich_text" or "date" or "select" or "status" or "number") ||
@@ -157,14 +430,14 @@ public sealed class TeableBusinessStore
             throw new InvalidOperationException("该业务筛选尚不支持，已停止查询。");
     }
 
-    private static bool Matches(TeableQuerySource source, JsonObject page, JsonNode rule)
+    private bool Matches(TeableQuerySource source, JsonObject page, JsonNode rule)
     {
         if (rule["and"] is JsonArray and) return and.All(child => Matches(source, page, child!));
         if (rule["or"] is JsonArray or) return or.Any(child => Matches(source, page, child!));
         var field = Field(source, rule["property"]!.GetValue<string>());
         var condition = rule.AsObject().Single(pair => pair.Key != "property");
         var op = condition.Value!.AsObject().Single();
-        var value = page["properties"]![field.Name]![condition.Key];
+        var value = page["properties"]![field.Name]?[condition.Key];
         if (op.Key == "is_empty") return value is null || value is JsonArray array && array.Count == 0;
         if (op.Key == "is_not_empty") return value is not null && !(value is JsonArray array && array.Count == 0);
         if (value is null) return false;
@@ -196,9 +469,13 @@ public sealed class TeableBusinessStore
         await Writes.WaitAsync(cancellationToken);
         try
         {
-            var source = Source(sourceId);
+            var initialSource = Source(sourceId);
+            var requiredKeys = new List<string>(properties.Keys);
+            var dateField = initialSource.Fields.FirstOrDefault(field => field.Type == "date");
+            if (dateField is not null) requiredKeys.Add(dateField.Id);
+
             using var client = _client();
-            var schema = await ValidateAsync(client, source, cancellationToken);
+            var (source, schema) = await ValidateRequiredAsync(client, sourceId, requiredKeys, cancellationToken);
             var fields = ToFields(source, properties, schema);
             var date = source.Fields.FirstOrDefault(field => field.Type == "date" && fields.ContainsKey(field.TeableId));
             if (date is null || fields[date.TeableId] is null) throw new InvalidOperationException("新增业务记录必须包含业务日期。");
@@ -219,7 +496,7 @@ public sealed class TeableBusinessStore
             var id = response["records"]?[0]?["id"]?.GetValue<string>()
                 ?? throw new InvalidOperationException("新增响应缺少 ID，请核对表内记录，不要重试。");
             await VerifyWriteAsync(client, source, id, fields, cancellationToken);
-            _snapshots[id] = await client.ReadRecordFieldsAsync(source.TableId, id, schema.Select(field => field!["id"]!.GetValue<string>()), cancellationToken);
+            _snapshots[id] = await client.ReadRecordFieldsAsync(source.TableId, id, ValidTeableFieldIds(schema), cancellationToken);
             entry["pending"] = false;
             entry["recordId"] = id;
             entry["completedAt"] = DateTimeOffset.UtcNow.ToString("o");
@@ -237,9 +514,8 @@ public sealed class TeableBusinessStore
         {
             if (sourceId is null && !_recordSources.TryGetValue(recordId, out sourceId))
                 throw new InvalidOperationException("更新目标未经当前查询确认，请重新检查后写入。");
-            var source = Source(sourceId!);
             using var client = _client();
-            var schema = await ValidateAsync(client, source, cancellationToken);
+            var (source, schema) = await ValidateRequiredAsync(client, sourceId!, properties.Keys, cancellationToken);
             var fields = ToFields(source, properties, schema);
             if (!_snapshots.TryGetValue(recordId, out var snapshot))
                 throw new InvalidOperationException("更新缺少检查快照，请重新检查后写入。");
@@ -253,12 +529,15 @@ public sealed class TeableBusinessStore
             await client.UpdateRecordAsync(source.TableId, recordId, fields, cancellationToken);
             await VerifyWriteAsync(client, source, recordId, fields, cancellationToken);
             // 保留最新快照，避免同一次焊接层级操作的后续更新错误使用旧值。
-            _snapshots[recordId] = await client.ReadRecordFieldsAsync(source.TableId, recordId, schema.Select(field => field!["id"]!.GetValue<string>()), cancellationToken);
+            _snapshots[recordId] = await client.ReadRecordFieldsAsync(source.TableId, recordId, ValidTeableFieldIds(schema), cancellationToken);
         }
         finally { Writes.Release(); }
     }
 
-    private static JsonObject ToFields(TeableQuerySource source, Dictionary<string, object> properties, JsonArray schema)
+    private static IEnumerable<string> ValidTeableFieldIds(JsonArray schema) =>
+        schema.Select(field => field?["id"]?.GetValue<string>()).OfType<string>();
+
+    private JsonObject ToFields(TeableQuerySource source, Dictionary<string, object> properties, JsonArray schema)
     {
         var result = new JsonObject();
         foreach (var property in properties)
