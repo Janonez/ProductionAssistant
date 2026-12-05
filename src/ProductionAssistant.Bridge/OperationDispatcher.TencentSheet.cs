@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ProductionAssistant.Automation;
+using ProductionAssistant.Data;
 using ProductionAssistant.Services;
 
 namespace ProductionAssistant;
@@ -174,16 +175,237 @@ public sealed partial class OperationDispatcher
         return new { acknowledged = true };
     }
 
-    private object GroupSubmissionConfiguration(JsonElement payload, bool save)
+    private readonly object _groupSubmissionCatalogLock = new();
+    private (string CacheKey, DateTimeOffset CachedAtUtc, GroupSubmissionCatalogContext Context)? _groupSubmissionCatalogCache;
+
+    internal void InvalidateGroupSubmissionCatalogCache()
     {
+        lock (_groupSubmissionCatalogLock)
+        {
+            _groupSubmissionCatalogCache = null;
+        }
+    }
+
+    internal async Task<object> GroupSubmissionConfigurationAsync(
+        JsonElement payload,
+        bool save,
+        CancellationToken cancellationToken,
+        DataProviderRegistry? providers = null)
+    {
+        var isNonSourceMutatingSave = save &&
+            payload.ValueKind == JsonValueKind.Object &&
+            !payload.TryGetProperty("business", out _) &&
+            !payload.TryGetProperty("businesses", out _);
+        var catalog = await ResolveGroupSubmissionCatalogAsync(isNonSourceMutatingSave, cancellationToken, providers);
         var id = ReadString(payload, "documentId");
         var job = string.IsNullOrEmpty(id) ? null : TencentSheetTaskHandler.Load().OfType<JsonObject>()
             .FirstOrDefault(item => (string?)item["id"] == id);
         var document = job is null ? null : new GroupSubmissionDocument(id, (int?)job["configRevision"] ?? 0);
-        var sources = TeableQuerySettingsStore.Load().Sources.SelectMany(source => source.Fields.Select(field =>
-            new GroupSubmissionSource($"{source.Id}/{field.Id}", $"{source.Name} · {field.Name}", source.Id, field.Id))).ToArray();
         var store = new GroupSubmissionConfigurationStore(Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionConfigurationStore.FileName), _host.Mark);
-        return save ? store.Save(payload, document, sources) : store.Read(document, sources);
+        return save ? store.Save(payload, document, catalog) : store.Read(document, catalog);
+    }
+
+    private async Task<GroupSubmissionCatalogContext> ResolveGroupSubmissionCatalogAsync(
+        bool allowCache,
+        CancellationToken cancellationToken,
+        DataProviderRegistry? providers)
+    {
+        var resolvedProviders = providers ?? AppServices.DataProviders;
+        var connections = AppServices.CreateDataConnectionStore();
+        var hasProfile = connections.TryGetRuntimeProfile(DataConnectionStore.DefaultTeableConnectionId, out var profile) &&
+                         profile is not null &&
+                         !string.IsNullOrWhiteSpace(profile.Endpoint) &&
+                         (!string.Equals(profile.ProviderType, "teable", StringComparison.OrdinalIgnoreCase) ||
+                          !string.IsNullOrWhiteSpace(profile.Secret));
+
+        if (!hasProfile)
+        {
+            var legacy = LoadLegacyQuerySettingsSafely();
+            if (legacy?.Sources is { Count: > 0 } legacySources)
+            {
+                var fallbackSources = legacySources.SelectMany(source => source.Fields.Select(field =>
+                    new GroupSubmissionSource(
+                        Value: $"{source.Id}/{field.Id}",
+                        Label: $"{source.Name} · {field.Name}",
+                        SourceId: source.Id,
+                        FieldId: field.Id,
+                        TableName: source.Name,
+                        FieldName: field.Name,
+                        FieldType: field.Type,
+                        Aggregation: BusinessDataAggregations.Sum))).ToArray();
+                var fallbackTables = legacySources
+                    .Where(source => source.Fields.Count > 0)
+                    .Select(source => new GroupSubmissionCatalogTable(
+                        TableId: source.Id,
+                        TableName: source.Name,
+                        NamespaceId: string.Empty,
+                        NamespaceName: string.Empty,
+                        Fields: source.Fields.Select(field => new GroupSubmissionCatalogField(
+                            field.Id,
+                            field.Name,
+                            field.Type,
+                            IsNumeric: true,
+                            IsDate: false)).ToArray(),
+                        DateFields: [],
+                        Views: (source.Views ?? []).Select(v => new GroupSubmissionCatalogView(v.Id, v.Name)).ToArray()))
+                    .ToArray();
+                return new GroupSubmissionCatalogContext(
+                    fallbackSources,
+                    CatalogStatus: "ready",
+                    LegacyMapping: legacy,
+                    CatalogTables: fallbackTables);
+            }
+
+            return new GroupSubmissionCatalogContext(
+                [],
+                CatalogStatus: "unconfigured",
+                CatalogError: null,
+                ConnectionName: profile?.DisplayName);
+        }
+
+        var cacheKey = $"{profile!.ConnectionId}\0{profile.ProviderType}\0{profile.Endpoint}";
+        if (providers is null && allowCache)
+        {
+            lock (_groupSubmissionCatalogLock)
+            {
+                if (_groupSubmissionCatalogCache is { } cached &&
+                    string.Equals(cached.CacheKey, cacheKey, StringComparison.Ordinal) &&
+                    DateTimeOffset.UtcNow - cached.CachedAtUtc < TimeSpan.FromSeconds(60))
+                {
+                    return cached.Context;
+                }
+            }
+        }
+
+        var provider = resolvedProviders.Get(profile.ProviderType);
+        DataCatalog catalog;
+        try
+        {
+            catalog = await provider.GetCatalogAsync(profile, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var sanitized = TeableDataProvider.SanitizeError(ex.Message, profile.Secret);
+            return new GroupSubmissionCatalogContext(
+                [],
+                CatalogStatus: "error",
+                CatalogError: sanitized,
+                ConnectionName: profile.DisplayName);
+        }
+
+        var visibility = AppServices.CreateDataTableVisibilityStore().ReconcileWithCatalog(catalog);
+        var visibleSet = visibility.VisibleTableIds.ToHashSet(StringComparer.Ordinal);
+        var sources = new List<GroupSubmissionSource>();
+        var catalogTables = new List<GroupSubmissionCatalogTable>();
+
+        foreach (var ns in catalog.Namespaces)
+        {
+            foreach (var table in ns.Tables)
+            {
+                if (!visibleSet.Contains(table.TableId))
+                    continue;
+
+                var dateField = PickPreferredDateField(table);
+                var numericFields = table.Fields
+                    .Where(field => field.IsNumeric && !string.Equals(field.RawType, "autoNumber", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                if (numericFields.Length == 0)
+                    continue;
+
+                var dateFields = table.Fields
+                    .Where(field => field.IsDate)
+                    .OrderByDescending(field => string.Equals(field.RawType, "date", StringComparison.OrdinalIgnoreCase))
+                    .Select(field => new GroupSubmissionCatalogField(
+                        field.FieldId,
+                        field.DisplayName,
+                        field.NormalizedType,
+                        field.IsNumeric,
+                        field.IsDate))
+                    .ToArray();
+
+                var selectableFields = numericFields
+                    .Select(field => new GroupSubmissionCatalogField(
+                        field.FieldId,
+                        field.DisplayName,
+                        field.NormalizedType,
+                        field.IsNumeric,
+                        field.IsDate))
+                    .ToArray();
+
+                var views = table.Views
+                    .Select(view => new GroupSubmissionCatalogView(view.ViewId, view.DisplayName))
+                    .ToArray();
+
+                catalogTables.Add(new GroupSubmissionCatalogTable(
+                    TableId: table.TableId,
+                    TableName: table.DisplayName,
+                    NamespaceId: ns.NamespaceId,
+                    NamespaceName: ns.DisplayName,
+                    Fields: selectableFields,
+                    DateFields: dateFields,
+                    Views: views));
+
+                foreach (var field in numericFields)
+                {
+                    sources.Add(new GroupSubmissionSource(
+                        Value: $"{table.TableId}/{field.FieldId}",
+                        Label: $"{table.DisplayName} · {field.DisplayName}",
+                        SourceId: table.TableId,
+                        FieldId: field.FieldId,
+                        ConnectionId: catalog.ConnectionId,
+                        ProviderType: catalog.ProviderType,
+                        NamespaceId: ns.NamespaceId,
+                        NamespaceName: ns.DisplayName,
+                        TableName: table.DisplayName,
+                        FieldName: field.DisplayName,
+                        DateFieldId: dateField?.FieldId,
+                        DateFieldName: dateField?.DisplayName,
+                        FieldType: field.NormalizedType,
+                        Aggregation: BusinessDataAggregations.Sum));
+                }
+            }
+        }
+
+        // 将含日期列的业务表排在前面，同时保持各自空间内的原始顺序
+        var orderedCatalogTables = catalogTables
+            .OrderByDescending(t => t.DateFields.Count > 0)
+            .ToArray();
+
+        var context = new GroupSubmissionCatalogContext(
+            Sources: sources,
+            CatalogStatus: "ready",
+            CatalogError: null,
+            ConnectionName: profile.DisplayName,
+            LiveCatalog: catalog,
+            VisibleTableIds: visibleSet,
+            LegacyMapping: LoadLegacyQuerySettingsSafely(),
+            CatalogTables: orderedCatalogTables);
+
+        if (providers is null)
+        {
+            lock (_groupSubmissionCatalogLock)
+            {
+                _groupSubmissionCatalogCache = (cacheKey, DateTimeOffset.UtcNow, context);
+            }
+        }
+
+        return context;
+    }
+
+    private static TeableQuerySettings? LoadLegacyQuerySettingsSafely()
+    {
+        try
+        {
+            return TeableQuerySettingsStore.Load();
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static async Task<JsonElement> TencentPositionAsync(string operation, JsonElement payload, CancellationToken cancellationToken)

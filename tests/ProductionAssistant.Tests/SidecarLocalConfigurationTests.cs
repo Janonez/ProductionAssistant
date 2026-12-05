@@ -21,8 +21,11 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         "tencentSheet.create", "tencentSheet.save",
         "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration",
         "tencentSheet.getConnectionSummary", "tencentSheet.importConnectionSummaries",
-        "notionFill.runs", "settings.open", "automation.list", "daily.list", "daily.get", "daily.runs", "report.getState",
-        "settings.saveNotification", "settings.saveNotificationRules", "daily.create", "daily.saveTemplate",
+        "notionFill.runs", "settings.open", "settings.saveConnection", "settings.refreshDataSources", "automation.list", "daily.list", "daily.get", "daily.runs", "report.getState",
+        "settings.saveNotification", "settings.saveNotificationRules",
+        "data.listConnections", "data.testConnection", "data.getCatalog",
+        "data.saveVisibleTables", "data.queryTable", "data.quickLookup", "data.openConnection",
+        "daily.create", "daily.saveTemplate",
         "tencentSheet.sessionStatus", "tencentSheet.sessionOpen", "tencentSheet.sessionVerify", "tencentSheet.sessionClose",
         "tencentSheet.sessionClear", "tencentSheet.sessionLoginBegin", "tencentSheet.sessionLoginStatus", "tencentSheet.sessionLoginRefresh", "tencentSheet.sessionLoginCancel",
         "tencentSheet.sessionLoginConsent", "tencentSheet.sessionLoginAgreement",
@@ -38,7 +41,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         "plan.audit", "plan.export", "plan.openOutput", "plan.pickFolder", "plan.repair",
         "production.saveBindings", "production.write",
         "report.authenticate", "report.run", "report.saveConfig",
-        "settings.refreshDataSources", "settings.saveConnection", "settings.testNotification",
+        "settings.testNotification",
         "tencentSheet.addField", "tencentSheet.backgroundTest", "tencentSheet.deleteField", "tencentSheet.fetch",
         "tencentSheet.inspect", "tencentSheet.recognize", "tencentSheet.teach", "tencentSheet.updateField", "tencentSheet.write",
         "tencentSite.captureCell", "tencentSite.open", "tencentSite.pick", "tencentSite.save", "tencentSite.test", "tencentSite.testSheet",
@@ -190,6 +193,55 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         Assert.Empty(ExpectedAllowedOperations.Intersect(ExpectedUnmigratedOperations));
         Assert.True(PrototypeBridgeProtocol.AllowedOperations.SetEquals(ExpectedAllowedOperations.Concat(ExpectedUnmigratedOperations)));
         Assert.All(RetiredLoginOperations, operation => Assert.DoesNotContain(operation, PrototypeBridgeProtocol.AllowedOperations));
+    }
+
+    [Fact]
+    public async Task Data_connections_and_visible_tables_roundtrip_across_sidecar_restart()
+    {
+        TeableSettingsStore.Save(new TeableSettings { ServerUrl = "https://teable.test", Token = "sidecar-secret-token" });
+
+        await using (var first = await SidecarSession.StartAsync(_folder))
+        {
+            var connections = await first.SendAsync("data.listConnections");
+            AssertSuccess(connections);
+            var conn = Assert.Single(connections.GetProperty("data").GetProperty("connections").EnumerateArray());
+            Assert.Equal("teable-default", conn.GetProperty("connectionId").GetString());
+            Assert.True(conn.GetProperty("configured").GetBoolean());
+            Assert.DoesNotContain("sidecar-secret-token", connections.GetRawText());
+
+            var savedSelected = await first.SendAsync("data.saveVisibleTables", new
+            {
+                connectionId = "teable-default",
+                mode = "selected",
+                tables = new[]
+                {
+                    new { tableId = "tblMat", tableName = "原材料入库记录", namespaceId = "bseMain", namespaceName = "生产管理" },
+                    new { tableId = "tblWeld", tableName = "焊接产量记录", namespaceId = "bseMain", namespaceName = "生产管理" }
+                }
+            });
+            AssertSuccess(savedSelected);
+            Assert.Equal("selected", savedSelected.GetProperty("data").GetProperty("mode").GetString());
+            Assert.Equal(2, savedSelected.GetProperty("data").GetProperty("visibleTableIds").GetArrayLength());
+        }
+
+        await using (var restarted = await SidecarSession.StartAsync(_folder))
+        {
+            var store = new DataTableVisibilityStore();
+            var restored = store.GetForConnection("teable-default");
+            Assert.Equal("selected", restored.Mode);
+            Assert.Equal(["tblMat", "tblWeld"], restored.VisibleTables.Select(t => t.TableId).ToArray());
+
+            var savedAll = await restarted.SendAsync("data.saveVisibleTables", new
+            {
+                connectionId = "teable-default",
+                mode = "all",
+                tables = Array.Empty<object>()
+            });
+            AssertSuccess(savedAll);
+            Assert.Equal("all", savedAll.GetProperty("data").GetProperty("mode").GetString());
+        }
+
+        Assert.Equal("all", new DataTableVisibilityStore().GetForConnection("teable-default").Mode);
     }
 
     [Fact]

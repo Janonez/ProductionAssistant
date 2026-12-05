@@ -11,6 +11,7 @@ beforeEach(() => {
   vi.resetModules()
   vi.stubEnv('DEV', true)
   Reflect.deleteProperty(window, 'chrome')
+  localStorage.clear()
 })
 
 afterEach(() => {
@@ -24,7 +25,7 @@ afterEach(() => {
 })
 
 describe('browser mock transport', () => {
-  it('opens the database route and queries mock records without a desktop host', async () => {
+  it('opens the database route and runs quick lookup with mock records without a desktop host', async () => {
     const mock = await import('../bridge/mock')
     const invoked = vi.spyOn(mock, 'invoke')
     history.replaceState({}, '', '?route=database-viewer&loadId=browser-preview')
@@ -34,31 +35,30 @@ describe('browser mock transport', () => {
     const { App } = await import('./App')
     await act(async () => { root!.render(<App />) })
     await settleModuleImports()
+
     await vi.waitFor(() => {
-      expect(container!.textContent).toContain('MOCK_BROWSER_PREVIEW_1_2')
+      expect(container!.textContent).toContain('数据查询')
+      expect(container!.textContent).toContain('已接入 1 张表')
     })
-    expect(invoked.mock.calls.map(([operation]) => operation)).toEqual(['settings.open', 'production.getBindings', 'weld.getState', 'database.getState', 'report.getState', 'automation.list'])
-    const databaseCalls = () => invoked.mock.calls.filter(([operation]) => operation.startsWith('database.'))
-    expect(container.querySelector('tbody')).toBeNull()
-    expect(container.querySelector<HTMLButtonElement>('.database-query-actions button')!.disabled).toBe(true)
-    await act(async () => { container!.querySelector<HTMLButtonElement>('.picker-trigger')!.click() })
-    const option = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(button => button.textContent === 'Mock table')!
-    await act(async () => { option.click() })
-    await vi.waitFor(() => {
-      expect(container!.querySelectorAll('.picker-trigger')[1]?.textContent).toContain('Mock view')
-      expect(container!.querySelector<HTMLButtonElement>('.database-query-actions button')!.disabled).toBe(false)
+
+    const keywordInput = container.querySelector<HTMLInputElement>('input[aria-label="查询关键词"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(keywordInput, 'MOCK')
+      keywordInput.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    expect(databaseCalls()[1]).toEqual(['database.getSchema', { sourceId: 'mock-source' }])
-    expect(container.querySelector('tbody')).toBeNull()
-    await act(async () => { container!.querySelector<HTMLButtonElement>('.database-query-actions button')!.click() })
+
+    const searchBtn = [...container.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(b => b.textContent?.includes('查询'))!
+    await act(async () => { searchBtn.click() })
+
     await vi.waitFor(() => {
-      expect(container!.querySelectorAll('tbody tr')).toHaveLength(2)
       expect(container!.textContent).toContain('MOCK_ROW_ALPHA_1_2')
       expect(container!.textContent).toContain('MOCK_ROW_BETA_1_2')
     })
-    expect(databaseCalls()[2]).toEqual(['database.inspect', expect.objectContaining({ sourceId: 'mock-source', datasetId: 'mock-view', rangeKind: 'all' })])
-    const operations = databaseCalls().map(([operation]) => operation)
-    expect(operations).toEqual(['database.getState', 'database.getSchema', 'database.inspect'])
-    console.info('Database browser integration operations:', JSON.stringify(operations))
+
+    const lookupCall = invoked.mock.calls.find(([operation]) => operation === 'data.quickLookup')
+    expect(lookupCall).toEqual([
+      'data.quickLookup',
+      expect.objectContaining({ mode: 'keyword', keyword: 'MOCK' }),
+    ])
   }, 15000)
 })

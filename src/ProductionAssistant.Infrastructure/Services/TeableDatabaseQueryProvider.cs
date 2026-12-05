@@ -80,23 +80,48 @@ public sealed class TeableDatabaseQueryProvider : IDatabaseQueryProvider
     private TeableQuerySource Source(string id) => _mapping.Sources.SingleOrDefault(source => source.Id == id)
         ?? throw new InvalidOperationException("该数据库尚未迁移至 Teable。");
 
-    private static async Task ValidateSchemaAsync(TeableClient client, TeableQuerySource source, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyDictionary<string, string>> ResolveSchemaAsync(
+        TeableClient client,
+        TeableQuerySource source,
+        CancellationToken cancellationToken)
     {
         var fields = await client.ReadFieldsAsync(source.TableId, cancellationToken);
+        var liveNames = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var field in source.Fields)
         {
-            var actual = fields.SingleOrDefault(item => item?["id"]?.GetValue<string>() == field.TeableId);
-            if (actual?["type"]?.GetValue<string>() != field.TeableType || actual?["name"]?.GetValue<string>() != field.Name)
+            var actual = fields.FirstOrDefault(item => item?["id"]?.GetValue<string>() == field.TeableId);
+            var actualType = actual?["type"]?.GetValue<string>() ?? string.Empty;
+            var actualCellValueType = actual?["cellValueType"]?.GetValue<string>();
+            if (actual is null || !TeableBusinessStore.IsTeableTypeCompatible(field.Type, field.TeableType, actualType, actualCellValueType))
                 throw new InvalidOperationException("Teable 字段与迁移映射不一致，请核对业务字段后更新映射。");
+            liveNames[field.Id] = actual["name"]?.GetValue<string>() ?? field.Name;
         }
+        return liveNames;
     }
 
     public async Task<DatabaseSchemaResult> GetSchemaAsync(string sourceId, CancellationToken cancellationToken = default)
     {
         var source = Source(sourceId);
         using var client = _client();
-        await ValidateSchemaAsync(client, source, cancellationToken);
-        return new(true, "", source.Fields.Select(field => new DatabaseFieldInfo(field.Id, field.Name, field.Type)).ToArray());
+        var fields = await client.ReadFieldsAsync(source.TableId, cancellationToken);
+        var result = new List<DatabaseFieldInfo>();
+        var coveredIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in source.Fields)
+        {
+            var actual = fields.FirstOrDefault(item => item?["id"]?.GetValue<string>() == field.TeableId);
+            if (actual is null) continue;
+            coveredIds.Add(field.TeableId);
+            result.Add(new DatabaseFieldInfo(field.Id, actual["name"]?.GetValue<string>() ?? field.Name, field.Type));
+        }
+        foreach (var actual in fields)
+        {
+            var id = actual?["id"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(id) || coveredIds.Contains(id)) continue;
+            var name = actual?["name"]?.GetValue<string>() ?? id;
+            var rawType = actual?["type"]?.GetValue<string>() ?? string.Empty;
+            result.Add(new DatabaseFieldInfo(id, name, TeableDataProvider.NormalizeFieldType(rawType)));
+        }
+        return new(true, "", result.ToArray());
     }
 
     public Task<IReadOnlyList<DatabaseDatasetInfo>> GetDatasetsAsync(string sourceId, CancellationToken cancellationToken = default)
@@ -136,14 +161,14 @@ public sealed class TeableDatabaseQueryProvider : IDatabaseQueryProvider
                 throw new InvalidOperationException("日期范围或日期字段无效。");
             using var client = _client();
             requests++;
-            await ValidateSchemaAsync(client, source, cancellationToken);
+            var liveNames = await ResolveSchemaAsync(client, source, cancellationToken);
             if (view is not null)
             {
                 requests++;
                 var actual = await client.ReadViewAsync(source.TableId, view.TeableId, cancellationToken);
-                if (actual["name"]?.GetValue<string>() != (view.TeableName ?? view.Name) || actual["type"]?.GetValue<string>() != "grid")
+                if (actual["type"]?.GetValue<string>() != "grid")
                     throw new InvalidOperationException("Teable 视图与迁移映射不一致。");
-                dataset = view.Name;
+                dataset = actual["name"]?.GetValue<string>() ?? view.Name;
             }
             var records = new List<DatabaseRecord>();
             var ids = new HashSet<string>();
@@ -160,7 +185,7 @@ public sealed class TeableDatabaseQueryProvider : IDatabaseQueryProvider
                     if (!ids.Add(id)) throw new InvalidOperationException("Teable 分页出现重复记录，已停止统计。");
                     var values = item!["fields"]?.AsObject() ?? throw new InvalidOperationException("Teable 记录缺少字段。");
                     var record = new DatabaseRecord(id, source.Fields.Select(field => new DatabaseFieldValue(
-                        field.Id, field.Name, field.Type, ReadValue(values[field.TeableId], field.Type))).ToArray());
+                        field.Id, liveNames.TryGetValue(field.Id, out var liveName) ? liveName : field.Name, field.Type, ReadValue(values[field.TeableId], field.Type))).ToArray());
                     if (dateFieldId is null || record.Fields.First(field => field.Id == dateFieldId).Value is DateTime date &&
                         DateOnly.FromDateTime(date) >= start && DateOnly.FromDateTime(date) <= end)
                         records.Add(record);

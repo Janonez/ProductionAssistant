@@ -1,34 +1,49 @@
 import { Fragment, useRef, useState } from 'react'
-import { MoreHorizontal, Plus } from 'lucide-react'
+import { MapPin, MoreHorizontal, Plus } from 'lucide-react'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
+import { Checkbox } from '../../components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../components/ui/dropdown-menu'
 import { Item, ItemActions, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from '../../components/ui/item'
 import { BusinessConfigDialog } from './BusinessConfigDialog'
 import { PositionPreviewDialog, PositionRecorderDialog } from './BusinessPositionField'
 import {
+  formatPositionBadge,
+  formatSourceBrief,
   type BusinessDataOption,
   type BusinessListItem,
   type ConfigurationSaveResult,
   type RecordingStepInput,
   type SaveConfiguration,
+  type SubmissionCatalogTable,
   type SubmissionConfiguration,
   type SubmissionPositionAdapter,
 } from './business-configuration.types'
 
-function badgeFor(item: BusinessListItem) {
-  if (item.position.status === 'unconfigured') return { label: '待录制位置', variant: 'secondary' as const }
-  if (item.position.status === 'invalid') return { label: '需重新录制', variant: 'secondary' as const }
-  if (item.position.mode === 'fixed') return { label: '固定间隔', variant: 'secondary' as const }
-  return null
-}
-
-export function BusinessConfiguration({ items, dataOptions, adapter, save, refresh, canPick = false, connected = canPick }: {
+export function BusinessConfiguration({
+  items,
+  dataOptions,
+  catalogTables,
+  catalogStatus = 'ready',
+  catalogError,
+  connectionName,
+  openSettings,
+  adapter,
+  save,
+  refresh,
+  canPick = false,
+  connected = canPick,
+}: {
   items: readonly BusinessListItem[]
   dataOptions: readonly BusinessDataOption[]
+  catalogTables?: readonly SubmissionCatalogTable[]
+  catalogStatus?: 'ready' | 'unconfigured' | 'error'
+  catalogError?: string | null
+  connectionName?: string | null
+  openSettings?: () => void
   adapter: SubmissionPositionAdapter
   save: SaveConfiguration
   refresh: () => Promise<SubmissionConfiguration | undefined>
@@ -41,10 +56,56 @@ export function BusinessConfiguration({ items, dataOptions, adapter, save, refre
   const [removal, setRemoval] = useState<BusinessListItem | null>(null)
   const [removalError, setRemovalError] = useState<ConfigurationSaveResult>()
   const [removing, setRemoving] = useState(false)
+  const [managing, setManaging] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [batchRemovalOpen, setBatchRemovalOpen] = useState(false)
+  const [batchRemovalError, setBatchRemovalError] = useState<ConfigurationSaveResult>()
+  const [batchRemoving, setBatchRemoving] = useState(false)
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false)
   const newButton = useRef<HTMLButtonElement>(null), returnFocus = useRef<HTMLElement | null>(null), openingDialog = useRef(false)
 
   const configuredCount = items.filter(item => item.position.status === 'configured').length
   const needsRecording = items.filter(item => item.position.status !== 'configured')
+  const selectedSet = new Set(selectedIds.filter(id => items.some(item => item.id === id)))
+  const selectedItems = items.filter(item => selectedSet.has(item.id))
+  const allSelected = items.length > 0 && selectedItems.length === items.length
+  const someSelected = selectedItems.length > 0 && selectedItems.length < items.length
+
+  function toggleSelect(id: string, checked: boolean) {
+    setSelectedIds(current => {
+      const next = new Set(current.filter(existingId => items.some(item => item.id === existingId)))
+      if (checked) next.add(id)
+      else next.delete(id)
+      return [...next]
+    })
+  }
+
+  async function removeBatch() {
+    if (selectedItems.length === 0 || batchRemoving) return
+    setBatchRemoving(true)
+    setBatchRemovalError(undefined)
+    const result = await save({ deleteBusinessIds: selectedItems.map(item => item.id) })
+    if (result.configuration) {
+      setBatchRemovalOpen(false)
+      setSelectedIds([])
+      if (result.configuration.businesses.length === 0) {
+        setManaging(false)
+      }
+    } else {
+      setBatchRemovalError(result)
+    }
+    setBatchRemoving(false)
+  }
+
+  async function refreshCatalog() {
+    if (refreshingCatalog) return
+    setRefreshingCatalog(true)
+    try {
+      await refresh()
+    } finally {
+      setRefreshingCatalog(false)
+    }
+  }
 
   async function remove() {
     if (!removal || removing) return
@@ -87,15 +148,24 @@ export function BusinessConfiguration({ items, dataOptions, adapter, save, refre
         {items.length > 0 && <span className="text-sm text-muted-foreground">{configuredCount}/{items.length} 已定位</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {items.length > 0 && needsRecording.length > 0 && (
-          <Button size="sm" disabled={!canPick} onClick={event => openRecorder(needsRecording, event.currentTarget)}>录制填写位置</Button>
+        {managing && items.length > 0 ? (
+          <Button size="sm" variant="outline" onClick={() => { setManaging(false); setSelectedIds([]) }}>完成管理</Button>
+        ) : (
+          <>
+            {items.length > 0 && needsRecording.length > 0 && (
+              <Button size="sm" disabled={!canPick} onClick={event => openRecorder(needsRecording, event.currentTarget)}>录制填写位置</Button>
+            )}
+            {configuredCount > 0 && (
+              <Button size="sm" variant="outline" disabled={!canPick} onClick={event => openPreview(event.currentTarget)}>预览位置</Button>
+            )}
+            {items.length > 0 && (
+              <Button size="sm" variant="outline" onClick={() => { setSelectedIds([]); setManaging(true) }}>批量管理</Button>
+            )}
+            <Button ref={newButton} size="sm" variant={items.length ? 'outline' : 'default'} disabled={!connected} onClick={event => openAdd(event.currentTarget)}>
+              <Plus aria-hidden="true" />添加业务
+            </Button>
+          </>
         )}
-        {items.length > 0 && needsRecording.length === 0 && (
-          <Button size="sm" variant="outline" disabled={!canPick} onClick={event => openPreview(event.currentTarget)}>预览位置</Button>
-        )}
-        <Button ref={newButton} size="sm" variant={items.length ? 'outline' : 'default'} disabled={!connected} onClick={event => openAdd(event.currentTarget)}>
-          <Plus aria-hidden="true" />添加业务
-        </Button>
       </div>
     </header>
 
@@ -103,48 +173,147 @@ export function BusinessConfiguration({ items, dataOptions, adapter, save, refre
       <Alert><AlertDescription>请先完成网页配置并登录</AlertDescription></Alert>
     )}
 
+    {catalogStatus !== 'ready' && (
+      <Alert variant={catalogStatus === 'error' ? 'destructive' : 'default'}>
+        <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {catalogStatus === 'unconfigured'
+              ? '尚未配置数据库连接，无法拉取最新数据表与字段。'
+              : (catalogError || '读取数据表目录失败，请检查数据库连接或刷新重试。')}
+          </span>
+          <span className="flex items-center gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={refreshingCatalog} onClick={() => void refreshCatalog()}>
+              {refreshingCatalog ? '刷新中…' : '刷新数据源'}
+            </Button>
+            {openSettings && (
+              <Button type="button" size="sm" variant="outline" onClick={openSettings}>前往连接设置</Button>
+            )}
+          </span>
+        </AlertDescription>
+      </Alert>
+    )}
+
     {items.length ? (
       <Card className="gap-0 overflow-hidden py-0 shadow-none">
+        {managing && (
+          <div role="toolbar" aria-label="批量管理操作" className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-2">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <Checkbox
+                aria-label="全选业务"
+                checked={allSelected ? true : someSelected ? 'indeterminate' : false}
+                onCheckedChange={value => setSelectedIds(value === true ? items.map(item => item.id) : [])}
+              />
+              <span>已选 {selectedItems.length}/{items.length} 项</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!canPick || selectedItems.length === 0}
+                onClick={event => {
+                  const targets = selectedItems
+                  setManaging(false)
+                  setSelectedIds([])
+                  openRecorder(targets, event.currentTarget)
+                }}
+              >
+                批量录制位置
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={selectedItems.length === 0}
+                onClick={() => {
+                  setBatchRemovalError(undefined)
+                  setBatchRemovalOpen(true)
+                }}
+              >
+                批量删除
+              </Button>
+            </div>
+          </div>
+        )}
         <ItemGroup aria-label="业务列表">
           {items.map((item, index) => {
-            const badge = badgeFor(item)
+            const posBadge = formatPositionBadge(item.position)
+            const sourceBrief = formatSourceBrief(item.dataSource)
+            const sourceNeedsRebind = item.dataSourceStatus === 'needs_rebind'
             const needsRecord = item.position.status !== 'configured'
+            const isSelected = selectedSet.has(item.id)
+            const badgeClassName = posBadge.tone === 'destructive'
+              ? 'max-w-48 truncate border-destructive/25 bg-destructive/10 text-destructive'
+              : posBadge.tone === 'muted'
+                ? 'max-w-48 truncate text-muted-foreground'
+                : 'max-w-48 truncate font-normal'
             return <Fragment key={item.id}>
               {index > 0 && <ItemSeparator />}
               <Item size="sm" role="listitem" className="min-h-14 rounded-none border-0">
+                {managing && (
+                  <Checkbox
+                    aria-label={'选择业务：' + item.name}
+                    checked={isSelected}
+                    onCheckedChange={value => toggleSelect(item.id, value === true)}
+                  />
+                )}
                 <ItemContent className="min-w-0">
-                  <ItemTitle>
+                  <ItemTitle className="flex-wrap items-center gap-2">
                     <span className="min-w-0 truncate">{item.name}</span>
-                    {badge && <Badge variant={badge.variant}>{badge.label}</Badge>}
+                    <Badge variant={posBadge.variant} title={posBadge.title} className={badgeClassName}>
+                      {(posBadge.tone === 'located' || posBadge.tone === 'fixed') && (
+                        <MapPin className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      )}
+                      <span className="truncate">{posBadge.label}</span>
+                    </Badge>
+                    {sourceNeedsRebind && <Badge variant="destructive">待重绑</Badge>}
                   </ItemTitle>
-                </ItemContent>
-                <ItemActions className="shrink-0">
-                  {needsRecord && (
-                    <Button type="button" size="sm" variant="outline" disabled={!canPick} onClick={event => openRecorder([item], event.currentTarget)}>
-                      录制
-                    </Button>
+                  {sourceBrief && (
+                    <div className="truncate text-xs text-muted-foreground">{sourceBrief}</div>
                   )}
-                  <DropdownMenu modal={false}>
-                    <DropdownMenuTrigger asChild>
+                </ItemContent>
+                {!managing && (
+                  <ItemActions className="shrink-0">
+                    {sourceNeedsRebind && (
                       <Button
                         type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-8"
-                        aria-label={'更多操作：' + item.name}
-                        onFocus={event => { returnFocus.current = event.currentTarget }}
-                        onPointerDown={event => { returnFocus.current = event.currentTarget }}
+                        size="sm"
+                        variant="outline"
+                        onClick={event => {
+                          returnFocus.current = event.currentTarget
+                          setEditor({ business: item })
+                        }}
                       >
-                        <MoreHorizontal aria-hidden="true" />
+                        重绑来源
                       </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (openingDialog.current) event.preventDefault() }}>
-                      <DropdownMenuItem disabled={!canPick} onSelect={() => { openingDialog.current = true; openRecorder([item]) }}>重新录制位置</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => { openingDialog.current = true; setEditor({ business: item }) }}>编辑</DropdownMenuItem>
-                      <DropdownMenuItem variant="destructive" onSelect={() => { openingDialog.current = true; setRemovalError(undefined); setRemoval(item) }}>删除</DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </ItemActions>
+                    )}
+                    {needsRecord && (
+                      <Button type="button" size="sm" variant="outline" disabled={!canPick} onClick={event => openRecorder([item], event.currentTarget)}>
+                        录制
+                      </Button>
+                    )}
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-8"
+                          aria-label={'更多操作：' + item.name}
+                          onFocus={event => { returnFocus.current = event.currentTarget }}
+                          onPointerDown={event => { returnFocus.current = event.currentTarget }}
+                        >
+                          <MoreHorizontal aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (openingDialog.current) event.preventDefault() }}>
+                        <DropdownMenuItem disabled={!canPick} onSelect={() => { openingDialog.current = true; openRecorder([item]) }}>重新录制位置</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => { openingDialog.current = true; setEditor({ business: item }) }}>编辑</DropdownMenuItem>
+                        <DropdownMenuItem variant="destructive" onSelect={() => { openingDialog.current = true; setRemovalError(undefined); setRemoval(item) }}>删除</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </ItemActions>
+                )}
               </Item>
             </Fragment>
           })}
@@ -164,6 +333,11 @@ export function BusinessConfiguration({ items, dataOptions, adapter, save, refre
         business={editor.business}
         existingItems={items}
         dataOptions={dataOptions}
+        catalogTables={catalogTables}
+        catalogStatus={catalogStatus}
+        catalogError={catalogError}
+        connectionName={connectionName}
+        openSettings={openSettings}
         canPick={canPick}
         refresh={refresh}
         onAddMany={businesses => save({ businesses })}
@@ -218,6 +392,33 @@ export function BusinessConfiguration({ items, dataOptions, adapter, save, refre
           <AlertDialogCancel disabled={removing}>取消</AlertDialogCancel>
           <Button variant="destructive" disabled={removing || removalError?.conflict} onClick={() => void remove()}>
             {removing ? '删除中…' : '删除业务'}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <AlertDialog open={batchRemovalOpen} onOpenChange={open => { if (!open && !batchRemoving) setBatchRemovalOpen(false) }}>
+      <AlertDialogContent onCloseAutoFocus={restoreFocus}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>批量删除业务</AlertDialogTitle>
+          <AlertDialogDescription>
+            确定删除选中的 {selectedItems.length} 项业务（{selectedItems.slice(0, 3).map(item => `“${item.name}”`).join('、')}{selectedItems.length > 3 ? ' 等' : ''}）吗？删除后无法恢复。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {batchRemovalError && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              {batchRemovalError.fieldErrors?.deleteBusinessIds ?? batchRemovalError.error ?? '批量删除失败。'}
+              {batchRemovalError.conflict && (
+                <Button variant="outline" size="sm" onClick={async () => { if (await refresh()) setBatchRemovalError(undefined) }}>刷新配置</Button>
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={batchRemoving}>取消</AlertDialogCancel>
+          <Button variant="destructive" disabled={batchRemoving || batchRemovalError?.conflict || selectedItems.length === 0} onClick={() => void removeBatch()}>
+            {batchRemoving ? '删除中…' : '确认批量删除'}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -51,6 +51,8 @@ public static class BusinessImportFactory
     public static INotionImportService Create()
     {
         var mapping = TeableQuerySettingsStore.Load();
-        return new NotionImportService(settings: BusinessDatabaseSettingsStore.Load, teable: new TeableBusinessStore(mapping));
+        return new NotionImportService(
+            settings: BusinessDatabaseSettingsStore.Load,
+            teable: new TeableBusinessStore(mapping, saveMapping: TeableQuerySettingsStore.Save));
     }
 }

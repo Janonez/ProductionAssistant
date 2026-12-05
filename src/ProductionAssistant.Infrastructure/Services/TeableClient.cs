@@ -66,6 +66,10 @@ public sealed class TeableClient : IDisposable
         $"table/{Id(tableId, "tbl")}/record/{Id(recordId, "rec")}?fieldKeyType=id" +
         string.Concat(fieldIds.Distinct().Select(field => $"&projection={Id(field, "fld")}")), null, cancellationToken);
 
+    public async Task<JsonArray> ReadAccessibleBasesAsync(CancellationToken cancellationToken = default) =>
+        await SendNodeAsync(HttpMethod.Get, "base/access/all", null, cancellationToken) as JsonArray
+        ?? throw new InvalidOperationException("Teable 数据空间响应不是数组。");
+
     public async Task<JsonArray> ReadFieldsAsync(string tableId, CancellationToken cancellationToken = default) =>
         await SendNodeAsync(HttpMethod.Get, $"table/{Id(tableId, "tbl")}/field", null, cancellationToken) as JsonArray
         ?? throw new InvalidOperationException("Teable 字段响应不是数组。");
@@ -73,6 +77,10 @@ public sealed class TeableClient : IDisposable
     public async Task<JsonArray> ReadTablesAsync(string baseId, CancellationToken cancellationToken = default) =>
         await SendNodeAsync(HttpMethod.Get, $"base/{Id(baseId, "bse")}/table", null, cancellationToken) as JsonArray
         ?? throw new InvalidOperationException("Teable 表响应不是数组。");
+
+    public async Task<JsonArray> ReadViewsAsync(string tableId, CancellationToken cancellationToken = default) =>
+        await SendNodeAsync(HttpMethod.Get, $"table/{Id(tableId, "tbl")}/view", null, cancellationToken) as JsonArray
+        ?? throw new InvalidOperationException("Teable 视图响应不是数组。");
 
     public Task<JsonObject> ReadViewAsync(string tableId, string viewId, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, $"table/{Id(tableId, "tbl")}/view/{Id(viewId, "viw")}", null, cancellationToken);
@@ -85,6 +93,76 @@ public sealed class TeableClient : IDisposable
         var path = $"table/{Id(tableId, "tbl")}/record?fieldKeyType=id&take=1000&skip={skip}";
         path += viewId is null ? "&ignoreViewQuery=true" : $"&viewId={Id(viewId, "viw")}";
         path += string.Concat(fieldIds.Distinct().Select(field => $"&projection={Id(field, "fld")}"));
+        return SendAsync(HttpMethod.Get, path, null, cancellationToken);
+    }
+
+    /// <summary>读取指定视图与过滤条件匹配的总记录条数。</summary>
+    public Task<JsonObject> ReadRowCountAsync(
+        string tableId,
+        string? viewId = null,
+        string? filterJson = null,
+        CancellationToken cancellationToken = default)
+    {
+        var path = $"table/{Id(tableId, "tbl")}/aggregation/row-count?" +
+                   (string.IsNullOrWhiteSpace(viewId) ? "ignoreViewQuery=true" : $"viewId={Id(viewId, "viw")}");
+        if (!string.IsNullOrWhiteSpace(filterJson))
+            path += $"&filter={Uri.EscapeDataString(filterJson)}";
+        return SendAsync(HttpMethod.Get, path, null, cancellationToken);
+    }
+
+    /// <summary>执行 Teable 服务端字段聚合查询（支持与视图和 filter 叠加）。</summary>
+    public Task<JsonObject> ReadAggregationAsync(
+        string tableId,
+        string fieldId,
+        string statFunc,
+        string? viewId = null,
+        string? filterJson = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (statFunc is not ("sum" or "average" or "min" or "max" or "filled" or "count"))
+            throw new ArgumentException($"不支持的 Teable 聚合函数：{statFunc}。", nameof(statFunc));
+
+        var path = $"table/{Id(tableId, "tbl")}/aggregation?field[{statFunc}][0]={Id(fieldId, "fld")}" +
+                   (string.IsNullOrWhiteSpace(viewId) ? "&ignoreViewQuery=true" : $"&viewId={Id(viewId, "viw")}");
+        if (!string.IsNullOrWhiteSpace(filterJson))
+            path += $"&filter={Uri.EscapeDataString(filterJson)}";
+        return SendAsync(HttpMethod.Get, path, null, cancellationToken);
+    }
+
+    /// <summary>按服务端过滤、投影与分页参数读取记录，全部键值使用稳定字段 ID。</summary>
+    public Task<JsonObject> ReadFilteredRecordsAsync(
+        string tableId,
+        IReadOnlyList<string> fieldIds,
+        int take,
+        int skip,
+        string? viewId = null,
+        string? filterJson = null,
+        string? orderByJson = null,
+        string? searchKeyword = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (take is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(take));
+        if (skip < 0) throw new ArgumentOutOfRangeException(nameof(skip));
+
+        var path = $"table/{Id(tableId, "tbl")}/record?fieldKeyType=id&take={take}&skip={skip}" +
+                   (string.IsNullOrWhiteSpace(viewId) ? "&ignoreViewQuery=true" : $"&viewId={Id(viewId, "viw")}");
+
+        if (fieldIds is { Count: > 0 })
+        {
+            foreach (var fieldId in fieldIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal))
+                path += $"&projection={Id(fieldId, "fld")}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(filterJson))
+            path += $"&filter={Uri.EscapeDataString(filterJson)}";
+        if (!string.IsNullOrWhiteSpace(orderByJson))
+            path += $"&orderBy={Uri.EscapeDataString(orderByJson)}";
+        if (!string.IsNullOrWhiteSpace(searchKeyword))
+        {
+            var encodedSearch = Uri.EscapeDataString(searchKeyword.Trim());
+            path += $"&search={encodedSearch}&search=&search=true";
+        }
+
         return SendAsync(HttpMethod.Get, path, null, cancellationToken);
     }
 

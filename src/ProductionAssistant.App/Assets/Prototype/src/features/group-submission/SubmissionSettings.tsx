@@ -12,9 +12,11 @@ import { SubmissionSettingsLoading } from './SubmissionSettingsLoading'
 import type { ConnectionStatus } from './DocumentConnectionItem'
 
 type Props = Omit<ComponentProps<typeof SubmissionConnection>, 'onReady' | 'onStatusChange'> & {
-  configurationLoading?: boolean; configurationError?: ReactNode
+  configurationLoading?: boolean
+  configurationError?: ReactNode
+  openSettings?: () => void
 }
-export function SubmissionSettings({ configurationLoading, configurationError, ...props }: Props) {
+export function SubmissionSettings({ configurationLoading, configurationError, openSettings, ...props }: Props) {
   const adapter = useMemo(
     () => createPositionAdapter(props.job?.id, props.job?.configRevision),
     [props.job?.id, props.job?.configRevision],
@@ -30,8 +32,20 @@ export function SubmissionSettings({ configurationLoading, configurationError, .
     {loading && !configuration && <Spinner aria-label="正在读取集团填报配置" />}
     {loadError && <Alert variant="destructive"><AlertDescription>{loadError}<Button variant="outline" size="sm" onClick={() => void refresh()}>重新读取配置</Button></AlertDescription></Alert>}
     {configuration && <>
-      <BusinessConfiguration items={configuration.businesses} dataOptions={configuration.dataOptions} adapter={adapter} save={save} refresh={refresh}
-        connected={connected && !configurationLoading && !configurationError} canPick={canPick && !configurationLoading && !configurationError} />
+      <BusinessConfiguration
+        items={configuration.businesses}
+        dataOptions={configuration.dataOptions}
+        catalogTables={configuration.catalogTables}
+        catalogStatus={configuration.catalogStatus}
+        catalogError={configuration.catalogError}
+        connectionName={configuration.connectionName}
+        openSettings={openSettings}
+        adapter={adapter}
+        save={save}
+        refresh={refresh}
+        connected={connected && !configurationLoading && !configurationError}
+        canPick={canPick && !configurationLoading && !configurationError}
+      />
       <SubmissionExecutionRules configuration={configuration} job={props.job} save={save} refresh={refresh}
         loginRequired={!configurationLoading && !configurationError && connectionStatus === 'notLoggedIn'} />
     </>}

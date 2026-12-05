@@ -60,6 +60,9 @@ function Harness({ initialItems, canPick, connected = canPick, sources }: {
       businesses = items.map(item => updates.has(item.id) ? { ...item, position: updates.get(item.id)! } : item)
     } else if ('deleteBusinessId' in change) {
       businesses = items.filter(item => item.id !== change.deleteBusinessId)
+    } else if ('deleteBusinessIds' in change) {
+      const removed = new Set(change.deleteBusinessIds)
+      businesses = items.filter(item => !removed.has(item.id))
     }
     setItems(businesses)
     return { configuration: { ...configurationFixture(), businesses } }
@@ -142,8 +145,8 @@ it('supports batch-selecting data sources, marks added items, validates names, a
 
   await click(checkboxes[1])
   await click(checkboxes[2])
-  const weldInput = dialog().querySelector<HTMLInputElement>('input[aria-label="生产表 · 焊接量 业务名称"]')!
-  const profileInput = dialog().querySelector<HTMLInputElement>('input[aria-label="生产表 · 型材入库量 业务名称"]')!
+  const weldInput = dialog().querySelector<HTMLInputElement>('input[aria-label="焊接量 业务名称"]')!
+  const profileInput = dialog().querySelector<HTMLInputElement>('input[aria-label="型材入库量 业务名称"]')!
   expect(weldInput.value).toBe('焊接量')
   expect(profileInput.value).toBe('型材入库量')
 
@@ -158,8 +161,16 @@ it('supports batch-selecting data sources, marks added items, validates names, a
 
   expect(calls).toHaveBeenCalledWith({
     businesses: [
-      expect.objectContaining({ name: '滨海焊接量', dataSource: options[1], position: { status: 'unconfigured' } }),
-      expect.objectContaining({ name: '型材入库量', dataSource: options[2], position: { status: 'unconfigured' } }),
+      expect.objectContaining({
+        name: '滨海焊接量',
+        dataSource: expect.objectContaining({ sourceId: options[1].sourceId, fieldId: options[1].fieldId }),
+        position: { status: 'unconfigured' },
+      }),
+      expect.objectContaining({
+        name: '型材入库量',
+        dataSource: expect.objectContaining({ sourceId: options[2].sourceId, fieldId: options[2].fieldId }),
+        position: { status: 'unconfigured' },
+      }),
     ],
   })
   expect(dialog()).toBeNull()
@@ -423,7 +434,8 @@ it('supports batch add and immediately records positions with polling, skip, sin
   expect(container.textContent).toContain('2/2 已定位')
   expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)
   expect(listItems()[0].textContent).not.toMatch(/起|每天|步长|日期轴|按日期找列|F9/)
-  expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toBe('固定间隔')
+  expect(listItems()[0].querySelector('[data-slot=badge]')?.textContent).toBe('下料、焊接 · 第9行')
+  expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toContain('固定间隔')
 })
 
 it('shows minimalist states for configured, fixed, unconfigured and invalid items and supports standalone preview', async () => {
@@ -439,12 +451,13 @@ it('shows minimalist states for configured, fixed, unconfigured and invalid item
   expect(container.textContent).toContain('2/4 已定位')
   expect(button('录制填写位置', container)).not.toBeUndefined()
   expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)
-  expect(listItems()[0].querySelector('[data-slot=badge]')).toBeNull()
-  expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toBe('固定间隔')
+  expect(listItems()[0].querySelector('[data-slot=badge]')?.textContent).toBe('下料、焊接 · 第9行')
+  expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toContain('固定间隔')
   expect(listItems()[2].querySelector('[data-slot=badge]')?.textContent).toBe('待录制位置')
   expect(listItems()[3].querySelector('[data-slot=badge]')?.textContent).toBe('需重新录制')
+  expect(listItems()[0].textContent).toContain('生产表 · 下料量')
 
-  // When all businesses are configured, header exposes "预览位置"
+  // When at least one business is configured, header exposes "预览位置"
   await mount([configured, { id: 'fixed-1', name: '固定业务', dataSource: options[1], position: createFixedFixture() }])
   await click(button('预览位置', container))
   await settle()
@@ -456,6 +469,62 @@ it('shows minimalist states for configured, fixed, unconfigured and invalid item
   await click(button('关闭', dialog()))
   await settle()
   expect(clearSpy).toHaveBeenCalled()
+})
+
+it('supports batch management mode for recording positions and atomically deleting multiple businesses', async () => {
+  const startSpy = vi.fn(adapter.startRecording.bind(adapter))
+  adapter = { ...adapter, startRecording: startSpy }
+  await mount([
+    configured,
+    { id: 'b2', name: '焊接量', dataSource: options[1], position: { status: 'unconfigured' } },
+    { id: 'b3', name: '型材入库量', dataSource: options[2], position: { status: 'unconfigured' } },
+  ])
+
+  await click(button('批量管理', container))
+  await settle()
+  const toolbar = container.querySelector<HTMLElement>('[role=toolbar][aria-label="批量管理操作"]')!
+  expect(toolbar.textContent).toContain('已选 0/3 项')
+  expect(button('批量录制位置', toolbar).disabled).toBe(true)
+  expect(button('批量删除', toolbar).disabled).toBe(true)
+
+  // Select two items and batch record positions
+  const checkboxes = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="业务列表"] [data-slot=checkbox]')]
+  await click(checkboxes[1])
+  await click(checkboxes[2])
+  await settle()
+  expect(toolbar.textContent).toContain('已选 2/3 项')
+  await click(button('批量录制位置', toolbar))
+  await settle()
+  expect(startSpy).toHaveBeenCalledWith([
+    { businessId: 'b2', name: '焊接量' },
+    { businessId: 'b3', name: '型材入库量' },
+  ])
+  // Cancel recording dialog cleanly
+  await click(button('取消录制', dialog()))
+  await settle()
+
+  // Re-enter batch management, cancel batch delete first, then confirm
+  await click(button('批量管理', container))
+  await settle()
+  const rowChecks = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="业务列表"] [data-slot=checkbox]')]
+  await click(rowChecks[0])
+  await click(rowChecks[1])
+  await settle()
+  await click(button('批量删除', container))
+  await settle()
+  const confirmDialog = document.querySelector<HTMLElement>('[role=alertdialog]')!
+  expect(confirmDialog.textContent).toContain('选中的 2 项业务')
+  await click(button('取消', confirmDialog))
+  await settle()
+  expect(listItems()).toHaveLength(3)
+
+  await click(button('批量删除', container))
+  await settle()
+  await click(button('确认批量删除', document.querySelector('[role=alertdialog]')!))
+  await settle()
+  expect(calls).toHaveBeenLastCalledWith({ deleteBusinessIds: ['existing', 'b2'] })
+  expect(listItems()).toHaveLength(1)
+  expect(listItems()[0].textContent).toContain('型材入库量')
 })
 
 it('edits business name/source in a single-step dialog and requires confirmation before deletion', async () => {

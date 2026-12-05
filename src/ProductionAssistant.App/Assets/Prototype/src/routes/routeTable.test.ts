@@ -19,7 +19,8 @@ describe('route table compatibility', () => {
     for (const taskType of ['', 'daily_report', 'notion_fill', null] as const) {
       expect(resolveRouteLayout(ROUTES.dailyReport, taskType)).toBe('legacy')
     }
-    expect(resolveRouteLayout(ROUTES.databaseViewer, 'tencent_sheet_fill')).toBe('legacy')
+    expect(resolveRouteLayout(ROUTES.databaseViewer, 'tencent_sheet_fill')).toBe('shell')
+    expect(resolveRouteLayout(ROUTES.databaseViewer)).toBe('shell')
     expect(resolveRouteLayout('navigation:planned')).toBe('legacy')
   })
 
@@ -34,7 +35,7 @@ describe('route table compatibility', () => {
       { category: '报表与资料', name: '生产会资料', route: 'production-meeting' },
       { category: '数据报送', name: '集团填报', route: 'daily-report', taskType: 'tencent_sheet_fill' },
       { category: '工作管理', name: '任务清单', route: 'daily-report' },
-      { category: '数据管理', name: '数据浏览', route: 'database-viewer' },
+      { category: '数据管理', name: '数据查询', route: 'database-viewer' },
     ])
     expect(new Set(SIDEBAR_MODULES.map(module => module.route))).toEqual(new Set(Object.values(ROUTES)))
     expect(new Set(SIDEBAR_MODULES.map(navigationKey)).size).toBe(10)

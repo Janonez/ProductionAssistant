@@ -93,7 +93,21 @@ public sealed class TeableBusinessTests
     {
         using var fixture = new Fixture();
         fixture.RelationDrift = true;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Store.GetSchemaAsync("cut"));
+
+        var schema = await fixture.Store.GetSchemaAsync("cut");
+        Assert.True(schema.Succeeded);
+
+        var validation = await fixture.Store.ValidateBindingAsync("cut", ["所属月份"]);
+        Assert.Equal(ProductionAssistant.Data.BindingHealthStatus.NeedsRebind, validation.Status);
+        Assert.Contains(validation.Issues, issue => issue.ReasonCode == "relation_drift");
+
+        await Assert.ThrowsAsync<TeableBindingNeedsRebindException>(() =>
+            fixture.Store.CreateAsync("cut", new Dictionary<string, object>
+            {
+                ["业务"] = new { title = new[] { new { text = new { content = "test" } } } },
+                ["日期"] = new { date = new { start = "2026-10-09", end = (string?)null } },
+                ["所属月份"] = new { relation = new[] { new { id = "recMonth" } } }
+            }));
         Assert.Equal(0, fixture.Posts);
         Assert.Equal(0, fixture.Patches);
     }
