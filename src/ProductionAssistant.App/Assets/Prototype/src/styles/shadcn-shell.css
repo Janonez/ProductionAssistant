@@ -1,5 +1,6 @@
 /* Adapted from satnaing/shadcn-admin @ e16c87f; Copyright (c) 2024 Sat Naing; MIT. */
 @import 'tailwindcss';
+@source not "../../dist";
 @import 'tw-animate-css';
 @import './shadcn-theme.css';
 
