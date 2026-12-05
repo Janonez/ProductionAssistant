@@ -42,6 +42,7 @@ public sealed partial class OperationDispatcher
             .ToList();
         settings.DataSourcesCachedAtUtc = DateTime.UtcNow;
         BusinessDatabaseSettingsStore.Save(settings);
+        InvalidateGroupSubmissionCatalogCache();
         settings.TeableConfigured = true;
         return SettingsResult(testResult.Message, settings);
     }

@@ -260,6 +260,35 @@ public sealed class DataLayerSlice4Tests : IDisposable
     }
 
     [Fact]
+    public void Open_data_connection_launches_valid_http_or_https_endpoint_and_rejects_invalid_schemes()
+    {
+        var dispatcher = new OperationDispatcher(new StubBridgeHost());
+
+        // 未配置连接时拒绝
+        Assert.Throws<InvalidOperationException>(() =>
+            dispatcher.OpenDataConnection(JsonSerializer.SerializeToElement(new { }), _ => { }));
+
+        // 合法 https 地址调用 launcher
+        TeableSettingsStore.Save(new TeableSettings { ServerUrl = "https://teable.example.test", Token = "tok" });
+        Uri? launched = null;
+        var res = ToJsonElement(dispatcher.OpenDataConnection(
+            JsonSerializer.SerializeToElement(new { connectionId = "teable-default" }),
+            uri => launched = uri));
+        Assert.True(res.GetProperty("opened").GetBoolean());
+        Assert.Equal("https://teable.example.test/", launched?.AbsoluteUri);
+
+        // 非 http/https 协议拒绝（即使配置文件被外部篡改为 file:// 等危险协议，也不得放行）
+        var saved = TeableSettingsStore.Load();
+        File.WriteAllText(TeableSettingsStore.FilePath, JsonSerializer.Serialize(new TeableSettings
+        {
+            ServerUrl = "file:///C:/Windows/System32/calc.exe",
+            EncryptedToken = saved.EncryptedToken
+        }));
+        Assert.Throws<InvalidOperationException>(() =>
+            dispatcher.OpenDataConnection(JsonSerializer.SerializeToElement(new { }), _ => { }));
+    }
+
+    [Fact]
     public async Task Quick_lookup_supports_keyword_cross_table_search_date_lookup_midnight_dates_and_warning_isolation()
     {
         var server = new FakeTeableServer();

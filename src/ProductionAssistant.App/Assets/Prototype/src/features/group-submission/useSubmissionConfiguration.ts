@@ -41,6 +41,12 @@ export function useSubmissionConfiguration(documentId?: string, documentRevision
 
   useEffect(() => { void refresh() }, [refresh])
 
+  useEffect(() => {
+    const handleSettingsUpdated = () => { void refresh() }
+    window.addEventListener('production-settings-updated', handleSettingsUpdated)
+    return () => window.removeEventListener('production-settings-updated', handleSettingsUpdated)
+  }, [refresh])
+
   const save: SaveConfiguration = useCallback(change => {
     const request = queue.current.then(async (): Promise<ConfigurationSaveResult> => {
       const base = current.current

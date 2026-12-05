@@ -127,3 +127,46 @@
      - 按日期（`2026-12-04`）：自动筛选并并发扫描 `8` 张含日期列的表，命中 `3` 张表 / `3` 条记录，`warnings=0`，耗时 `1289ms`。
      - 按关键词（真实记录关键词抽样）：并发扫描全部 `14` 张表，命中 `6` 张表 / `60` 条记录，`warnings=0`，耗时 `1625ms`。
    - Electron 桌面窗口人工视觉验收仍待用户确认。
+
+---
+
+## 8. 切片 5 交付与最终收尾汇总（10 项验收清单）
+
+1. **数据库无关架构与 `IDataProvider` 核心契约**：
+   - 上层业务与 UI 通过 `IDataProvider` / `DataProviderRegistry` / `DataCatalog`（[IDataProvider.cs](../src/ProductionAssistant.Core/Data/IDataProvider.cs)、[DataProviderModels.cs](../src/ProductionAssistant.Core/Data/DataProviderModels.cs)）解耦底层数据库类型，以 `ProviderCapabilities` 声明能力差异，以 `QueryDefinition` / `DataQueryResult` / `DataWriteCommand` 屏蔽底层载荷。
+   - 本轮以 [TeableDataProvider.cs](../src/ProductionAssistant.Infrastructure/Services/Data/TeableDataProvider.cs) 作为首个标准实现落地。
+2. **`SaveSettingsConnectionAsync` 与 `ValidateAsync` 解耦及抗压验证结果**：
+   - [OperationDispatcher.Settings.cs](../src/ProductionAssistant.Bridge/OperationDispatcher.Settings.cs) 中的 `SaveSettingsConnectionAsync` 改为仅调用 `IDataProvider.TestConnectionAsync`（L1 连通性与空间可读校验），彻底移除对 `TeableBusinessStore.GetSchemaAsync` / `ValidateAsync` 的连坐调用；[TeableBusinessStore.cs](../src/ProductionAssistant.Infrastructure/Services/TeableBusinessStore.cs) 的 `GetSchemaAsync` 回归纯只读，新增 `ValidateBindingAsync` 仅按需校验必需字段并按 `fieldId` 优先。
+   - 抗压单测（[DataLayerSlice2Tests.cs](../tests/ProductionAssistant.Tests/DataLayerSlice2Tests.cs) 与 [DataLayerSlice5Tests.cs](../tests/ProductionAssistant.Tests/DataLayerSlice5Tests.cs) 的 `FakeTeableServer` 副本表场景）实测通过：新增无关列正常通过；表名或绑定字段改名时静默刷新持久化显示名且不递增配置 `Revision`；删列或改为不兼容类型时 L1 连接仍可保存，仅受损单条业务标为 `needs_rebind`（正常业务不受影响），重绑保存后恢复 `valid`；可见范围移除表时提示未在可见范围内；L3 执行期字段删除/类型变更通过 `data.queryTable` 返回 `needs_rebind` 诊断。注：真实 Teable 远端副本表改名/删列人工演练待用户指定专用测试副本表后执行。
+3. **稳定版免热修共存、独立 JSON 隔离与历史懒迁移**：
+   - 严守稳定版（`Production`）零热修、零修改正式表旧列名与旧配置格式；新版独立配置文件包括 `data-connections.json`（[DataConnectionStore.cs](../src/ProductionAssistant.Infrastructure/Services/Data/DataConnectionStore.cs)）、`business-data-definitions.json`（[BusinessDataDefinitionStore.cs](../src/ProductionAssistant.Infrastructure/Services/Data/BusinessDataDefinitionStore.cs)）与 `data-table-visibility.json`（[DataTableVisibilityStore.cs](../src/ProductionAssistant.Infrastructure/Services/Data/DataTableVisibilityStore.cs)），默认连接复用 `teable-settings.json` DPAPI 凭据真源，不复制第二份密钥。
+   - [GroupSubmissionConfigurationStore.cs](../src/ProductionAssistant.Infrastructure/Services/GroupSubmissionConfigurationStore.cs) 兼容扩展可选字段并保持 `group-submission-configuration.json` 现有结构：读取时将旧版 Notion ID（经 `TeableQuerySettingsStore` 只读映射）懒迁移为真实 `TableId`/`FieldId` 且不递增 `Revision`，文件不存在时不自动建档，持久层剥离运行时 `DataSourceStatus`/`DataSourceMessage`。
+4. **保留、重构与未删除代码清单及理由**：
+   - **保留并扩展**：`TeableClient`、`TeableSettingsStore`、`AtomicJsonStore`、`RuntimeEnvironment`、`Assets/TencentSheet/*`、`BusinessPositionField.tsx`、`position-adapter.ts`、`TencentConnectionSummaryStore`、`SubmissionConnection.tsx`、`SubmissionExecutionRules.tsx`、`SubmissionWorkbench.tsx`。
+   - **暂留兼容旧消费者（不删除）**：`TeableQuerySettingsStore`、`TeableDatabaseQueryProvider`、`TeableBusinessStore`、`DatabaseQueryService`、`OperationDispatcher.TencentSheet.cs` 内的旧 `tencentSheet.sources/schema/views/fetch` 等仍服务 `DailyReportService`、`MaterialInboundNotionFillService`、`ProductionMessage`、`DailyWeld` 与离线 `SidecarLocalConfigurationTests` 夹具，待各自模块后续重构切片迁移后再退役；`BusinessDataDefinition*` 与 `DataQueryService`（切片 3 产物及单测）继续保留作为可复用后端指标查询基础。
+   - **切片 5 重构与新增**：[GroupSubmissionConfigurationStore.cs](../src/ProductionAssistant.Infrastructure/Services/GroupSubmissionConfigurationStore.cs)、[OperationDispatcher.cs](../src/ProductionAssistant.Bridge/OperationDispatcher.cs)、[OperationDispatcher.TencentSheet.cs](../src/ProductionAssistant.Bridge/OperationDispatcher.TencentSheet.cs)、[OperationDispatcher.Data.cs](../src/ProductionAssistant.Bridge/OperationDispatcher.Data.cs)、[OperationDispatcher.Settings.cs](../src/ProductionAssistant.Bridge/OperationDispatcher.Settings.cs)、[StdioHost.cs](../src/ProductionAssistant.Sidecar/StdioHost.cs)、[PrototypeBridgeProtocol.cs](../src/ProductionAssistant.Core/Models/PrototypeBridgeProtocol.cs)、[App.tsx](../src/ProductionAssistant.App/Assets/Prototype/src/app/App.tsx)、[DatabaseViewerPage.tsx](../src/ProductionAssistant.App/Assets/Prototype/src/features/database-viewer/DatabaseViewerPage.tsx)、[GroupSubmissionPage.tsx](../src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/GroupSubmissionPage.tsx)、[SubmissionSettings.tsx](../src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionSettings.tsx)、[BusinessConfiguration.tsx](../src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/BusinessConfiguration.tsx)、[BusinessConfigDialog.tsx](../src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/BusinessConfigDialog.tsx)、[useSubmissionConfiguration.ts](../src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/useSubmissionConfiguration.ts)、[business-configuration.types.ts](../src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/business-configuration.types.ts)、[data-sources/types.ts](../src/ProductionAssistant.App/Assets/Prototype/src/features/data-sources/types.ts)、[data-sources/api.ts](../src/ProductionAssistant.App/Assets/Prototype/src/features/data-sources/api.ts)；测试夹具文件 `submission-settings.mock.ts` 仅用于 Vitest 单测与位置录制测试，未进入生产业务链路。
+5. **`TeableDataProvider` 服务端执行 vs Provider 兜底边界**：
+   - **服务端执行**：L1 `GET /api/base/access/all`；目录发现 `table/field/view`；`fieldKeyType=id`；`Asia/Shanghai` `exactDate` 自然日/区间过滤；`projection` 字段投影；`orderBy` 排序；`GET /api/table/{tableId}/aggregation`（`sum`/`average`/`min`/`max`/`filled`）与 `/aggregation/row-count`；`search` 三元组。
+   - **Provider 内兜底**：当聚合端点返回 404/405/501 时自动降级为 `provider_fallback`（`服务端 Filter + Projection → 自动完整分页拉取 → Provider 内存汇总`），内置 5,000 条安全上限超限显式报错（`row_limit_exceeded`）防静默截断；`rowCount == 0` 统一返回 `value = null`；所有异常与日志脱敏 Token。
+6. **核心模型字段**：
+   - `BusinessDataDefinition` / `QueryDefinition` / `DataQueryResult` 见 [BusinessDataDefinitionModels.cs](../src/ProductionAssistant.Core/Data/BusinessDataDefinitionModels.cs) 与 [DataProviderModels.cs](../src/ProductionAssistant.Core/Data/DataProviderModels.cs)；切片 5 在 `GroupSubmissionSource` 增补 `ConnectionId`、`ProviderType`、`NamespaceId`、`NamespaceName`、`TableName`、`FieldName`、`DateFieldId`、`DateFieldName`、`FieldType`、`Aggregation`、`ViewId`、`ViewName`（后端保留兼容字段），在 `GroupSubmissionBusiness` 增补运行时 `DataSourceStatus`/`DataSourceMessage`，在 `GroupSubmissionConfigurationView` 增补 `CatalogTables`、`CatalogStatus`、`CatalogError`、`ConnectionName`；[GroupSubmissionConfigurationStore.cs](../src/ProductionAssistant.Infrastructure/Services/GroupSubmissionConfigurationStore.cs) 新增 `deleteBusinessIds` 原子批量删除，配合前端列表定位徽章与批量管理；同时新增白名单操作 `data.openConnection`（经 Sidecar 校验 `http`/`https` 后调用外部默认浏览器打开连接，解决 Electron `setWindowOpenHandler` 拦截 `<a target="_blank">` 的问题）。
+7. **正式表只读纵向切片真实实测（隔离临时目录、零 `teable-query-settings.json`、零写入正式表）**：
+   - `groupSubmission.getConfiguration`：动态发现 `11` 张结构化目录表（`catalogTables`）与 `22` 个数值型字段选项（`catalogStatus=ready`, `connectionName=Teable`）。
+   - `groupSubmission.saveConfiguration` + 回读：绑定 `板材入库量`（`原材料入库记录 · 板材`）、`型材入库量`（`原材料入库记录 · 型材`）、`焊接量`（`焊接产量记录 · 焊接（吨）`），全部返回 `dataSourceStatus=valid`、`dateFieldName=日期`。
+   - `data.queryTable`（`aggregation=SUM`, `includeSampleRecords=true`, `sampleLimit=20`）：
+     - `板材入库量 (2026-12-03)`：`succeeded=true, status=ok, value=0, rowCount=1, sampleCount=1, executionPath=server_aggregation, elapsedMs=178`。
+     - `型材入库量 (2026-12-03)`：`succeeded=true, status=ok, value=0, rowCount=1, sampleCount=1, executionPath=server_aggregation, elapsedMs=223`。
+     - `焊接量 (2026-12-04)`：`succeeded=true, status=ok, value=99, rowCount=1, sampleCount=1, executionPath=server_aggregation, elapsedMs=161`。
+     - `空日期 (2099-01-01)`：`succeeded=true, status=empty, value=null, rowCount=0, sampleCount=0, executionPath=server_aggregation, elapsedMs=50`。
+8. **全量自动化测试与完整 `verify.ps1 -SkipRestore` 结果**：
+   - Teable 结构/数据/视图脚本校验：全部通过。
+   - Playwright 浏览器/UI/位置引擎/录制器测试（含 `check-ui.cjs`、`check-business-configuration.cjs`）：全部通过。
+   - Prototype：`lint:font-weights` 通过；`vitest run` 53 个文件全部通过（476 通过 / 1 跳过，跳过为已有符号链接 EPERM）；`tsc --noEmit && vite build && prepare-renderer.js dist` 通过（Renderer `99c7e21f-7c89-864c-9f1a-5cee5b336a5f`，111 个文件）。
+   - Desktop 壳纯逻辑测试：`node --test` 122 通过 / 0 失败 / 0 跳过。
+   - `.NET`：`dotnet build` 0 错误；`dotnet test`（含 [DataLayerSlice4Tests.cs](../tests/ProductionAssistant.Tests/DataLayerSlice4Tests.cs) 与 [DataLayerSlice5Tests.cs](../tests/ProductionAssistant.Tests/DataLayerSlice5Tests.cs)）436 通过 / 0 失败 / 0 跳过；Debug/Development 发布通过。
+9. **`DatabaseViewerPage` 与其余老模块后续迁移建议**：
+   - `DatabaseViewerPage` 已于切片 4 迁移至 shadcn `shell` 布局的「数据查询」（基于 `data.quickLookup` / `data.queryTable` / `data.getCatalog` / `data.openConnection`），切片 5 修复右上角「打开 Teable」跳转并回归确认零退化，无需重复迁移。
+   - 后续按独立需求逐步迁移仍消费 `TeableQuerySettingsStore` / `TeableBusinessStore` 的其余旧模块：`DailyReportService`（日报）、`MaterialInboundNotionFillService`（入库填报）、`NotionImportService`（生产消息）、`OperationDispatcher.Weld.cs`（每日焊接）及 `ReportCenterPage` / `PlanPdfPage`。
+10. **人工待验收项**：
+    - Electron Development 窗口下「数据查询 → 打开 Teable 跳转」「设置 → 连接 L1 测试连接」及「集团填报 → 设置 → 业务配置（纯数据表 → 字段级联选择、与数据查询对齐的来源摘要与今天/昨天测试取数、列表简洁定位徽章、批量管理勾选录制与删除）」的视觉与交互验收；
+    - 如需在真实 Teable 远端验证副本表结构突变抗压，需由用户指定专用测试副本表后再执行（严禁操作正式表）。

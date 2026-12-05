@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using ProductionAssistant.Data;
 
 namespace ProductionAssistant.Services;
 
@@ -11,7 +12,40 @@ public sealed record GroupSubmissionRules([property: JsonRequired] bool Automati
     public static GroupSubmissionRules Defaults() => new(false, "09:00", [1, 2, 3, 4, 5, 6, 0], "wait", 10, "18:00");
 }
 
-public sealed record GroupSubmissionSource(string Value, string Label, string SourceId, string FieldId);
+public sealed record GroupSubmissionSource(
+    string Value,
+    string Label,
+    string SourceId,
+    string FieldId,
+    string? ConnectionId = null,
+    string? ProviderType = null,
+    string? NamespaceId = null,
+    string? NamespaceName = null,
+    string? TableName = null,
+    string? FieldName = null,
+    string? DateFieldId = null,
+    string? DateFieldName = null,
+    string? FieldType = null,
+    string? Aggregation = null,
+    string? ViewId = null,
+    string? ViewName = null);
+public sealed record GroupSubmissionCatalogField(
+    string FieldId,
+    string DisplayName,
+    string FieldType,
+    bool IsNumeric,
+    bool IsDate);
+public sealed record GroupSubmissionCatalogView(
+    string ViewId,
+    string DisplayName);
+public sealed record GroupSubmissionCatalogTable(
+    string TableId,
+    string TableName,
+    string NamespaceId,
+    string NamespaceName,
+    IReadOnlyList<GroupSubmissionCatalogField> Fields,
+    IReadOnlyList<GroupSubmissionCatalogField> DateFields,
+    IReadOnlyList<GroupSubmissionCatalogView> Views);
 public sealed record GroupSubmissionPositionSample(string Date, string Cell);
 public sealed record GroupSubmissionSheetIdentity(string Template, string Sample);
 public sealed record GroupSubmissionDateIdentity(string Format, int Span, int Offset);
@@ -37,13 +71,38 @@ public sealed record GroupSubmissionPosition(
     GroupSubmissionPositionSample[]? Preview = null,
     string? Range = null);
 public sealed record GroupSubmissionPositionUpdate(string Id, GroupSubmissionPosition Position);
-public sealed record GroupSubmissionBusiness(string Id, string Name, GroupSubmissionSource DataSource,
-    GroupSubmissionPosition Position, string? DocumentId = null, int? DocumentRevision = null);
+public sealed record GroupSubmissionBusiness(
+    string Id,
+    string Name,
+    GroupSubmissionSource DataSource,
+    GroupSubmissionPosition Position,
+    string? DocumentId = null,
+    int? DocumentRevision = null,
+    string? DataSourceStatus = null,
+    string? DataSourceMessage = null);
 public sealed record GroupSubmissionDocument(string Id, int Revision);
 public sealed record GroupSubmissionConfiguration([property: JsonRequired] long Revision,
     GroupSubmissionBusiness[] Businesses, GroupSubmissionRules Rules);
-public sealed record GroupSubmissionConfigurationView(long Revision, GroupSubmissionBusiness[] Businesses,
-    GroupSubmissionRules Rules, bool HasBusiness, DateTimeOffset? NextRunAt, IReadOnlyList<GroupSubmissionSource> DataOptions);
+public sealed record GroupSubmissionCatalogContext(
+    IReadOnlyList<GroupSubmissionSource> Sources,
+    string CatalogStatus = "ready",
+    string? CatalogError = null,
+    string? ConnectionName = null,
+    DataCatalog? LiveCatalog = null,
+    IReadOnlySet<string>? VisibleTableIds = null,
+    TeableQuerySettings? LegacyMapping = null,
+    IReadOnlyList<GroupSubmissionCatalogTable>? CatalogTables = null);
+public sealed record GroupSubmissionConfigurationView(
+    long Revision,
+    GroupSubmissionBusiness[] Businesses,
+    GroupSubmissionRules Rules,
+    bool HasBusiness,
+    DateTimeOffset? NextRunAt,
+    IReadOnlyList<GroupSubmissionSource> DataOptions,
+    string CatalogStatus = "ready",
+    string? CatalogError = null,
+    string? ConnectionName = null,
+    IReadOnlyList<GroupSubmissionCatalogTable>? CatalogTables = null);
 public sealed record GroupSubmissionSaveResult(GroupSubmissionConfigurationView? Configuration = null,
     string? Error = null, IReadOnlyDictionary<string, string>? FieldErrors = null, bool Conflict = false);
 
@@ -59,10 +118,51 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
         () => new(0, [], GroupSubmissionRules.Defaults()), IsValid, diagnostic);
 
     public GroupSubmissionConfigurationView Read(GroupSubmissionDocument? document, IReadOnlyList<GroupSubmissionSource> sources) =>
-        Present(_store.Read(), document, sources);
+        Read(document, new GroupSubmissionCatalogContext(sources));
+
+    public GroupSubmissionConfigurationView Read(GroupSubmissionDocument? document, GroupSubmissionCatalogContext catalog)
+    {
+        var current = _store.Read();
+        if (catalog.CatalogStatus == "ready" &&
+            File.Exists(path) &&
+            current.Businesses.Any(item => TryResolveLiveSource(item.DataSource, catalog) is { } resolved && resolved != item.DataSource))
+        {
+            current = _store.Update<GroupSubmissionConfiguration>(latest =>
+            {
+                var changed = false;
+                var refreshed = new GroupSubmissionBusiness[latest.Businesses.Length];
+                for (var i = 0; i < latest.Businesses.Length; i++)
+                {
+                    var item = latest.Businesses[i];
+                    var resolved = TryResolveLiveSource(item.DataSource, catalog);
+                    if (resolved is not null && resolved != item.DataSource)
+                    {
+                        refreshed[i] = item with { DataSource = resolved, DataSourceStatus = null, DataSourceMessage = null };
+                        changed = true;
+                    }
+                    else
+                    {
+                        refreshed[i] = item;
+                    }
+                }
+
+                if (!changed)
+                    return (null, latest);
+
+                var next = latest with { Businesses = refreshed };
+                return (next, next);
+            });
+        }
+
+        return Present(current, document, catalog);
+    }
 
     public GroupSubmissionSaveResult Save(JsonElement payload, GroupSubmissionDocument? document,
-        IReadOnlyList<GroupSubmissionSource> sources)
+        IReadOnlyList<GroupSubmissionSource> sources) =>
+        Save(payload, document, new GroupSubmissionCatalogContext(sources));
+
+    public GroupSubmissionSaveResult Save(JsonElement payload, GroupSubmissionDocument? document,
+        GroupSubmissionCatalogContext catalog)
     {
         if (payload.ValueKind != JsonValueKind.Object || !payload.TryGetProperty("revision", out var expected) ||
             expected.ValueKind != JsonValueKind.Number || !expected.TryGetInt64(out var revision) || revision < 0)
@@ -77,7 +177,8 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
             var hasBusinesses = payload.TryGetProperty("businesses", out var businessesEl);
             var hasBusinessPositions = payload.TryGetProperty("businessPositions", out var positionsEl);
             var hasRemoval = payload.TryGetProperty("deleteBusinessId", out var removal);
-            if (new[] { hasRules, hasBusiness, hasBusinesses, hasBusinessPositions, hasRemoval }.Count(value => value) != 1)
+            var hasBatchRemoval = payload.TryGetProperty("deleteBusinessIds", out var batchRemovalEl);
+            if (new[] { hasRules, hasBusiness, hasBusinesses, hasBusinessPositions, hasRemoval, hasBatchRemoval }.Count(value => value) != 1)
                 return (null, new(Error: "请选择一项配置变更。"));
 
             var updated = current;
@@ -105,8 +206,13 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
                     if (string.IsNullOrEmpty(name)) errors["business.name"] = "请输入业务名称。";
                     else if (current.Businesses.Any(item => item.Id != id && string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)))
                         errors["business.name"] = "业务名称已存在。";
-                    var source = sources.FirstOrDefault(option => MatchesSource(option, candidate.DataSource));
-                    if (source is null) errors["business.dataSource"] = "请选择可用的数据库表和字段。";
+                    var source = catalog.CatalogStatus == "ready"
+                        ? ResolveSourceForSave(candidate.DataSource, catalog)
+                        : null;
+                    if (catalog.CatalogStatus != "ready")
+                        errors["business.dataSource"] = catalog.CatalogError ?? "请先在全局设置中配置数据库连接并刷新数据源。";
+                    else if (source is null)
+                        errors["business.dataSource"] = "请选择可用的数据库表和字段。";
 
                     var existing = current.Businesses.FirstOrDefault(item => item.Id == id);
                     var canKeepInvalid = existing is not null && PresentPosition(existing, document).Status == "invalid";
@@ -157,8 +263,12 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
                                 errors[$"businesses[{i}].name"] = "请输入业务名称。";
                             else if (!seenNames.Add(name))
                                 errors[$"businesses[{i}].name"] = "业务名称已存在。";
-                            var source = sources.FirstOrDefault(option => MatchesSource(option, candidate.DataSource));
-                            if (source is null)
+                            var source = catalog.CatalogStatus == "ready"
+                                ? ResolveSourceForSave(candidate.DataSource, catalog)
+                                : null;
+                            if (catalog.CatalogStatus != "ready")
+                                errors[$"businesses[{i}].dataSource"] = catalog.CatalogError ?? "请先在全局设置中配置数据库连接并刷新数据源。";
+                            else if (source is null)
                                 errors[$"businesses[{i}].dataSource"] = "请选择可用的数据库表和字段。";
                             var position = NormalizeSavePosition(candidate.Position, allowUnconfigured: true, allowInvalid: false);
                             if (position is null)
@@ -216,14 +326,44 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
                     }
                 }
             }
-            else if (removal.ValueKind != JsonValueKind.String || !current.Businesses.Any(item => item.Id == removal.GetString()))
-                errors["deleteBusinessId"] = "找不到要删除的业务，请刷新后重试。";
-            else
-                updated = current with { Businesses = current.Businesses.Where(item => item.Id != removal.GetString()).ToArray() };
+            else if (hasRemoval)
+            {
+                if (removal.ValueKind != JsonValueKind.String || !current.Businesses.Any(item => item.Id == removal.GetString()))
+                    errors["deleteBusinessId"] = "找不到要删除的业务，请刷新后重试。";
+                else
+                    updated = current with { Businesses = current.Businesses.Where(item => item.Id != removal.GetString()).ToArray() };
+            }
+            else if (hasBatchRemoval)
+            {
+                if (batchRemovalEl.ValueKind != JsonValueKind.Array || batchRemovalEl.GetArrayLength() is < 1 or > MaxBatchSize)
+                {
+                    errors["deleteBusinessIds"] = $"请提供 1 至 {MaxBatchSize} 个要删除的业务。";
+                }
+                else
+                {
+                    var existingIds = current.Businesses.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+                    var seenIds = new HashSet<string>(StringComparer.Ordinal);
+                    var invalid = false;
+                    foreach (var el in batchRemovalEl.EnumerateArray())
+                    {
+                        var id = el.ValueKind == JsonValueKind.String ? el.GetString()?.Trim() ?? "" : "";
+                        if (string.IsNullOrEmpty(id) || !seenIds.Add(id) || !existingIds.Contains(id))
+                        {
+                            invalid = true;
+                            break;
+                        }
+                    }
+
+                    if (invalid)
+                        errors["deleteBusinessIds"] = "找不到要删除的业务，请刷新后重试。";
+                    else
+                        updated = current with { Businesses = current.Businesses.Where(item => !seenIds.Contains(item.Id)).ToArray() };
+                }
+            }
 
             if (errors.Count > 0) return (null, new(Error: "请检查标记的字段。", FieldErrors: errors));
             updated = updated with { Revision = checked(current.Revision + 1) };
-            return (updated, new(Configuration: Present(updated, document, sources)));
+            return (updated, new(Configuration: Present(updated, document, catalog)));
         });
     }
 
@@ -249,13 +389,214 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
     private static bool MatchesSource(GroupSubmissionSource option, GroupSubmissionSource? candidate) =>
         candidate is not null && option.SourceId == candidate.SourceId && option.FieldId == candidate.FieldId;
 
-    private static GroupSubmissionConfigurationView Present(GroupSubmissionConfiguration config, GroupSubmissionDocument? document,
-        IReadOnlyList<GroupSubmissionSource> sources)
+    private static GroupSubmissionSource? ResolveSourceForSave(GroupSubmissionSource? candidate, GroupSubmissionCatalogContext catalog)
     {
-        var businesses = config.Businesses.Select(item => item with { Position = PresentPosition(item, document) }).ToArray();
-        var hasBusiness = businesses.Any(item => item.Position.Status == "configured" && sources.Any(source => MatchesSource(source, item.DataSource)));
+        if (candidate is null) return null;
+        var matched = catalog.Sources.FirstOrDefault(option => MatchesSource(option, candidate));
+        return matched is null ? null : ApplySourceCustomizations(matched, candidate, catalog);
+    }
+
+    private static GroupSubmissionSource? TryResolveLiveSource(GroupSubmissionSource? stored, GroupSubmissionCatalogContext catalog)
+    {
+        if (stored is null) return null;
+        var direct = catalog.Sources.FirstOrDefault(option => MatchesSource(option, stored));
+        if (direct is not null)
+            return ApplySourceCustomizations(direct, stored, catalog);
+
+        if (catalog.LegacyMapping is not null)
+        {
+            var legacySource = catalog.LegacyMapping.Sources.FirstOrDefault(s =>
+                string.Equals(s.Id, stored.SourceId, StringComparison.Ordinal));
+            var legacyField = legacySource?.Fields.FirstOrDefault(f =>
+                string.Equals(f.Id, stored.FieldId, StringComparison.Ordinal));
+            if (legacySource is not null && legacyField is not null &&
+                !string.IsNullOrWhiteSpace(legacySource.TableId) && !string.IsNullOrWhiteSpace(legacyField.TeableId))
+            {
+                var migrated = catalog.Sources.FirstOrDefault(option =>
+                    string.Equals(option.SourceId, legacySource.TableId, StringComparison.Ordinal) &&
+                    string.Equals(option.FieldId, legacyField.TeableId, StringComparison.Ordinal));
+                return migrated is null ? null : ApplySourceCustomizations(migrated, stored, catalog);
+            }
+        }
+
+        return null;
+    }
+
+    private static GroupSubmissionSource ApplySourceCustomizations(
+        GroupSubmissionSource option,
+        GroupSubmissionSource candidate,
+        GroupSubmissionCatalogContext catalog)
+    {
+        var aggregation = BusinessDataAggregations.TryNormalize(candidate.Aggregation, out var normalizedAgg)
+            ? normalizedAgg
+            : option.Aggregation;
+
+        var dateFieldId = option.DateFieldId;
+        var dateFieldName = option.DateFieldName;
+        var viewId = option.ViewId;
+        var viewName = option.ViewName;
+
+        var liveTable = catalog.LiveCatalog?.Namespaces
+            .SelectMany(ns => ns.Tables)
+            .FirstOrDefault(t => string.Equals(t.TableId, option.SourceId, StringComparison.Ordinal));
+
+        if (liveTable is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate.DateFieldId))
+            {
+                var requestedDate = liveTable.Fields.FirstOrDefault(f =>
+                    string.Equals(f.FieldId, candidate.DateFieldId.Trim(), StringComparison.Ordinal) && f.IsDate);
+                if (requestedDate is not null)
+                {
+                    dateFieldId = requestedDate.FieldId;
+                    dateFieldName = requestedDate.DisplayName;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(candidate.ViewId))
+            {
+                var requestedView = liveTable.Views.FirstOrDefault(v =>
+                    string.Equals(v.ViewId, candidate.ViewId.Trim(), StringComparison.Ordinal));
+                if (requestedView is not null)
+                {
+                    viewId = requestedView.ViewId;
+                    viewName = requestedView.DisplayName;
+                }
+                else
+                {
+                    viewId = null;
+                    viewName = null;
+                }
+            }
+            else
+            {
+                viewId = null;
+                viewName = null;
+            }
+        }
+
+        return option with
+        {
+            Aggregation = aggregation,
+            DateFieldId = dateFieldId,
+            DateFieldName = dateFieldName,
+            ViewId = viewId,
+            ViewName = viewName
+        };
+    }
+
+    private static (GroupSubmissionSource DataSource, string Status, string? Message) ResolveDataSourceState(
+        GroupSubmissionSource stored,
+        GroupSubmissionCatalogContext catalog)
+    {
+        if (catalog.CatalogStatus != "ready")
+            return (stored, "unverified", null);
+
+        var matched = TryResolveLiveSource(stored, catalog);
+        if (matched is not null)
+            return (matched, "valid", null);
+
+        return (stored, "needs_rebind", DiagnoseMissingSource(stored, catalog));
+    }
+
+    private static string DiagnoseMissingSource(GroupSubmissionSource stored, GroupSubmissionCatalogContext catalog)
+    {
+        if (catalog.LiveCatalog is null)
+            return "原数据来源已删除或不可用，请重新选择。";
+
+        var targetTableId = stored.SourceId;
+        var targetFieldId = stored.FieldId;
+        string? legacyTableName = null;
+        string? legacyFieldName = null;
+
+        if (catalog.LegacyMapping is not null)
+        {
+            var legacySource = catalog.LegacyMapping.Sources.FirstOrDefault(s =>
+                string.Equals(s.Id, stored.SourceId, StringComparison.Ordinal));
+            var legacyField = legacySource?.Fields.FirstOrDefault(f =>
+                string.Equals(f.Id, stored.FieldId, StringComparison.Ordinal));
+            if (legacySource is not null && legacyField is not null &&
+                !string.IsNullOrWhiteSpace(legacySource.TableId) && !string.IsNullOrWhiteSpace(legacyField.TeableId))
+            {
+                targetTableId = legacySource.TableId;
+                targetFieldId = legacyField.TeableId;
+                legacyTableName = legacySource.Name;
+                legacyFieldName = legacyField.Name;
+            }
+        }
+
+        var liveTable = catalog.LiveCatalog.Namespaces
+            .SelectMany(ns => ns.Tables)
+            .FirstOrDefault(t => string.Equals(t.TableId, targetTableId, StringComparison.Ordinal));
+        if (liveTable is null)
+        {
+            var tableName = FirstNonEmpty(stored.TableName, legacyTableName, ExtractLabelPart(stored.Label, 0), targetTableId);
+            return $"原数据表「{tableName}」已删除或不可访问，请重新选择数据来源。";
+        }
+
+        if (catalog.VisibleTableIds is not null && !catalog.VisibleTableIds.Contains(liveTable.TableId))
+            return $"原数据表「{liveTable.DisplayName}」当前未在可见范围内，请重新选择数据来源。";
+
+        var liveField = liveTable.Fields.FirstOrDefault(f =>
+            string.Equals(f.FieldId, targetFieldId, StringComparison.Ordinal));
+        if (liveField is null)
+        {
+            var fieldName = FirstNonEmpty(stored.FieldName, legacyFieldName, ExtractLabelPart(stored.Label, 1), targetFieldId);
+            return $"表「{liveTable.DisplayName}」的原字段「{fieldName}」已删除，请重新选择数据来源。";
+        }
+
+        if (!liveField.IsNumeric || string.Equals(liveField.RawType, "autoNumber", StringComparison.OrdinalIgnoreCase))
+            return $"表「{liveTable.DisplayName}」的字段「{liveField.DisplayName}」类型已变更，不支持数值填报，请重新选择。";
+
+        return "原数据来源已删除或不可用，请重新选择。";
+    }
+
+    private static string? ExtractLabelPart(string? label, int index)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return null;
+        var parts = label.Split(" · ", StringSplitOptions.TrimEntries);
+        return parts.Length >= 2 && index < parts.Length && !string.IsNullOrWhiteSpace(parts[index])
+            ? parts[index]
+            : null;
+    }
+
+    private static string FirstNonEmpty(params string?[] candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+                return candidate.Trim();
+        }
+        return string.Empty;
+    }
+
+    private static GroupSubmissionConfigurationView Present(GroupSubmissionConfiguration config, GroupSubmissionDocument? document,
+        GroupSubmissionCatalogContext catalog)
+    {
+        var businesses = config.Businesses.Select(item =>
+        {
+            var (resolvedSource, status, message) = ResolveDataSourceState(item.DataSource, catalog);
+            return item with
+            {
+                DataSource = resolvedSource,
+                Position = PresentPosition(item, document),
+                DataSourceStatus = status,
+                DataSourceMessage = message
+            };
+        }).ToArray();
+        var hasBusiness = businesses.Any(item => item.Position.Status == "configured" && item.DataSourceStatus == "valid");
         var nextRunAt = TencentSheetTaskScheduler.NextGroupSubmissionRun(config.Rules, hasBusiness, DateTimeOffset.Now, TimeZoneInfo.Local);
-        return new(config.Revision, businesses, config.Rules, hasBusiness, nextRunAt, sources);
+        return new(
+            config.Revision,
+            businesses,
+            config.Rules,
+            hasBusiness,
+            nextRunAt,
+            catalog.Sources,
+            catalog.CatalogStatus,
+            catalog.CatalogError,
+            catalog.ConnectionName,
+            catalog.CatalogTables);
     }
 
     private static GroupSubmissionPosition PresentPosition(GroupSubmissionBusiness item, GroupSubmissionDocument? document)

@@ -169,6 +169,9 @@ beforeEach(() => {
     if (operation === 'data.quickLookup') {
       return Promise.resolve(payload?.mode === 'date' ? dateResultFixture : keywordResultFixture)
     }
+    if (operation === 'data.openConnection') {
+      return Promise.resolve({ opened: true })
+    }
     return Promise.resolve({})
   })
 
@@ -190,7 +193,11 @@ describe('DatabaseViewerPage (数据查询)', () => {
 
     expect(container.textContent).toContain('数据查询')
     expect(container.textContent).toContain('已接入 2 张表')
-    expect(container.querySelector('a[href="https://teable.example.invalid"]')?.textContent).toContain('打开 Teable')
+    const openTeableBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('打开 Teable'))!
+    expect(openTeableBtn).toBeDefined()
+    await act(async () => { openTeableBtn.click() })
+    await flushUi()
+    expect(invoke).toHaveBeenCalledWith('data.openConnection', { connectionId: 'teable-default' }, 15000)
 
     const input = container.querySelector<HTMLInputElement>('input[aria-label="查询关键词"]')!
     await setInputValue(input, '新业气化炉')

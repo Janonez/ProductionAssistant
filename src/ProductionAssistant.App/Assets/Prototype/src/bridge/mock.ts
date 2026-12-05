@@ -10,6 +10,7 @@ const responses: {
   'data.getCatalog': DataCatalog
   'data.queryTable': DataQueryResult
   'data.quickLookup': QuickLookupResult
+  'data.openConnection': { opened: boolean }
 } = {
   'database.getState': {
     provider: 'MOCK_BROWSER_PREVIEW_1_2', usesBusinessSections: false, businessSections: [],
@@ -120,6 +121,7 @@ const responses: {
     ],
     warnings: [],
   },
+  'data.openConnection': { opened: true },
 }
 
 export async function invoke<T>(operation: string, _payload?: unknown): Promise<T> {

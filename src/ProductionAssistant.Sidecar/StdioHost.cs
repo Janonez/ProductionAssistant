@@ -57,6 +57,7 @@ internal sealed class StdioHost : IBridgeHost
         "data.saveVisibleTables",
         "data.queryTable",
         "data.quickLookup",
+        "data.openConnection",
         "automation.list",
         "daily.list",
         "daily.create",

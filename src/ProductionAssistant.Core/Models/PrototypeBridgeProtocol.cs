@@ -18,6 +18,7 @@ public static class PrototypeBridgeProtocol
         "data.saveVisibleTables",
         "data.queryTable",
         "data.quickLookup",
+        "data.openConnection",
         "production.parse",
         "production.check",
         "production.write",

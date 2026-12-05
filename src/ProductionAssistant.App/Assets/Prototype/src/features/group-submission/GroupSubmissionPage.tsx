@@ -8,7 +8,7 @@ import { SubmissionSettings } from './SubmissionSettings'
 import { SubmissionHistory } from './SubmissionHistory'
 import type { SubmissionJob } from './types'
 
-export function GroupSubmissionPage() {
+export function GroupSubmissionPage({ openSettings }: { openSettings?: () => void } = {}) {
   const local = useLocalData()
   const [cachedList] = useState(() => local.peek<{ tasks: { id: string; name: string; taskType: string }[] }>('automation.list'))
   const cachedDocuments = cachedList?.tasks?.filter(task => task.taskType === 'tencent_sheet_fill')
@@ -57,7 +57,7 @@ export function GroupSubmissionPage() {
       <TabsContent value="submission" forceMount hidden={tab !== 'submission'}><SubmissionWorkbench key={job?.id ?? 'new'} businessDate={job?.businessDate} connected={ready && !!job} loading={!ready && !configurationError} error={configurationError} configure={() => { setSettingsOpened(true); setTab('settings') }} /></TabsContent>
       <TabsContent value="history" forceMount hidden={tab !== 'history'}>{listError ? configurationError : listReady && historyOpened && <SubmissionHistory key={selectedId || 'new'} id={selectedId || undefined} />}</TabsContent>
       <TabsContent value="settings" forceMount hidden={tab !== 'settings'}>{settingsOpened &&
-        <SubmissionSettings configurationLoading={!ready && !job} configurationError={configurationError} job={job} onSaved={value => { local.set('tencentSheet.get', value, { id: value.id }); setJob(value) }} onCreated={setSelectedId} />
+        <SubmissionSettings configurationLoading={!ready && !job} configurationError={configurationError} job={job} onSaved={value => { local.set('tencentSheet.get', value, { id: value.id }); setJob(value) }} onCreated={setSelectedId} openSettings={openSettings} />
       }</TabsContent>
     </Tabs>
   </section>

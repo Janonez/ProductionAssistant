@@ -94,12 +94,22 @@ export type DataQueryMetadata = {
   requestCount: number
 }
 
+export type DataSampleRecord = {
+  recordId: string
+  dateText?: string | null
+  numericValue?: number | null
+  fields: Record<string, unknown>
+}
+
 export type DataQueryResult = {
   succeeded: boolean
   status: string
   message: string
   value: number | null
   rowCount: number
+  unit?: string | null
+  decimalPlaces?: number | null
+  sampleRecords?: DataSampleRecord[] | null
   metadata: DataQueryMetadata
   columns?: DataFieldSchema[] | null
   records?: Record<string, unknown>[] | null

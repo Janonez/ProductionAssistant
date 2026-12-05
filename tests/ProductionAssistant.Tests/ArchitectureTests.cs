@@ -153,7 +153,7 @@ public sealed class ArchitectureTests
         foreach (var op in new[]
         {
             "listConnections", "testConnection", "getCatalog",
-            "saveVisibleTables", "queryTable", "quickLookup"
+            "saveVisibleTables", "queryTable", "quickLookup", "openConnection"
         })
             Assert.True(PrototypeBridgeProtocol.IsAllowed("data." + op));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("filesystem.read"));
@@ -184,7 +184,7 @@ public sealed class ArchitectureTests
     public void Prototype_bridge_allowlist_no_longer_contains_native_navigation()
     {
         Assert.DoesNotContain("app.navigateNative", PrototypeBridgeProtocol.AllowedOperations);
-        Assert.Equal(103, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Equal(104, PrototypeBridgeProtocol.AllowedOperations.Count);
     }
 
     [Fact]

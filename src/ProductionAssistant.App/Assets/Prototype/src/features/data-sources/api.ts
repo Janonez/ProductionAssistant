@@ -83,6 +83,10 @@ export function testDataConnection(payload: {
   return invoke<DataConnectionTestResult>('data.testConnection', payload, 60000)
 }
 
+export function openDataConnection(connectionId = 'teable-default'): Promise<{ opened: boolean }> {
+  return invoke<{ opened: boolean }>('data.openConnection', { connectionId }, 15000)
+}
+
 export function getDataCatalog(connectionId = 'teable-default'): Promise<DataCatalog> {
   return invoke<DataCatalog>('data.getCatalog', { connectionId }, 60000)
 }
@@ -98,9 +102,14 @@ export function saveVisibleTables(payload: {
 export function queryDataTable(payload: {
   connectionId?: string
   tableId: string
+  valueFieldId?: string
+  viewId?: string
   dateFieldId?: string
   startDate?: string
   endDate?: string
+  aggregation?: string
+  includeSampleRecords?: boolean
+  sampleLimit?: number
   limit?: number
   search?: string
 }): Promise<DataQueryResult> {

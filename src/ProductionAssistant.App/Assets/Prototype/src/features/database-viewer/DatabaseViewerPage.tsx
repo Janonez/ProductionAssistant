@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Calendar as CalendarIcon, Database, ExternalLink, RefreshCw, Search, Settings2, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { PageHeader, PageShell } from '../../components/layout/PageShell'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
@@ -15,6 +16,7 @@ import {
   getRelativeDateString,
   getTodayDateString,
   listDataConnections,
+  openDataConnection,
   quickLookupData,
 } from '../data-sources/api'
 import type {
@@ -99,6 +101,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
   const [connectionEndpoint, setConnectionEndpoint] = useState('')
 
   const [querying, setQuerying] = useState(false)
+  const [openingExternal, setOpeningExternal] = useState(false)
   const [queryError, setQueryError] = useState('')
   const [result, setResult] = useState<QuickLookupResult | null>(null)
   const [globalShowEmpty, setGlobalShowEmpty] = useState(false)
@@ -289,6 +292,20 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
 
   const teableExternalUrl = /^https?:\/\//i.test(connectionEndpoint) ? connectionEndpoint : ''
 
+  async function handleOpenTeable() {
+    if (!teableExternalUrl || openingExternal) return
+    setOpeningExternal(true)
+    try {
+      await openDataConnection(DEFAULT_CONNECTION_ID)
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : '无法在浏览器中打开 Teable。'
+      toast.error(message)
+      setQueryError(message)
+    } finally {
+      setOpeningExternal(false)
+    }
+  }
+
   return (
     <PageShell data-page="database-viewer" data-shadcn-surface="">
       <PageHeader
@@ -310,11 +327,15 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
               <span>{catalogLoading ? '刷新中…' : '刷新目录'}</span>
             </Button>
             {teableExternalUrl && (
-              <Button type="button" variant="outline" size="sm" asChild>
-                <a href={teableExternalUrl} target="_blank" rel="noreferrer">
-                  <ExternalLink className="size-4" />
-                  <span>打开 Teable</span>
-                </a>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={openingExternal}
+                onClick={() => void handleOpenTeable()}
+              >
+                <ExternalLink className="size-4" />
+                <span>{openingExternal ? '正在打开…' : '打开 Teable'}</span>
               </Button>
             )}
           </>

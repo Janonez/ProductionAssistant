@@ -24,7 +24,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         "notionFill.runs", "settings.open", "settings.saveConnection", "settings.refreshDataSources", "automation.list", "daily.list", "daily.get", "daily.runs", "report.getState",
         "settings.saveNotification", "settings.saveNotificationRules",
         "data.listConnections", "data.testConnection", "data.getCatalog",
-        "data.saveVisibleTables", "data.queryTable", "data.quickLookup",
+        "data.saveVisibleTables", "data.queryTable", "data.quickLookup", "data.openConnection",
         "daily.create", "daily.saveTemplate",
         "tencentSheet.sessionStatus", "tencentSheet.sessionOpen", "tencentSheet.sessionVerify", "tencentSheet.sessionClose",
         "tencentSheet.sessionClear", "tencentSheet.sessionLoginBegin", "tencentSheet.sessionLoginStatus", "tencentSheet.sessionLoginRefresh", "tencentSheet.sessionLoginCancel",

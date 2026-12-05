@@ -43,9 +43,10 @@ module.exports = async function checkBusinessConfiguration(page) {
   await addDialog.waitFor();
   assert.equal(await addDialog.getByRole('button', { name: '添加并录制位置', exact: true }).isDisabled(), true);
 
-  // Batch check two sources, verify default names, and cancel without saving
-  await addDialog.getByRole('checkbox', { name: '设备 · 运行时长', exact: true }).click();
-  assert.equal(await addDialog.getByRole('textbox', { name: '设备 · 运行时长 业务名称', exact: true }).inputValue(), '运行时长');
+  // Batch check source in table -> field cascading UI, verify pure field name, and cancel without saving
+  await addDialog.getByRole('combobox', { name: '选择数据表', exact: true }).waitFor();
+  await addDialog.getByRole('checkbox', { name: '运行时长', exact: true }).click();
+  assert.equal(await addDialog.getByRole('textbox', { name: '运行时长 业务名称', exact: true }).inputValue(), '运行时长');
   await addDialog.getByRole('button', { name: '关闭', exact: true }).click();
   await addDialog.waitFor({ state: 'hidden' });
   assert.equal(await rows.count(), 0);
@@ -53,9 +54,9 @@ module.exports = async function checkBusinessConfiguration(page) {
   // Batch add and immediately record
   await addButton.click();
   await addDialog.waitFor();
-  await addDialog.getByRole('checkbox', { name: '设备 · 运行时长', exact: true }).click();
-  await addDialog.getByRole('checkbox', { name: '设备 · 入库量', exact: true }).click();
-  await addDialog.getByRole('textbox', { name: '设备 · 入库量 业务名称', exact: true }).fill('自定义入库');
+  await addDialog.getByRole('checkbox', { name: '运行时长', exact: true }).click();
+  await addDialog.getByRole('checkbox', { name: '入库量', exact: true }).click();
+  await addDialog.getByRole('textbox', { name: '入库量 业务名称', exact: true }).fill('自定义入库');
   await addDialog.getByRole('button', { name: '添加并录制位置', exact: true }).click();
 
   // Wait for recording flow to finish into preview confirmation
@@ -68,9 +69,24 @@ module.exports = async function checkBusinessConfiguration(page) {
   assert.equal(await rows.count(), 2);
   await business.getByText('2/2 已定位', { exact: true }).waitFor();
   assert.equal(await business.locator('[aria-label="业务列表"] [data-slot=item-description]').count(), 0);
-  assert.equal(await rows.first().locator('[data-slot=badge]').count(), 0);
+  assert.equal(await rows.first().locator('[data-slot=badge]').count(), 1);
+  assert.equal(await rows.first().locator('[data-slot=badge]').textContent(), '下料、焊接 · 第9行');
   assert.equal(await rows.first().getByRole('switch').count(), 0);
   assert.ok(!(await rows.first().textContent()).match(/起|每天|步长|日期轴|按日期找列|F9/));
+
+  // Verify batch management mode (select all, batch delete cancel, exit)
+  await business.getByRole('button', { name: '批量管理', exact: true }).click();
+  const batchToolbar = business.getByRole('toolbar', { name: '批量管理操作', exact: true });
+  await batchToolbar.waitFor();
+  await batchToolbar.getByRole('checkbox', { name: '全选业务', exact: true }).click();
+  await batchToolbar.getByText('已选 2/2 项', { exact: true }).waitFor();
+  await batchToolbar.getByRole('button', { name: '批量删除', exact: true }).click();
+  const batchConfirm = page.getByRole('alertdialog', { name: '批量删除业务', exact: true });
+  await batchConfirm.waitFor();
+  await batchConfirm.getByRole('button', { name: '取消', exact: true }).click();
+  await batchConfirm.waitFor({ state: 'hidden' });
+  await business.getByRole('button', { name: '完成管理', exact: true }).click();
+  await batchToolbar.waitFor({ state: 'hidden' });
 
   // Verify standalone preview dialog when all businesses are configured
   await business.getByRole('button', { name: '预览位置', exact: true }).click();

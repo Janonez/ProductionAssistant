@@ -1,4 +1,42 @@
-export type BusinessDataOption = { value: string; label: string; sourceId?: string; fieldId?: string }
+export type BusinessDataOption = {
+  value: string
+  label: string
+  sourceId?: string
+  fieldId?: string
+  connectionId?: string | null
+  providerType?: string | null
+  namespaceId?: string | null
+  namespaceName?: string | null
+  tableName?: string | null
+  fieldName?: string | null
+  dateFieldId?: string | null
+  dateFieldName?: string | null
+  fieldType?: string | null
+  aggregation?: string | null
+  viewId?: string | null
+  viewName?: string | null
+}
+export type SubmissionCatalogField = {
+  fieldId: string
+  displayName: string
+  fieldType: string
+  isNumeric: boolean
+  isDate: boolean
+}
+export type SubmissionCatalogView = {
+  viewId: string
+  displayName: string
+}
+export type SubmissionCatalogTable = {
+  tableId: string
+  tableName: string
+  namespaceId: string
+  namespaceName: string
+  fields: SubmissionCatalogField[]
+  dateFields: SubmissionCatalogField[]
+  views: SubmissionCatalogView[]
+}
+export type BusinessDataSourceStatus = 'valid' | 'needs_rebind' | 'unverified'
 export type PositionSample = { date: string; cell: string }
 export type CellIdentity = {
   version: 1
@@ -42,7 +80,13 @@ export type InvalidPosition = {
   range?: string
 }
 export type BusinessPosition = { status: 'unconfigured' } | ConfiguredPosition | InvalidPosition
-export type BusinessConfigValue = { name: string; dataSource?: BusinessDataOption; position: BusinessPosition }
+export type BusinessConfigValue = {
+  name: string
+  dataSource?: BusinessDataOption
+  position: BusinessPosition
+  dataSourceStatus?: BusinessDataSourceStatus | null
+  dataSourceMessage?: string | null
+}
 export type BusinessListItem = BusinessConfigValue & { id: string }
 export type ExecutionRules = {
   automatic: boolean
@@ -59,6 +103,10 @@ export type SubmissionConfiguration = {
   hasBusiness: boolean
   nextRunAt: string | null
   dataOptions: BusinessDataOption[]
+  catalogStatus?: 'ready' | 'unconfigured' | 'error'
+  catalogError?: string | null
+  connectionName?: string | null
+  catalogTables?: SubmissionCatalogTable[]
 }
 export type BusinessPositionUpdate = { id: string; position: ConfiguredPosition }
 export type ConfigurationChange =
@@ -67,6 +115,7 @@ export type ConfigurationChange =
   | { businesses: BusinessListItem[] }
   | { businessPositions: BusinessPositionUpdate[] }
   | { deleteBusinessId: string }
+  | { deleteBusinessIds: string[] }
 export type ConfigurationSaveResult = { configuration?: SubmissionConfiguration; error?: string; fieldErrors?: Record<string, string>; conflict?: boolean }
 export type SaveConfiguration = (change: ConfigurationChange) => Promise<ConfigurationSaveResult>
 
@@ -147,6 +196,69 @@ export interface SubmissionPositionAdapter {
 export function defaultBusinessName(option: { label: string; value?: string }) {
   const parts = option.label.split(' · ').map(part => part.trim()).filter(Boolean)
   return parts.length > 1 ? parts[parts.length - 1] : option.label.trim()
+}
+
+export function formatSourceBrief(source?: BusinessDataOption): string {
+  if (!source) return ''
+  const tableName = source.tableName?.trim() ?? ''
+  const fieldName = source.fieldName?.trim() ?? ''
+  if (tableName && fieldName) return `${tableName} · ${fieldName}`
+  if (fieldName) return fieldName
+  return source.label?.trim() ?? ''
+}
+
+function shortSheetName(raw?: string | null): string {
+  const text = raw?.trim() ?? ''
+  if (!text) return ''
+  return text.replace(/[（(]\s*(?:\d{2,4}年|\{yy\}年|\{yyyy\}年)[^）)]*[）)]\s*$/, '').trim() || text
+}
+
+function extractAxisAnchor(address?: string | null, axis?: 'columns' | 'rows'): string {
+  const match = /^([A-Z]{1,3})(\d+)$/i.exec(address?.trim() ?? '')
+  if (!match) return ''
+  if (axis === 'rows') return `${match[1].toUpperCase()}列`
+  return `第${match[2]}行`
+}
+
+export function formatPositionBadge(position: BusinessPosition): {
+  label: string
+  title?: string
+  variant: 'secondary' | 'outline'
+  tone?: 'located' | 'fixed' | 'destructive' | 'muted'
+} {
+  if (position.status === 'unconfigured') {
+    return { label: '待录制位置', variant: 'outline', tone: 'muted' }
+  }
+  if (position.status === 'invalid') {
+    return { label: '需重新录制', variant: 'secondary', tone: 'destructive' }
+  }
+  if (position.mode === 'fixed') {
+    const sheet = shortSheetName(position.sheet)
+    const anchor = extractAxisAnchor(position.first.cell, position.direction === 'right' ? 'columns' : 'rows')
+    const label = sheet ? `固定间隔 · ${sheet}${anchor ? ' ' + anchor : ''}` : '固定间隔'
+    return {
+      label,
+      title: `固定间隔定位：${position.sheet}`,
+      variant: 'secondary',
+      tone: 'fixed',
+    }
+  }
+  const sheet = shortSheetName(position.identity.sheet.sample || position.identity.evidence.sheet)
+  const anchor = extractAxisAnchor(position.identity.evidence.address, position.identity.axis)
+  const label = sheet && anchor
+    ? `${sheet} · ${anchor}`
+    : sheet
+      ? `已定位 · ${sheet}`
+      : anchor
+        ? `已定位 · ${anchor}`
+        : '已定位'
+  const pathText = position.identity.pathLabels.length ? ` · ${position.identity.pathLabels.join(' / ')}` : ''
+  return {
+    label,
+    title: `填报位置：${position.identity.evidence.sheet}${pathText}`,
+    variant: 'secondary',
+    tone: 'located',
+  }
 }
 
 export function positionSummaryText(position: BusinessPosition) {

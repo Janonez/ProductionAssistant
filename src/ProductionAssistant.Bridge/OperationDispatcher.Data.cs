@@ -79,6 +79,33 @@ public sealed partial class OperationDispatcher
         return await provider.TestConnectionAsync(profile, cancellationToken);
     }
 
+    internal object OpenDataConnection(JsonElement payload, Action<Uri>? launcher = null)
+    {
+        var connectionId = ReadString(payload, "connectionId").Trim();
+        if (string.IsNullOrWhiteSpace(connectionId))
+            connectionId = DataConnectionStore.DefaultTeableConnectionId;
+
+        var connections = AppServices.CreateDataConnectionStore();
+        var profile = RequireRuntimeProfile(connections, connectionId);
+
+        if (!Uri.TryCreate(profile.Endpoint.Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new InvalidOperationException("数据库连接地址无效，请检查连接设置。");
+        }
+
+        if (launcher is not null)
+        {
+            launcher(uri);
+        }
+        else
+        {
+            using var process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+
+        return new { opened = true };
+    }
+
     internal async Task<object> GetDataCatalogAsync(
         JsonElement payload,
         CancellationToken cancellationToken,
@@ -152,6 +179,7 @@ public sealed partial class OperationDispatcher
 
         var store = AppServices.CreateDataTableVisibilityStore();
         var saved = store.SaveForConnection(connectionId, mode, entries);
+        InvalidateGroupSubmissionCatalogCache();
         var visibleTableIds = saved.VisibleTables.Select(t => t.TableId).ToArray();
         var message = saved.Mode == DataTableVisibilityModes.All
             ? "已设为全部数据表对业务模块可见。"
@@ -206,16 +234,66 @@ public sealed partial class OperationDispatcher
 
         var limit = Math.Clamp(ReadInt(payload, "limit", defaultValue: 50), 1, 200);
         var search = ReadString(payload, "search").Trim();
+        var aggregationText = ReadString(payload, "aggregation").Trim();
+        var valueFieldId = ReadString(payload, "valueFieldId").Trim();
+        var viewId = ReadString(payload, "viewId").Trim();
         var resolvedProviders = providers ?? AppServices.DataProviders;
         var connections = AppServices.CreateDataConnectionStore();
         var profile = RequireRuntimeProfile(connections, connectionId);
         var provider = resolvedProviders.Get(profile.ProviderType);
 
+        if (!string.IsNullOrWhiteSpace(aggregationText))
+        {
+            if (!BusinessDataAggregations.TryNormalize(aggregationText, out var normalizedAgg))
+                throw new ArgumentException($"不支持的统计方式：{aggregationText}。");
+
+            if (BusinessDataAggregations.RequiresNumericValueField(normalizedAgg) && string.IsNullOrWhiteSpace(valueFieldId))
+                throw new ArgumentException("请选择要汇总的数值字段。");
+
+            var includeSampleRecords = !(payload.ValueKind == JsonValueKind.Object &&
+                payload.TryGetProperty("includeSampleRecords", out var sampleEl) &&
+                sampleEl.ValueKind == JsonValueKind.False);
+            var sampleLimit = Math.Clamp(ReadInt(payload, "sampleLimit", defaultValue: 20), 1, 20);
+            var projection = new[] { dateFieldId, valueFieldId }
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+
+            var aggQuery = new QueryDefinition(
+                ConnectionId: connectionId,
+                ProviderType: provider.ProviderType,
+                TableId: tableId,
+                ViewId: string.IsNullOrWhiteSpace(viewId) ? null : viewId,
+                ProjectionFieldIds: projection,
+                DateFilter: dateFilter,
+                Aggregation: new QueryAggregation(valueFieldId, normalizedAgg),
+                IncludeSampleRecords: includeSampleRecords,
+                SampleLimit: sampleLimit,
+                MaxFallbackRows: 5000);
+
+            var result = await provider.QueryAsync(profile, aggQuery, cancellationToken);
+            if (!result.Succeeded && result.Status == "error")
+            {
+                var rebindDiagnosis = await TryDiagnoseAggregationRebindAsync(
+                    provider,
+                    profile,
+                    tableId,
+                    valueFieldId,
+                    normalizedAgg,
+                    dateFilter?.FieldId,
+                    cancellationToken);
+                if (rebindDiagnosis is not null)
+                    return result with { Status = "needs_rebind", Message = rebindDiagnosis };
+            }
+
+            return result;
+        }
+
         var query = new QueryDefinition(
             ConnectionId: connectionId,
             ProviderType: provider.ProviderType,
             TableId: tableId,
-            ViewId: null,
+            ViewId: string.IsNullOrWhiteSpace(viewId) ? null : viewId,
             ProjectionFieldIds: [],
             DateFilter: dateFilter,
             Aggregation: null,
@@ -228,6 +306,58 @@ public sealed partial class OperationDispatcher
             SearchKeyword: string.IsNullOrWhiteSpace(search) ? null : search);
 
         return await provider.QueryAsync(profile, query, cancellationToken);
+    }
+
+    private static async Task<string?> TryDiagnoseAggregationRebindAsync(
+        IDataProvider provider,
+        DataConnectionProfile profile,
+        string tableId,
+        string valueFieldId,
+        string normalizedAgg,
+        string? dateFieldId,
+        CancellationToken cancellationToken)
+    {
+        DataCatalog catalog;
+        try
+        {
+            catalog = await provider.GetCatalogAsync(profile, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+
+        var table = catalog.Namespaces
+            .SelectMany(ns => ns.Tables)
+            .FirstOrDefault(t => string.Equals(t.TableId, tableId, StringComparison.Ordinal));
+        if (table is null)
+            return "原数据表已删除或不可访问，请重新选择数据来源。";
+
+        if (!string.IsNullOrWhiteSpace(valueFieldId))
+        {
+            var field = table.Fields.FirstOrDefault(f => string.Equals(f.FieldId, valueFieldId, StringComparison.Ordinal));
+            if (field is null)
+                return $"表「{table.DisplayName}」的绑定字段已删除，请重新选择数据来源。";
+
+            if (BusinessDataAggregations.RequiresNumericValueField(normalizedAgg) &&
+                (!field.IsNumeric || string.Equals(field.RawType, "autoNumber", StringComparison.OrdinalIgnoreCase)))
+            {
+                return $"表「{table.DisplayName}」的字段「{field.DisplayName}」类型已变更，不支持数值汇总，请重新选择。";
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(dateFieldId))
+        {
+            var dateField = table.Fields.FirstOrDefault(f => string.Equals(f.FieldId, dateFieldId, StringComparison.Ordinal));
+            if (dateField is null || !dateField.IsDate)
+                return $"表「{table.DisplayName}」的日期列已变更或删除，请刷新目录后重试。";
+        }
+
+        return null;
     }
 
     internal async Task<object> QuickLookupAsync(
@@ -447,7 +577,7 @@ public sealed partial class OperationDispatcher
         return targets;
     }
 
-    private static DataFieldSchema? PickPreferredDateField(DataTableSchema table) =>
+    internal static DataFieldSchema? PickPreferredDateField(DataTableSchema table) =>
         table.Fields.FirstOrDefault(f => f.IsDate && string.Equals(f.RawType, "date", StringComparison.OrdinalIgnoreCase))
         ?? table.Fields.FirstOrDefault(f => f.IsDate);
 

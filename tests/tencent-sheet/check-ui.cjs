@@ -45,7 +45,7 @@ async function main(){
         if(request.operation==='tencentSheet.getConnectionSummary')data=summary;
         if(request.operation==='groupSubmission.getConfiguration')data=structuredClone(groupConfiguration);
         if(request.operation==='groupSubmission.saveConfiguration'){
-          const {revision, business, businesses, businessPositions, deleteBusinessId, rules} = request.payload;
+          const {revision, business, businesses, businessPositions, deleteBusinessId, deleteBusinessIds, rules} = request.payload;
           if(revision !== groupConfiguration.revision || window.rejectGroupSave) {
             window.rejectGroupSave = false;
             data = { error: '配置已在其他窗口更新。请刷新后核对你的修改。', conflict: true };
@@ -64,6 +64,10 @@ async function main(){
               groupConfiguration.businesses = groupConfiguration.businesses.map(item => map.has(item.id) ? {...item, position: map.get(item.id)} : item);
             }
             if(deleteBusinessId) groupConfiguration.businesses = groupConfiguration.businesses.filter(item => item.id !== deleteBusinessId);
+            if(Array.isArray(deleteBusinessIds)) {
+              const removed = new Set(deleteBusinessIds);
+              groupConfiguration.businesses = groupConfiguration.businesses.filter(item => !removed.has(item.id));
+            }
             if(rules) groupConfiguration.rules = rules;
             groupConfiguration.hasBusiness = groupConfiguration.businesses.some(item => item.position?.status === 'configured');
             groupConfiguration.nextRunAt = groupConfiguration.hasBusiness && groupConfiguration.rules.automatic ? '2026-11-25T'+groupConfiguration.rules.time+':00' : null;
