@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Bell, Database, Info, Link, Search } from 'lucide-react'
+import { testDataConnection } from '../features/data-sources/api'
 
 
 type SettingsPage = 'connection' | 'notification' | 'data' | 'about'
@@ -43,9 +44,9 @@ const navItems: { key: SettingsPage; label: string; keywords: string; icon: Reac
   { key: 'about', label: '关于', keywords: '版本 WebView2 React TypeScript', icon: <Info /> },
 ]
 
-export default function SettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function SettingsModal({ open, onClose, initialPage = 'connection' }: { open: boolean; onClose: () => void; initialPage?: SettingsPage }) {
   const local = useLocalData()
-  const [page, setPage] = useState<SettingsPage>('connection')
+  const [page, setPage] = useState<SettingsPage>(initialPage)
   const [query, setQuery] = useState('')
   const [state, setState] = useState<SettingsState | null>(() => local.peek<SettingsState>('settings.open') ?? null)
   const [message, setMessage] = useState('')
@@ -57,13 +58,14 @@ export default function SettingsModal({ open, onClose }: { open: boolean; onClos
 
   useEffect(() => {
     if (!open) return
+    setPage(initialPage)
     setBusy('settings.open')
     setError('')
     local.read<SettingsState>('settings.open')
       .then(value => setState(value))
       .catch(reason => setError(reason instanceof Error ? reason.message : '设置加载失败，请重试。'))
       .finally(() => setBusy(''))
-  }, [open])
+  }, [open, initialPage])
 
   useEffect(() => {
     if (!message) return
@@ -156,21 +158,44 @@ function ConnectionSettings({ state, busy, run, pending = false }: {
   const [tokenChanged, setTokenChanged] = useState(false)
   const [rootPageId, setRootPageId] = useState(state.notion.rootPageId)
   const [serverUrl, setServerUrl] = useState(state.notion.serverUrl ?? '')
+  const [testingL1, setTestingL1] = useState(false)
+  const [testFeedback, setTestFeedback] = useState<{ succeeded: boolean; message: string } | null>(null)
   const provider = state.notion.provider ?? 'Teable'
   useEffect(() => setRootPageId(state.notion.rootPageId), [state.notion.rootPageId])
   useEffect(() => setServerUrl(state.notion.serverUrl ?? ''), [state.notion.serverUrl])
 
   const submit = async (operation: string) => {
+    setTestFeedback(null)
     if (await run(operation, { token: tokenChanged ? token : '', rootPageId, serverUrl })) {
       setToken('')
       setTokenChanged(false)
     }
   }
 
+  const runL1Test = async () => {
+    if (testingL1 || !!busy) return
+    setTestingL1(true)
+    setTestFeedback(null)
+    try {
+      const result = await testDataConnection({
+        serverUrl,
+        token: tokenChanged ? token : '',
+      })
+      setTestFeedback({ succeeded: result.succeeded, message: result.message })
+    } catch (reason) {
+      setTestFeedback({
+        succeeded: false,
+        message: reason instanceof Error ? reason.message : '连接测试失败，请重试。',
+      })
+    } finally {
+      setTestingL1(false)
+    }
+  }
+
   const refreshing = busy === 'settings.refreshDataSources'
   const connecting = busy === 'settings.saveConnection'
 
-  return <SettingsPageLayout title="连接" description="管理生产助手使用的外部数据源和服务连接。">
+  return <SettingsPageLayout title="连接" description="管理生产助手使用的外部数据源和服务连接。连接校验仅验证地址、令牌与数据空间可读，不受单表字段变动影响。">
     <SettingsSection title={provider}>
       <SettingsRow title="连接状态" description="当前本机连接配置和数据源缓存状态">
         <Status connected={pending ? null : state.notion.configured} label={pending ? (busy ? '读取中…' : '读取失败') : state.notion.configured ? '已配置' : '未配置'} />
@@ -188,9 +213,11 @@ function ConnectionSettings({ state, busy, run, pending = false }: {
         <Input className="settings-input" value={rootPageId} onChange={event => setRootPageId(event.target.value)} />
       </SettingsField>}
       <div className="settings-buttons">
-        <Button type="button" variant="default" className="settings-button-primary" disabled={!!busy} onClick={() => submit('settings.saveConnection')}>{connecting && <Spinner />} {connecting ? '正在连接…' : '保存并连接'}</Button>
-        <Button type="button" variant="outline" className="settings-button-secondary" disabled={!!busy} onClick={() => submit('settings.refreshDataSources')}>{refreshing && <Spinner />} {refreshing ? '正在刷新…' : '刷新数据源'}</Button>
+        <Button type="button" variant="default" className="settings-button-primary" disabled={!!busy || testingL1} onClick={() => submit('settings.saveConnection')}>{connecting && <Spinner />} {connecting ? '正在连接…' : '保存并连接'}</Button>
+        <Button type="button" variant="outline" className="settings-button-secondary" disabled={!!busy || testingL1} onClick={() => void runL1Test()}>{testingL1 && <Spinner />} {testingL1 ? '测试中…' : '测试连接'}</Button>
+        <Button type="button" variant="outline" className="settings-button-secondary" disabled={!!busy || testingL1} onClick={() => submit('settings.refreshDataSources')}>{refreshing && <Spinner />} {refreshing ? '正在刷新…' : '刷新数据源'}</Button>
       </div>
+      {testFeedback && <p className={testFeedback.succeeded ? 'settings-inline-status' : 'settings-inline-status text-destructive'} role="status">{testFeedback.message}</p>}
     </SettingsSection>
     <SettingsSection title="数据源">
       <SettingsRow title="已发现数据源" description={`最近一次从 ${provider} 获取的数据源`}><span className="settings-value">{pending ? '—' : `${state.notion.dataSourceCount} 个`}</span></SettingsRow>

@@ -6,6 +6,34 @@ namespace ProductionAssistant;
 internal static class AppServices
 {
     internal static DataProviderRegistry DataProviders { get; } = new([new TeableDataProvider()]);
+
+    internal static DataConnectionStore CreateDataConnectionStore() => new();
+
+    internal static DataTableVisibilityStore CreateDataTableVisibilityStore() => new();
+
+    internal static BusinessDataDefinitionStore CreateBusinessDataDefinitionStore() => new();
+
+    internal static BusinessDataDefinitionService CreateBusinessDataDefinitionService(
+        DataProviderRegistry? providers = null,
+        DataConnectionStore? connections = null,
+        BusinessDataDefinitionStore? store = null) =>
+        new(
+            store ?? CreateBusinessDataDefinitionStore(),
+            providers ?? DataProviders,
+            connections ?? CreateDataConnectionStore());
+
+    internal static DataQueryService CreateDataQueryService(
+        DataProviderRegistry? providers = null,
+        DataConnectionStore? connections = null,
+        BusinessDataDefinitionStore? store = null,
+        BusinessDataDefinitionService? definitionService = null)
+    {
+        var resolvedProviders = providers ?? DataProviders;
+        var resolvedConnections = connections ?? CreateDataConnectionStore();
+        var resolvedStore = store ?? CreateBusinessDataDefinitionStore();
+        var resolvedDefinitionService = definitionService ?? CreateBusinessDataDefinitionService(resolvedProviders, resolvedConnections, resolvedStore);
+        return new(resolvedStore, resolvedProviders, resolvedConnections, resolvedDefinitionService);
+    }
     internal static INotionImportService Notion { get; } = BusinessImportFactory.Create();
     internal static IDatabaseQueryProvider DatabaseProvider { get; } = DatabaseProviderFactory.Create();
     internal static TencentSheetNotionService TencentNotion { get; } = new(DatabaseProvider);

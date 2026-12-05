@@ -66,48 +66,63 @@ public sealed class TeableDataProvider : IDataProvider
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        using var client = _clientFactory(profile);
-        var bases = await client.ReadAccessibleBasesAsync(cancellationToken);
-        using var concurrency = new SemaphoreSlim(4);
-        var namespaces = new List<DataNamespaceSchema>(bases.Count);
-
-        foreach (var baseNode in bases)
+        try
         {
-            var baseId = baseNode?["id"]?.GetValue<string>();
-            if (string.IsNullOrWhiteSpace(baseId)) continue;
-            var baseName = baseNode?["name"]?.GetValue<string>() ?? baseId;
-            var tablesArray = await client.ReadTablesAsync(baseId, cancellationToken);
-            var tableDescriptors = tablesArray
-                .Select(item => (
-                    Id: item?["id"]?.GetValue<string>(),
-                    Name: item?["name"]?.GetValue<string>()))
-                .Where(item => !string.IsNullOrWhiteSpace(item.Id))
-                .ToArray();
+            using var client = _clientFactory(profile);
+            var bases = await client.ReadAccessibleBasesAsync(cancellationToken);
+            using var concurrency = new SemaphoreSlim(4);
+            var namespaces = new List<DataNamespaceSchema>(bases.Count);
 
-            var tableTasks = tableDescriptors.Select(async descriptor =>
+            foreach (var baseNode in bases)
             {
-                await concurrency.WaitAsync(cancellationToken);
-                try
-                {
-                    var tableId = descriptor.Id!;
-                    var fieldsTask = client.ReadFieldsAsync(tableId, cancellationToken);
-                    var viewsTask = client.ReadViewsAsync(tableId, cancellationToken);
-                    await Task.WhenAll(fieldsTask, viewsTask);
-                    var fields = (await fieldsTask).Select(MapField).OfType<DataFieldSchema>().ToArray();
-                    var views = (await viewsTask).Select(MapView).OfType<DataViewSchema>().ToArray();
-                    return new DataTableSchema(tableId, descriptor.Name ?? tableId, baseId, fields, views);
-                }
-                finally
-                {
-                    concurrency.Release();
-                }
-            }).ToArray();
+                var baseId = baseNode?["id"]?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(baseId)) continue;
+                var baseName = baseNode?["name"]?.GetValue<string>() ?? baseId;
+                var tablesArray = await client.ReadTablesAsync(baseId, cancellationToken);
+                var tableDescriptors = tablesArray
+                    .Select(item => (
+                        Id: item?["id"]?.GetValue<string>(),
+                        Name: item?["name"]?.GetValue<string>()))
+                    .Where(item => !string.IsNullOrWhiteSpace(item.Id))
+                    .ToArray();
 
-            var tables = await Task.WhenAll(tableTasks);
-            namespaces.Add(new(baseId, baseName, tables));
+                var tableTasks = tableDescriptors.Select(async descriptor =>
+                {
+                    await concurrency.WaitAsync(cancellationToken);
+                    try
+                    {
+                        var tableId = descriptor.Id!;
+                        var fieldsTask = client.ReadFieldsAsync(tableId, cancellationToken);
+                        var viewsTask = client.ReadViewsAsync(tableId, cancellationToken);
+                        await Task.WhenAll(fieldsTask, viewsTask);
+                        var fields = (await fieldsTask).Select(MapField).OfType<DataFieldSchema>().ToArray();
+                        var views = (await viewsTask).Select(MapView).OfType<DataViewSchema>().ToArray();
+                        return new DataTableSchema(tableId, descriptor.Name ?? tableId, baseId, fields, views);
+                    }
+                    finally
+                    {
+                        concurrency.Release();
+                    }
+                }).ToArray();
+
+                var tables = await Task.WhenAll(tableTasks);
+                namespaces.Add(new(baseId, baseName, tables));
+            }
+
+            return new(profile.ConnectionId, ProviderType, DateTimeOffset.UtcNow, namespaces);
         }
-
-        return new(profile.ConnectionId, ProviderType, DateTimeOffset.UtcNow, namespaces);
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (TaskCanceledException)
+        {
+            throw new InvalidOperationException("Teable 目录读取超时，请检查实例地址或网络。");
+        }
+        catch (Exception ex) when (ex is ArgumentException or HttpRequestException or JsonException or InvalidOperationException)
+        {
+            throw new InvalidOperationException(SanitizeError(ex.Message, profile.Secret));
+        }
     }
 
     public async Task<DataQueryResult> QueryAsync(
@@ -440,8 +455,44 @@ public sealed class TeableDataProvider : IDataProvider
             ? allColumns
             : allColumns.Where(c => projection.Contains(c.FieldId, StringComparer.Ordinal)).ToArray();
 
+        var orderByJson = BuildOrderByJson(query.SortFieldId, query.SortDescending);
+
+        if (query.DetailLimit is > 0)
+        {
+            var limit = query.DetailLimit.Value;
+            var (rows, truncated, totalRequests) = await FetchBoundedRecordsAsync(
+                client,
+                query.TableId,
+                projection,
+                query.ViewId,
+                filterJson,
+                orderByJson,
+                limit,
+                requests,
+                cancellationToken,
+                query.SearchKeyword);
+
+            var limitedRecords = rows
+                .Select(row => NormalizeRecordFields(row["fields"]?.AsObject(), timeZone))
+                .ToArray();
+
+            return new(
+                Succeeded: true,
+                Status: limitedRecords.Length == 0 ? "empty" : "ok",
+                Message: limitedRecords.Length == 0 ? FormatEmptyMessage(query.DateFilter, query.SearchKeyword) : "查询成功。",
+                Value: null,
+                RowCount: limitedRecords.Length,
+                Unit: null,
+                DecimalPlaces: null,
+                SampleRecords: null,
+                Metadata: new("detail_records", businessDateText, timeZoneName, timer.ElapsedMilliseconds, totalRequests),
+                Columns: columns,
+                Records: limitedRecords,
+                Truncated: truncated);
+        }
+
         var maxFallbackRows = query.MaxFallbackRows > 0 ? query.MaxFallbackRows : DefaultMaxFallbackRows;
-        var (exceeded, rawRows, totalRequests) = await FetchAllFilteredRecordsAsync(
+        var (exceeded, rawRows, allRequests) = await FetchAllFilteredRecordsAsync(
             client,
             query.TableId,
             projection,
@@ -449,7 +500,9 @@ public sealed class TeableDataProvider : IDataProvider
             filterJson,
             maxFallbackRows,
             requests,
-            cancellationToken);
+            cancellationToken,
+            orderByJson,
+            query.SearchKeyword);
 
         if (exceeded)
         {
@@ -462,7 +515,7 @@ public sealed class TeableDataProvider : IDataProvider
                 Unit: null,
                 DecimalPlaces: null,
                 SampleRecords: null,
-                Metadata: new("detail_records", businessDateText, timeZoneName, timer.ElapsedMilliseconds, totalRequests),
+                Metadata: new("detail_records", businessDateText, timeZoneName, timer.ElapsedMilliseconds, allRequests),
                 Columns: columns,
                 Truncated: true);
         }
@@ -474,15 +527,79 @@ public sealed class TeableDataProvider : IDataProvider
         return new(
             Succeeded: true,
             Status: normalizedRecords.Length == 0 ? "empty" : "ok",
-            Message: normalizedRecords.Length == 0 ? FormatEmptyMessage(query.DateFilter) : "查询成功。",
+            Message: normalizedRecords.Length == 0 ? FormatEmptyMessage(query.DateFilter, query.SearchKeyword) : "查询成功。",
             Value: null,
             RowCount: normalizedRecords.Length,
             Unit: null,
             DecimalPlaces: null,
             SampleRecords: null,
-            Metadata: new("detail_records", businessDateText, timeZoneName, timer.ElapsedMilliseconds, totalRequests),
+            Metadata: new("detail_records", businessDateText, timeZoneName, timer.ElapsedMilliseconds, allRequests),
             Columns: columns,
             Records: normalizedRecords);
+    }
+
+    private async Task<(List<JsonObject> Rows, bool Truncated, int Requests)> FetchBoundedRecordsAsync(
+        TeableClient client,
+        string tableId,
+        IReadOnlyList<string> projection,
+        string? viewId,
+        string? filterJson,
+        string? orderByJson,
+        int limit,
+        int initialRequests,
+        CancellationToken cancellationToken,
+        string? searchKeyword = null)
+    {
+        var rows = new List<JsonObject>(Math.Min(limit, Capabilities.MaxPageSize));
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var requests = initialRequests;
+
+        for (var skip = 0; ;)
+        {
+            var remainingPlusProbe = limit + 1 - rows.Count;
+            var take = Math.Clamp(remainingPlusProbe, 1, Capabilities.MaxPageSize);
+            requests++;
+            var response = await client.ReadFilteredRecordsAsync(
+                tableId,
+                projection,
+                take,
+                skip,
+                viewId,
+                filterJson,
+                orderByJson,
+                searchKeyword,
+                cancellationToken);
+            var page = ParseRecordObjects(response);
+
+            foreach (var record in page)
+            {
+                var id = record["id"]?.GetValue<string>()
+                    ?? throw new InvalidOperationException("Teable 记录缺少 ID。");
+                if (!seenIds.Add(id))
+                    continue;
+
+                if (rows.Count >= limit)
+                    return (rows, true, requests);
+
+                rows.Add(record);
+            }
+
+            if (page.Count < take)
+                return (rows, false, requests);
+
+            skip += page.Count;
+        }
+    }
+
+    private static string? BuildOrderByJson(string? sortFieldId, bool descending)
+    {
+        if (string.IsNullOrWhiteSpace(sortFieldId))
+            return null;
+
+        return JsonSerializer.Serialize(new[]
+        {
+            new { fieldId = sortFieldId.Trim(), order = descending ? "desc" : "asc" }
+        });
     }
 
     private async Task<(bool Exceeded, List<JsonObject> Rows, int Requests)> FetchAllFilteredRecordsAsync(
@@ -493,7 +610,9 @@ public sealed class TeableDataProvider : IDataProvider
         string? filterJson,
         int maxRows,
         int initialRequests,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? orderByJson = null,
+        string? searchKeyword = null)
     {
         var pageSize = Capabilities.MaxPageSize;
         var rows = new List<JsonObject>();
@@ -510,7 +629,9 @@ public sealed class TeableDataProvider : IDataProvider
                 skip,
                 viewId,
                 filterJson,
-                cancellationToken: cancellationToken);
+                orderByJson,
+                searchKeyword,
+                cancellationToken);
             var page = ParseRecordObjects(response);
 
             foreach (var record in page)
@@ -539,6 +660,7 @@ public sealed class TeableDataProvider : IDataProvider
                     skip: rows.Count,
                     viewId: viewId,
                     filterJson: filterJson,
+                    searchKeyword: searchKeyword,
                     cancellationToken: cancellationToken);
                 var probeRows = ParseRecordObjects(probe);
                 return (probeRows.Count > 0, rows, requests);
@@ -608,7 +730,7 @@ public sealed class TeableDataProvider : IDataProvider
         return rangeFilter.ToJsonString();
     }
 
-    internal static TimeZoneInfo ResolveTimeZone(string timeZoneName)
+    public static TimeZoneInfo ResolveTimeZone(string timeZoneName)
     {
         if (TimeZoneInfo.TryFindSystemTimeZoneById(timeZoneName, out var resolved))
             return resolved;
@@ -669,6 +791,10 @@ public sealed class TeableDataProvider : IDataProvider
 
     private static IReadOnlyList<string> BuildProjection(QueryDefinition query)
     {
+        // 明细模式未显式指定投影列时返回全表列，不能被 DateFilter 自动收窄为仅日期列。
+        if (query.Aggregation is null && (query.ProjectionFieldIds is null || query.ProjectionFieldIds.Count == 0))
+            return [];
+
         var ids = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
@@ -833,7 +959,12 @@ public sealed class TeableDataProvider : IDataProvider
             {
                 if (LooksLikeIsoTimestamp(text) &&
                     DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dto))
-                    return TimeZoneInfo.ConvertTime(dto, timeZone).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                {
+                    var local = TimeZoneInfo.ConvertTime(dto, timeZone);
+                    return local.TimeOfDay == TimeSpan.Zero
+                        ? local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                        : local.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                }
                 return text;
             }
             return value.ToJsonString();
@@ -890,10 +1021,14 @@ public sealed class TeableDataProvider : IDataProvider
             : $"{filter.StartDate:yyyy-MM-dd}..{filter.EndDate:yyyy-MM-dd}";
     }
 
-    private static string FormatEmptyMessage(QueryDateFilter? filter) =>
-        filter is null || filter.StartDate == filter.EndDate
+    private static string FormatEmptyMessage(QueryDateFilter? filter, string? searchKeyword = null)
+    {
+        if (filter is null)
+            return string.IsNullOrWhiteSpace(searchKeyword) ? "暂无记录。" : "未找到匹配的记录。";
+        return filter.StartDate == filter.EndDate
             ? "当日无匹配记录。"
             : "所选日期范围内无匹配记录。";
+    }
 
     private static DataQueryResult FailureResult(
         string status,
@@ -955,7 +1090,7 @@ public sealed class TeableDataProvider : IDataProvider
         _ => "other"
     };
 
-    private static string SanitizeError(string message, string? secret)
+    public static string SanitizeError(string message, string? secret)
     {
         if (string.IsNullOrWhiteSpace(message)) return "Teable 请求失败。";
         var sanitized = string.IsNullOrEmpty(secret)

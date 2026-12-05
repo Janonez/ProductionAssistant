@@ -18,6 +18,7 @@ export type RouteLayout = 'shell' | 'framed' | 'legacy'
 const ROUTE_LAYOUTS: Partial<Record<RouteKey, RouteLayout>> = {
   [ROUTES.productionMessage]: 'shell',
   [ROUTES.dailyWeld]: 'shell',
+  [ROUTES.databaseViewer]: 'shell',
 }
 const TASK_LAYOUTS: Partial<Record<Exclude<AutomationTaskFilter, ''>, RouteLayout>> = {
   tencent_sheet_fill: 'framed',
@@ -60,7 +61,7 @@ export const NAVIGATION_PLAN: { category: string; items: NavigationEntry[] }[] =
     TASK_NAVIGATION.tencent_sheet_fill, { name: '内网同步' },
   ] },
   { category: '工作管理', items: [{ name: '任务清单', route: ROUTES.dailyReport }] },
-  { category: '数据管理', items: [{ name: '数据浏览', route: ROUTES.databaseViewer }] },
+  { category: '数据管理', items: [{ name: '数据查询', route: ROUTES.databaseViewer }] },
   { category: '设置', items: [{ name: '设置' }] },
 ]
 export const SIDEBAR_MODULES = NAVIGATION_PLAN.flatMap(group => group.items

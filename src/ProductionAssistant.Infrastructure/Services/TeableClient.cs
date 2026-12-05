@@ -138,6 +138,7 @@ public sealed class TeableClient : IDisposable
         string? viewId = null,
         string? filterJson = null,
         string? orderByJson = null,
+        string? searchKeyword = null,
         CancellationToken cancellationToken = default)
     {
         if (take is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(take));
@@ -156,6 +157,11 @@ public sealed class TeableClient : IDisposable
             path += $"&filter={Uri.EscapeDataString(filterJson)}";
         if (!string.IsNullOrWhiteSpace(orderByJson))
             path += $"&orderBy={Uri.EscapeDataString(orderByJson)}";
+        if (!string.IsNullOrWhiteSpace(searchKeyword))
+        {
+            var encodedSearch = Uri.EscapeDataString(searchKeyword.Trim());
+            path += $"&search={encodedSearch}&search=&search=true";
+        }
 
         return SendAsync(HttpMethod.Get, path, null, cancellationToken);
     }

@@ -175,7 +175,7 @@ describe('App host navigation contracts', () => {
       { category: '报表与资料', names: ['生产日报', '机加工统计', '挂网计划', '生产会资料'] },
       { category: '数据报送', names: ['集团填报'] },
       { category: '工作管理', names: ['任务清单'] },
-      { category: '数据管理', names: ['数据浏览'] },
+      { category: '数据管理', names: ['数据查询'] },
     ])
     expect(container.querySelector('.sidebar-bottom button')?.textContent).toBe('设置')
     const navigation = container.querySelector('.sidebar-nav')!.textContent
@@ -456,7 +456,7 @@ describe('legacy navigation prefix host contract', () => {
 
   it.each([
     ['daily-weld', '每日焊接'],
-    ['database-viewer', '数据浏览'],
+    ['database-viewer', '数据查询'],
     ['plan-pdf', '挂网计划'],
     ['production-meeting', '生产会资料'],
     ['report-center', '机加工统计'],
@@ -508,7 +508,7 @@ describe('legacy navigation prefix host contract', () => {
   it.each([
     ['production-message', '生产消息'],
     ['daily-weld', '每日焊接'],
-    ['database-viewer', '数据浏览'],
+    ['database-viewer', '数据查询'],
     ['plan-pdf', '挂网计划'],
     ['production-meeting', '生产会资料'],
     ['report-center', '机加工统计'],

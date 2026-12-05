@@ -91,3 +91,39 @@
      - `型材入库量`（`原材料入库记录`，`2026-12-03`）：L2 `Valid`；`server_aggregation` 与 `provider_fallback` 均返回 `RowCount=1`、`Value=0`、`Samples=1`（一致，耗时 132ms）。
      - `焊接量`（`焊接产量记录` + 视图 `本年截止今日`，`2026-12-04`）：L2 `Valid`；`server_aggregation` 与 `provider_fallback` 均返回 `RowCount=1`、`Value=99`、`Samples=1`（一致，耗时 140ms）。
      - 空记录日期（`板材入库量`，`2099-01-01`）：`Status=empty`、`RowCount=0`、`Value=null`。
+
+---
+
+## 7. 切片 4 交付清单与真实 Sidecar 验收摘要
+
+> **方案收口（用户确认）**：全局设置不再单设“业务/指标定义”或“数据表”子页，仅在“连接”页保留保存/刷新与 L1 连通测试；侧边栏“数据管理 → 数据查询”使用独立信息速查页面（按关键词跨表/单表检索 + 按日期检索含日期列的表），输出键值信息卡片，支持单击字段值复制与“复制整条”换行键值对复制；切片 5 下游模块继续直接从数据表目录中选 **表 + 字段**。
+
+1. **新增 / 开放 Bridge 与 Sidecar 操作（[PrototypeBridgeProtocol.cs](../src/ProductionAssistant.Core/Models/PrototypeBridgeProtocol.cs)、[OperationDispatcher.Data.cs](../src/ProductionAssistant.Bridge/OperationDispatcher.Data.cs)、[StdioHost.cs](../src/ProductionAssistant.Sidecar/StdioHost.cs)）**：
+   - 新增 6 个数据库无关操作（总白名单 `97` → `103`）：`data.listConnections`、`data.testConnection`、`data.getCatalog`、`data.saveVisibleTables`、`data.queryTable`、`data.quickLookup`。
+   - Sidecar 同步开放上述 6 个 `data.*` 操作以及 `settings.saveConnection`、`settings.refreshDataSources`（[AppServices.cs](../src/ProductionAssistant.Bridge/AppServices.cs) 提供按调用构造工厂，[DataTableVisibilityStore.cs](../src/ProductionAssistant.Infrastructure/Services/Data/DataTableVisibilityStore.cs) 持久化可见数据表，[TeableClient.cs](../src/ProductionAssistant.Infrastructure/Services/TeableClient.cs) 支持 Teable 三元组 `search=<kw>&search=&search=true`，[TeableDataProvider.cs](../src/ProductionAssistant.Infrastructure/Services/Data/TeableDataProvider.cs) 支持明细限量截断/排序、未指定投影列时返回全表列，并将零时分秒 ISO 时间标准化为 `yyyy-MM-dd`）。
+2. **前端模块与组件导出清单（`src/ProductionAssistant.App/Assets/Prototype/src/`）**：
+   - `routes/routeTable.ts`：侧边栏“数据管理”条目定名为“数据查询”（`database-viewer`），切换为 `'shell'` 布局。
+   - `features/data-sources/types.ts`：导出 `ProviderCapabilities`、`DataConnectionItem`、`DataConnectionListResult`、`DataConnectionTestResult`、`DataFieldSchema`、`DataViewSchema`、`DataTableSchema`、`DataNamespaceSchema`、`VisibleTableEntry`、`DataTableVisibilityMode`、`DataTableVisibility`、`DataCatalog`、`SaveVisibleTablesResult`、`DataQueryMetadata`、`DataQueryResult`、`QuickLookupMode`、`QuickLookupTableGroup`、`QuickLookupWarning`、`QuickLookupResult`。
+   - `features/data-sources/api.ts`：导出 `formatLocalDate`、`parseLocalDate`、`getRelativeDateString`、`getTodayDateString`、`fieldTypeLabel`、`listDataConnections`、`testDataConnection`、`getDataCatalog`、`saveVisibleTables`、`queryDataTable`、`quickLookupData`。
+   - `features/data-sources/TableDateRangePicker.tsx`：导出 `TableDateRangePicker` 与 `DateRangeValue`（基于官方 shadcn `Popover + Calendar` + `date-fns/locale/zh-CN`，支持单日、范围选择与“今天/昨天/近 7 天/本月/可选不限日期”，无原生 `<input type="date">`）。
+   - `features/database-viewer/RecordLookupCard.tsx`：导出 `RecordLookupCard`、`isRecordValueEmpty`、`formatRecordValue`、`copyPlainText`、`buildRecordKeyValueLines`（隐藏空字段并支持按需展开，单击字段仅复制该字段值，“复制整条”复制换行 `字段名：值`）。
+   - `features/database-viewer/DatabaseViewerPage.tsx`：导出 `DatabaseViewerPage`（提供“按关键词查”全表/单表检索、“按日期查”今天/昨天与 shadcn 日历检索、最近查询记忆与信息卡片展示；无 `DataTablesSettings` 设置冗余页）。
+   - `app/SettingsModal.tsx`：保持 4 项设置分类，连接页新增 L1“测试连接”按钮（`data.testConnection`）。
+3. **自动化测试与构建结果**：
+   - `.NET` 构建与 xUnit 全量测试：`dotnet build` 0 错误（含预存 `PACKAGE-LOCK` 的 PRI249 警告）；`dotnet test`（含 [DataLayerSlice4Tests.cs](../tests/ProductionAssistant.Tests/DataLayerSlice4Tests.cs)、[ArchitectureTests.cs](../tests/ProductionAssistant.Tests/ArchitectureTests.cs)、[SidecarLocalConfigurationTests.cs](../tests/ProductionAssistant.Tests/SidecarLocalConfigurationTests.cs)）430 通过 / 0 失败 / 0 跳过。
+   - 前端：`lint:font-weights` 通过；`vitest run`（含 `DatabaseViewerPage.test.tsx` 5 项、`SettingsModal.test.tsx` 24 项、`App.database-preview.business.test.tsx` 等）52 个文件全部通过（469 通过 / 0 失败 / 2 跳过，跳过为已有符号链接 EPERM）；`tsc --noEmit && vite build && prepare-renderer.js dist` 通过（Renderer `6d1acd8e-9f30-8573-8a57-eaae2fb3b2f4`）。
+   - Desktop 壳纯逻辑测试：`node --test` 121 通过 / 0 失败 / 1 跳过（符号链接 EPERM）。
+4. **真实 Teable 环境 Sidecar 只读验收（隔离临时目录，零修改正式表与本地配置）**：
+   - `data.testConnection`（L1）：`succeeded=true, namespaces=1`。
+   - `data.getCatalog`：动态发现 `1` 个数据空间、`14` 张表，默认 `visibility.mode=all`。
+   - `data.saveVisibleTables`：`selected(2) -> getCatalog 校验 -> 恢复 all` 持久化往返通过。
+   - `data.queryTable`：
+     - `原材料入库记录`（单日 `2026-12-03`）：`status=ok, rowCount=1, cols=5, truncated=false, 144ms`。
+     - `原材料入库记录`（范围 `2026-12-01..2026-12-04`）：`status=ok, rowCount=4, truncated=false, 99ms`。
+     - `原材料入库记录`（无日期 `limit=2`）：`status=ok, rowCount=2, truncated=true, 82ms`。
+     - `焊接产量记录`（单日 `2026-12-04`）：`status=ok, rowCount=1, cols=4, 103ms`。
+     - 空日期（`2099-01-01`）：`status=empty, rowCount=0, message=当日无匹配记录。`。
+   - `data.quickLookup`：
+     - 按日期（`2026-12-04`）：自动筛选并并发扫描 `8` 张含日期列的表，命中 `3` 张表 / `3` 条记录，`warnings=0`，耗时 `1289ms`。
+     - 按关键词（真实记录关键词抽样）：并发扫描全部 `14` 张表，命中 `6` 张表 / `60` 条记录，`warnings=0`，耗时 `1625ms`。
+   - Electron 桌面窗口人工视觉验收仍待用户确认。

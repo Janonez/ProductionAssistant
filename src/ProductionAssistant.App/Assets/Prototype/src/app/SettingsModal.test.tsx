@@ -217,6 +217,16 @@ describe('settings Dialog behavior and data contracts', () => {
     await click('保存并连接')
     expect(invoke).toHaveBeenLastCalledWith('settings.saveConnection', { token: '', rootPageId: 'test-root', serverUrl: 'http://127.0.0.1:3000' }, 60000)
   })
+  it('runs L1 connection test without overwriting masked credentials', async () => {
+    await open()
+    expect(passwordInputs()[0].value).toBe('••••••••••••')
+    invoke.mockResolvedValueOnce({ succeeded: true, message: 'Teable 连接成功（可访问 2 个数据空间）。', namespaceCount: 2 })
+    await click('测试连接')
+    expect(invoke).toHaveBeenLastCalledWith('data.testConnection', { serverUrl: 'http://127.0.0.1:3000', token: '' }, 60000)
+    expect(passwordInputs()[0].value).toBe('••••••••••••')
+    expect(modal().textContent).toContain('Teable 连接成功（可访问 2 个数据空间）。')
+    expect(clearDailyFieldCache).not.toHaveBeenCalled()
+  })
   it('preserves both saved notification credentials without sending the masks', async () => {
     await open()
     await click('通知')

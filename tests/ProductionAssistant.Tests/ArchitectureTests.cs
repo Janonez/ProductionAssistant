@@ -150,6 +150,12 @@ public sealed class ArchitectureTests
         Assert.True(PrototypeBridgeProtocol.IsAllowed("daily.sendToday"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("settings.open"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("settings.saveNotification"));
+        foreach (var op in new[]
+        {
+            "listConnections", "testConnection", "getCatalog",
+            "saveVisibleTables", "queryTable", "quickLookup"
+        })
+            Assert.True(PrototypeBridgeProtocol.IsAllowed("data." + op));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("filesystem.read"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed(string.Empty));
         Assert.True(PrototypeBridgeProtocol.IsTrustedPrototypeSource(
@@ -178,7 +184,7 @@ public sealed class ArchitectureTests
     public void Prototype_bridge_allowlist_no_longer_contains_native_navigation()
     {
         Assert.DoesNotContain("app.navigateNative", PrototypeBridgeProtocol.AllowedOperations);
-        Assert.Equal(97, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Equal(103, PrototypeBridgeProtocol.AllowedOperations.Count);
     }
 
     [Fact]

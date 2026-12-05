@@ -98,7 +98,7 @@ it('renders fixed content on the first commit for every sidebar destination whil
   const root = createRoot(container)
   const destinations = [
     ['每日焊接', 'daily-weld', '每日焊接数据模拟'],
-    ['数据浏览', 'database-viewer', '数据库查看'],
+    ['数据查询', 'database-viewer', '数据查询'],
     ['挂网计划', 'plan-pdf', '挂网计划导出'],
     ['生产会资料', 'production-meeting', '生产会资料拆分'],
     ['机加工统计', 'report-center', '文件统计汇总'],

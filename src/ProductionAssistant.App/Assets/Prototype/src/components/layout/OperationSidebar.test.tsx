@@ -23,7 +23,7 @@ describe('operation sidebar compatibility', () => {
         { category: '报表与资料', names: ['生产日报', '机加工统计', '挂网计划', '生产会资料'] },
         { category: '数据报送', names: ['集团填报'] },
         { category: '工作管理', names: ['任务清单'] },
-        { category: '数据管理', names: ['数据浏览'] },
+        { category: '数据管理', names: ['数据查询'] },
       ])
       const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('.sidebar-nav button'))
       expect(buttons.map(button => button.getAttribute('aria-current'))).toEqual([null, 'page', null, null, null, null, null, null, null, null])

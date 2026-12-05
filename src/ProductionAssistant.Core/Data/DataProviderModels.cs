@@ -106,7 +106,11 @@ public sealed record QueryDefinition(
     QueryAggregation? Aggregation = null,
     bool IncludeSampleRecords = false,
     int SampleLimit = 20,
-    int MaxFallbackRows = 5000);
+    int MaxFallbackRows = 5000,
+    int? DetailLimit = null,
+    string? SortFieldId = null,
+    bool SortDescending = true,
+    string? SearchKeyword = null);
 
 /// <summary>Preview record included when test-fetching a business data definition.</summary>
 public sealed record DataSampleRecord(

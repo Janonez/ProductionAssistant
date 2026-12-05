@@ -64,7 +64,7 @@ export function App() {
           {productionMessage && page.taskType !== null
             ? <LocalServiceBoundary>{ready => <ProductionMessagePage serviceReady={ready} />}</LocalServiceBoundary>
             : <LocalServiceBoundary>
-              {page.taskType === null ? <p role="alert">任务分类无效，请从左侧重新选择业务分类。</p> : page.route === ROUTES.dailyWeld ? <DailyWeldPage openSettings={() => setSettingsOpen(true)} /> : <main>{page.route === ROUTES.productionMeeting ? <ProductionMeetingPage /> : page.route === ROUTES.planPdf ? <PlanPdfPage /> : page.route === ROUTES.databaseViewer ? <DatabaseViewerPage /> : group ? <GroupSubmissionPage /> : page.route === ROUTES.dailyReport ? <AutomationPage taskType={page.taskType} openSettings={() => setSettingsOpen(true)} /> : <ReportCenterPage />}</main>}
+              {page.taskType === null ? <p role="alert">任务分类无效，请从左侧重新选择业务分类。</p> : page.route === ROUTES.dailyWeld ? <DailyWeldPage openSettings={() => setSettingsOpen(true)} /> : page.route === ROUTES.databaseViewer ? <DatabaseViewerPage openSettings={() => setSettingsOpen(true)} /> : <main>{page.route === ROUTES.productionMeeting ? <ProductionMeetingPage /> : page.route === ROUTES.planPdf ? <PlanPdfPage /> : group ? <GroupSubmissionPage /> : page.route === ROUTES.dailyReport ? <AutomationPage taskType={page.taskType} openSettings={() => setSettingsOpen(true)} /> : <ReportCenterPage />}</main>}
             </LocalServiceBoundary>}
         </LoadBoundary>
       </div>})}

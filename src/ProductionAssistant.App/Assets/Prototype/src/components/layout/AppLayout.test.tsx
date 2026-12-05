@@ -11,7 +11,7 @@ const { invoke, notifyReady } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady
 vi.mock('../../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
 vi.mock('../../features/production-message/ProductionMessagePage', () => ({ default: () => <h1 data-business-page="production-message">生产消息入库</h1> }))
 vi.mock('../../features/daily-weld/DailyWeldPage', () => ({ DailyWeldPage: () => <h1 data-business-page="daily-weld">每日焊接</h1> }))
-vi.mock('../../features/database-viewer/DatabaseViewerPage', () => ({ DatabaseViewerPage: () => <h1 data-business-page="database-viewer">数据浏览</h1> }))
+vi.mock('../../features/database-viewer/DatabaseViewerPage', () => ({ DatabaseViewerPage: () => <h1 data-business-page="database-viewer">数据查询</h1> }))
 vi.mock('../../features/plan-pdf/PlanPdfPage', () => ({ PlanPdfPage: () => <h1 data-business-page="plan-pdf">挂网计划导出</h1> }))
 vi.mock('../../features/production-meeting/ProductionMeetingPage', () => ({ ProductionMeetingPage: () => <h1 data-business-page="production-meeting">生产会资料</h1> }))
 vi.mock('../../features/report-center/ReportCenterPage', () => ({ ReportCenterPage: () => <h1 data-business-page="report-center">机加工统计</h1> }))
@@ -77,7 +77,7 @@ describe('transplanted shadcn application shell', () => {
       expect(breadcrumbItems()).toEqual([module.category, module.name])
       const content = container.querySelector('[data-page-route]')!
       expect(content.getAttribute('data-page-route')).toBe(module.route)
-      const isShell = module.route === 'production-message' || module.route === 'daily-weld'
+      const isShell = module.route === 'production-message' || module.route === 'daily-weld' || module.route === 'database-viewer'
       expect(content.parentElement?.classList.contains('p-0')).toBe(isShell)
       if (module.taskType === 'tencent_sheet_fill') {
         expect(content.parentElement?.classList.contains('px-4')).toBe(true)
@@ -246,16 +246,16 @@ describe('transplanted shadcn application shell', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('[data-collapsible="icon"]')).not.toBeNull()
     expect(navButton(SIDEBAR_MODULES[0].name).getAttribute('aria-label')).toBe(SIDEBAR_MODULES[0].name)
-    await act(async () => { navButton('数据浏览').click(); await vi.dynamicImportSettled() })
-    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('数据浏览')
+    await act(async () => { navButton('数据查询').click(); await vi.dynamicImportSettled() })
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('数据查询')
     const module = SIDEBAR_MODULES.find(item => item.route === routeTable.ROUTES.databaseViewer)!
     expect(breadcrumbItems()).toEqual([module.category, module.name])
     expect(container.querySelector('[data-slot="breadcrumb"]')).toBe(breadcrumb)
-    expect(navButton('数据浏览').getAttribute('aria-current')).toBe('page')
+    expect(navButton('数据查询').getAttribute('aria-current')).toBe('page')
     expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true })))
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    expect(navButton('数据浏览').getAttribute('aria-current')).toBe('page')
+    expect(navButton('数据查询').getAttribute('aria-current')).toBe('page')
     expect(breadcrumbItems()).toEqual([module.category, module.name])
   })
   it('opens the existing SettingsModal from Header and sidebar without changing the route', async () => {
