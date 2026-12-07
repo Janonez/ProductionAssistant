@@ -68,7 +68,7 @@ describe('transplanted shadcn application shell', () => {
     expect(localStorage.getItem(storageKey)).toBe('dark')
     expect(container.querySelector('[data-slot="sidebar"]')?.closest('.pa-shell-theme')).toBe(shell)
     expect(container.querySelector('[aria-label="页面工具栏"]')?.closest('.pa-shell-theme')).toBe(shell)
-    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
     expect(document.body.classList.contains('dark')).toBe(false)
     for (const module of SIDEBAR_MODULES) {
       await act(async () => { navButton(module.name).click(); await vi.dynamicImportSettled() })

@@ -5,14 +5,17 @@
 - **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入 PR #104–#109 及数据层重构切片 1–5。
 - **数据层重构已完成**（切片 1–5，详情见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）：`IDataProvider` / `TeableDataProvider` 底座、L1 连接测试解耦、`BusinessDataDefinition` 与参数化查询引擎、侧边栏「数据管理 → 数据查询」（含 `data.openConnection` 外部打开 Teable）及集团填报真实目录接入已全部完成并经 Electron Development 真机验收。
 - **集团填报现状**：网页配置、企业微信扫码登录、连接摘要持久化、登录状态统一判定、业务配置（纯选表选字段级联、数据查询风格来源摘要与今天/昨天测试取数、列表定位徽章与批量管理录制/`deleteBusinessIds` 原子删除）、执行规则持久化、位置录制（切片 A1–A4 与数据层切片 5）、重构方案落盘（[group-submission-refactor-plan.md](docs/group-submission-refactor-plan.md)）、**设置页收尾阶段 S0–S3**（已合入 `main` `c8f3950`）以及 **阶段 B 内核（切片 B1–B2）**（[write-engine.cjs](src/ProductionAssistant.App/Assets/TencentSheet/write-engine.cjs)、[GroupSubmissionExecutionService.cs](src/ProductionAssistant.Infrastructure/Services/GroupSubmissionExecutionService.cs)、[GroupSubmissionRunsStore.cs](src/ProductionAssistant.Infrastructure/Services/GroupSubmissionRunsStore.cs)）均已通过全量 `verify.ps1` 与真机最小冒烟验收（闲置有头预览窗自动释放、空白格写 `"0"`、非空格 `"0"` → `"12.34"` 整格替换、指纹失配零敲键拦截、49 张表含视口外页签只读切页通过，测试格 `AI9` 已复原空白），**阶段 B 正式封板合回 `main`**；后续按 **阶段 C1 → 阶段 D1 → 阶段 C2 → 阶段 D2** 推进。
+- **前端 Apple HIG & Liquid Glass 重构（当前优先，排在集团填报 C1–D2 之前）**：方案 [apple-hig-ui-refactor-plan.md](docs/apple-hig-ui-refactor-plan.md) 已落盘；**Slice S1（全局语义令牌与 shadcn 映射、Liquid Glass 控制层样式引擎、`<LiquidGlassOptics />` 光学底座、`ThemeProvider` `:root.dark` 同步及 `LiquidSegmented` / `LiquidSwitch` / `FloatingToast` 三个原语）** 已在分支 `codex/apple-hig-s1` 完成编码与自动校验，待 Electron Development 真机视觉验收后推进 S2–S4；待后续调整前端的 [production-message-redesign.md](docs/production-message-redesign.md) 同步随本分支留档。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **按新顺序推进集团填报前端与调度：阶段 C1 → 阶段 D1 → 阶段 C2 → 阶段 D2**
-   - 阶段 B（`B1` + `B2`）已封板并快进合回 `main`；下一步先从 `main` 切出阶段 C1 分支推进 **阶段 C1（[SubmissionWorkbench.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionWorkbench.tsx) 首页工作台：查看与临时填报 + 当次冲突确认弹窗）**，随后依次推进 **阶段 D1（设置页定时填报与后台调度） → 阶段 C2（[SubmissionHistory.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionHistory.tsx) 填报记录页：统一承接手动/定时历史与待授权续处理） → 阶段 D2（飞书远程审批与异常推送）**，并在演练副本完成 Electron Development 验收（同步覆验 S2 真机位置预览/登录反馈）。
-2. **其余老业务模块迁移至新数据层**
-   - 按需推进仍依赖旧映射的老模块（日报、入库填报、生产消息、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
+1. **完成 Apple HIG UI 重构验收并推进 S2 → S3 → S4**
+   - 在 Electron Development 真机完成 Slice S1 视觉与无障碍验收后，按 [apple-hig-ui-refactor-plan.md](docs/apple-hig-ui-refactor-plan.md) 依次推进 **Slice S2（全局 Electron 桌面外壳与浮动工具栏） → Slice S3（「数据查询」悬浮搜索坞与真 Alpha 渐隐） → Slice S4（「数据查询」实心去框数据区、设置焕新与真机验收）**。
+2. **按既定顺序推进集团填报前端与调度：阶段 C1 → 阶段 D1 → 阶段 C2 → 阶段 D2**
+   - 待 UI 重构阶段完成后，从 `main` 切出阶段 C1 分支推进 **阶段 C1（[SubmissionWorkbench.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionWorkbench.tsx) 首页工作台：查看与临时填报 + 当次冲突确认弹窗）**，随后依次推进 **阶段 D1（设置页定时填报与后台调度） → 阶段 C2（[SubmissionHistory.tsx](src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/SubmissionHistory.tsx) 填报记录页：统一承接手动/定时历史与待授权续处理） → 阶段 D2（飞书远程审批与异常推送）**，并在演练副本完成 Electron Development 验收（同步覆验 S2 真机位置预览/登录反馈）。
+3. **后续调整生产消息方案与其余老业务模块迁移**
+   - 按需调整 [production-message-redesign.md](docs/production-message-redesign.md) 前端方案，并推进仍依赖旧映射的老模块（日报、入库填报、生产消息、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 
 ## 待人工验收与待决策
 
