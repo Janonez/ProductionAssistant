@@ -1,13 +1,11 @@
 :root {
-  --primary: #c2703d;
-  --primary-strong: #a85c2e;
-  --primary-soft: #f5ebe3;
+  --primary-strong: var(--hig-accent-hover);
+  --primary-soft: var(--hig-accent-soft);
   --canvas: #fafaf9;
   --surface: #ffffff;
   --surface-muted: #f5f5f4;
   --text: #292524;
   --text-muted: #78716c;
-  --border: #e7e5e4;
   --warning: #9a6700;
   --danger: #b91c1c;
   --danger-soft: #fef2f2;

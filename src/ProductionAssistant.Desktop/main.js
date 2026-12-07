@@ -256,15 +256,18 @@ function start() {
         if (ms > 200) log('resource-slow', { file, ms });
       }
     });
-    // sRGB equivalents of shadcn-theme.css --background / --foreground tokens.
-    const titleBarColors = () => nativeTheme.shouldUseDarkColors
-      ? { color: '#020618', symbolColor: '#f8fafc' }
-      : { color: '#ffffff', symbolColor: '#020618' };
+    // Transparent overlay lets the HIG canvas and modal backdrops show through;
+    // only symbolColor tracks the active light/dark theme.
+    const titleBarOverlayColors = () => ({
+      color: '#00000000',
+      symbolColor: nativeTheme.shouldUseDarkColors ? '#F5F5F7' : '#1D1D1F',
+    });
+    const windowBackgroundColor = () => (nativeTheme.shouldUseDarkColors ? '#121215' : '#F4F5F8');
     window = new BrowserWindow({
       width: 1400, height: 860, minWidth: 960, minHeight: 600, title: '生产助手',
       titleBarStyle: 'hidden',
-      titleBarOverlay: { ...titleBarColors(), height: 32 },
-      backgroundColor: titleBarColors().color,
+      titleBarOverlay: { ...titleBarOverlayColors(), height: 32 },
+      backgroundColor: windowBackgroundColor(),
       autoHideMenuBar: true,
       webPreferences: {
         contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
@@ -278,7 +281,7 @@ function start() {
     window.on('responsive', () => log('window-responsive'));
     const contents = window.webContents;
     const updateTitleBar = () => {
-      if (window && !window.isDestroyed()) window.setTitleBarOverlay(titleBarColors());
+      if (window && !window.isDestroyed()) window.setTitleBarOverlay(titleBarOverlayColors());
     };
     nativeTheme.on('updated', updateTitleBar);
     contents.on('did-start-loading', () => log('did-start-loading'));
@@ -312,6 +315,7 @@ function start() {
         if (request.id) reply({ id: request.id, ok: false, error: '无效的界面请求。' });
       } else if (request.kind === 'theme') {
         nativeTheme.themeSource = request.theme;
+        updateTitleBar();
       } else if (request.kind === 'service-status') {
         reply({ type: 'service.state', data: client.snapshot });
       } else if (request.kind === 'restart') {

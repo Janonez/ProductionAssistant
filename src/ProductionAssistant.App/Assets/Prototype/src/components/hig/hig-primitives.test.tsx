@@ -317,4 +317,47 @@ describe('HIG Slice S1 primitives', () => {
       expect(host.getAttribute('data-visible')).toBe('false')
     })
   })
+
+  describe('HIG accent and legacy orange cleanup contract', () => {
+    const cssSources = import.meta.glob<string>(
+      ['../../*.css', '../../styles/*.css'],
+      { query: '?raw', import: 'default', eager: true }
+    )
+
+    it('removes legacy orange brand hex literals and prevents :root --primary/--border shadowing', () => {
+      const expectedFiles = [
+        '../../styles.css',
+        '../../operation-sidebar.css',
+        '../../polish.css',
+        '../../automation.css',
+        '../../calendar.css',
+        '../../daily-report.css',
+        '../../notion-fill.css',
+        '../../tencent-sheet-demo.css',
+        '../../production-message.css',
+        '../../production-message-adapter.css',
+        '../../styles/shadcn-theme.css',
+        '../../styles/shadcn-shell.css',
+        '../../styles/hig-tokens.css',
+        '../../styles/liquid-glass.css',
+      ]
+      const legacyOrangeRe = /#(?:c2703d|a85c2e|f5ebe3|b65c34|9f4c29|f3e2d7|7c4021)/i
+
+      for (const file of expectedFiles) {
+        const content = cssSources[file]
+        expect(content, `${file} should load as raw CSS`).toBeTruthy()
+        expect(content, `${file} still contains a legacy orange hex literal`).not.toMatch(legacyOrangeRe)
+      }
+
+      const stylesCss = cssSources['../../styles.css']
+      const rootBlock = stylesCss.match(/:root\s*\{([^}]*)\}/)?.[1] ?? ''
+      expect(rootBlock).not.toMatch(/--primary\s*:/)
+      expect(rootBlock).not.toMatch(/--border\s*:/)
+
+      const higTokens = cssSources['../../styles/hig-tokens.css']
+      expect(higTokens).toContain('--hig-accent: #007AFF;')
+      expect(higTokens).toContain('--hig-accent: #0A84FF;')
+      expect(higTokens).toContain('--primary: var(--hig-accent);')
+    })
+  })
 })

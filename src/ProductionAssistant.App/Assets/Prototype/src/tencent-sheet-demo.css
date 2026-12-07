@@ -9,9 +9,9 @@
     --text: #201E1A;
     --text-secondary: #6F6A5D;
     --text-tertiary: #A39D8C;
-    --accent: #B65C34;
-    --accent-hover: #9F4C29;
-    --accent-soft: #F3E2D7;
+    --accent: var(--hig-accent);
+    --accent-hover: var(--hig-accent-hover);
+    --accent-soft: var(--hig-accent-soft);
     --success: #3F7D4C;
     --success-soft: #E4EFE5;
     --warning: #A9752B;

@@ -281,6 +281,9 @@
   background: transparent;
   color: var(--foreground);
   --bg-card: var(--card);
+  --brand: var(--hig-accent);
+  --brand-hover: var(--hig-accent-hover);
+  --brand-soft: var(--hig-accent-soft);
   --text-primary: var(--foreground);
   --text-secondary: var(--muted-foreground);
   --border-subtle: var(--border);

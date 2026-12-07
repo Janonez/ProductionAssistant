@@ -85,9 +85,9 @@
    - 已完成步骤
 ======================================================= */
 
---brand: #C2703D;
---brand-hover: #A85C2E;
---brand-soft: #F5EBE3;
+--brand: var(--hig-accent);
+--brand-hover: var(--hig-accent-hover);
+--brand-soft: var(--hig-accent-soft);
 
 
   /* =======================================================

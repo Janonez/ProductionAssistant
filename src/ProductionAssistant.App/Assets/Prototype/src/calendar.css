@@ -1,29 +1,29 @@
 .date-picker { position: relative; }
 .date-trigger { width: 154px; height: 42px; border: 1px solid #e7e5e4; border-radius: 11px; background: #fff; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; color: #292524; font-weight: 600; }
-.date-trigger:hover, .date-trigger.open { border-color: #c2703d; background: #fafaf9; }
-.date-trigger.open { box-shadow: 0 0 0 3px #c2703d1c; }
-.date-trigger svg { width: 17px; color: #c2703d; }
+.date-trigger:hover, .date-trigger.open { border-color: var(--hig-accent); background: #fafaf9; }
+.date-trigger.open { box-shadow: 0 0 0 3px var(--hig-accent-soft); }
+.date-trigger svg { width: 17px; color: var(--hig-accent); }
 .date-backdrop { position: fixed; inset: 0; border: 0; background: transparent; z-index: 19; }
 .calendar-popover { position: absolute; z-index: 20; left: 0; top: 50px; width: 292px; padding: 16px; background: #fff; border: 1px solid #e7e5e4; border-radius: 18px; box-shadow: 0 22px 60px #29252424; }
 .calendar-head { display: grid; grid-template-columns: 32px 1fr 32px; align-items: center; gap: 6px; margin-bottom: 14px; }
 .calendar-head button { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 9px; background: #f5f5f4; color: #57534e; }
-.calendar-head button:hover { background: #f5ebe3; color: #a85c2e; }
+.calendar-head button:hover { background: var(--hig-accent-soft); color: var(--hig-accent-hover); }
 .calendar-head svg { width: 16px; }
 .calendar-head .calendar-title { width: 100%; background: transparent; color: #292524; font-size: 14px; font-weight: var(--fw-bold); }
-.calendar-head .calendar-title:hover { background: #f5f5f4; color: #a85c2e; }
+.calendar-head .calendar-title:hover { background: #f5f5f4; color: var(--hig-accent-hover); }
 .weekdays, .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
 .weekdays { margin-bottom: 5px; }
 .weekdays span { text-align: center; color: #78716c; font-size: 11px; font-weight: var(--fw-semibold); padding: 5px 0; }
 .calendar-grid button { position: relative; aspect-ratio: 1; border: 0; border-radius: 10px; background: transparent; color: #44403c; font-size: 12px; }
-.calendar-grid button:hover { background: #f5ebe3; color: #a85c2e; }
+.calendar-grid button:hover { background: var(--hig-accent-soft); color: var(--hig-accent-hover); }
 .calendar-grid button.outside { color: #a8a29e; }
-.calendar-grid button.today:not(.selected) { color: #a85c2e; font-weight: var(--fw-bold); }
-.calendar-grid button.today:not(.selected)::after { content: ""; position: absolute; bottom: 4px; left: 50%; width: 3px; height: 3px; border-radius: 50%; background: #c2703d; transform: translateX(-50%); }
-.calendar-grid button.selected { background: #c2703d; color: #fff; font-weight: var(--fw-bold); box-shadow: 0 5px 12px #c2703d36; }
+.calendar-grid button.today:not(.selected) { color: var(--hig-accent-hover); font-weight: var(--fw-bold); }
+.calendar-grid button.today:not(.selected)::after { content: ""; position: absolute; bottom: 4px; left: 50%; width: 3px; height: 3px; border-radius: 50%; background: var(--hig-accent); transform: translateX(-50%); }
+.calendar-grid button.selected { background: var(--hig-accent); color: #fff; font-weight: var(--fw-bold); box-shadow: 0 5px 12px color-mix(in srgb, var(--hig-accent) 24%, transparent); }
 .month-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px 0 8px; }
 .month-grid button { height: 44px; border: 0; border-radius: 11px; background: #f5f5f4; color: #44403c; font-size: 13px; font-weight: var(--fw-semibold); }
-.month-grid button:hover { background: #f5ebe3; color: #a85c2e; }
-.month-grid button.selected { background: #c2703d; color: #fff; box-shadow: 0 5px 12px #c2703d36; }
+.month-grid button:hover { background: var(--hig-accent-soft); color: var(--hig-accent-hover); }
+.month-grid button.selected { background: var(--hig-accent); color: #fff; box-shadow: 0 5px 12px color-mix(in srgb, var(--hig-accent) 24%, transparent); }
 .calendar-footer { display: flex; justify-content: flex-end; border-top: 1px solid #e7e5e4; margin-top: 10px; padding-top: 10px; }
-.calendar-footer button { border: 0; border-radius: 8px; background: #f5ebe3; color: #a85c2e; padding: 7px 12px; font-size: 12px; font-weight: 700; }
+.calendar-footer button { border: 0; border-radius: 8px; background: var(--hig-accent-soft); color: var(--hig-accent-hover); padding: 7px 12px; font-size: 12px; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .calendar-popover { animation: none; transition: none; } }
