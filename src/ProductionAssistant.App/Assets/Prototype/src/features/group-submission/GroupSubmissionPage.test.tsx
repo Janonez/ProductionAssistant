@@ -51,6 +51,7 @@ beforeEach(() => {
       return structuredClone(job)
     }
     if (operation === 'tencentSheet.getConnectionSummary') return { state: 'NotConnected', configRevision: job.configRevision }
+    if (operation === 'groupSubmission.getRuns') return { runs: [] }
     if (operation === 'tencentSheet.runs') return { runs }
     if (operation.startsWith('tencentSheet.session')) return closed
     throw new Error(`Unexpected operation: ${operation}`)

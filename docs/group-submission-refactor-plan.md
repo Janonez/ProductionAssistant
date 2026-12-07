@@ -79,7 +79,7 @@
 5. **脱帧回归测试入库**
    * 移植 `ac9827c` 的 `tests/tencent-sheet/check-frame-detached.cjs` 进主线，并补充「录制中途重建 iframe 不中断」「只读快照读取中途脱帧自愈」用例，接入 `scripts/verify.ps1`。
 
-### S1：执行规则模型补齐与交互收敛
+### S1：执行规则模型补齐与交互收敛 — 已完成（`codex/group-submission-settings`，`verify.ps1` 通过）
 
 改造 `business-configuration.types.ts`、`SubmissionExecutionRules.tsx` 与 `GroupSubmissionConfigurationStore.cs`：
 
@@ -233,7 +233,7 @@ export type ExecutionRules = {
 | 切片 | 范围 | 核心交付 | 验收标准 |
 |---|---|---|---|
 | **S0** | 帧生命周期底座 | `frame-guard.cjs`、无枚举 `assertNoLogin`、`grid-snapshot` / `position-recorder` 脱帧自愈、`check-frame-detached.cjs` | **已完成（`codex/s0-frame-guard`，`verify.ps1` 通过）**；合成表格重建 iframe 时录制不中断、只读自愈 |
-| **S1** | 设置页 · 执行规则 | `businessDateMode`、`conflictPolicy`、规则持久化、`groupSubmission.getRuns` 空态接线 | Vitest + C# 单测通过；设置页零 `tencentSheet.runs` 调用 |
+| **S1** | 设置页 · 执行规则 | `businessDateMode`、`conflictPolicy`、规则持久化、`groupSubmission.getRuns` 空态接线 | **已完成（`codex/group-submission-settings`，`verify.ps1` 通过）**；Vitest + C# 单测通过；设置页零 `tencentSheet.runs` 调用 |
 | **S2** | 设置页 · 权限与连接 | `positionPreview` 集成 `permissions.cjs`；预览弹窗标出写权限；连接待验收项闭环 | 真实文档 Electron Development 验收通过（零改选区、零写数据、不强刷有头页） |
 | **S3** | 设置页 · 封板归档 | `readiness` 聚合输出；更新归档 `group-submission-position-engine.md`；清理热修复 worktree | `verify.ps1` 全绿；设置页无 Mock、无占位死链、正式封板 |
 | **B1** | 内核 · 预检与取数 | `prepareRun` 打通 `IDataProvider` + 定位 + 权限 + 原值指纹 + 有头页隔离 | 演练副本集成测试通过，覆盖空值、同值、异值、缺数、跨月与表头变更 |

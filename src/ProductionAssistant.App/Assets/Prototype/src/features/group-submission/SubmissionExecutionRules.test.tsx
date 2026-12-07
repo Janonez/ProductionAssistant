@@ -52,11 +52,14 @@ it('keeps the top row visible and uses one Collapsible for edits', async () => {
   expect(container.querySelector('[data-slot=collapsible-trigger], button button')).toBeNull()
   expect(get('[data-slot=collapsible]').getAttribute('data-state')).toBe('closed')
   expect(container.textContent).toContain('下次执行：— · 上次：尚未执行')
+  expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: 'job', limit: 1 })
+  expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.runs')).toBe(false)
   await click('#submission-auto')
   expect(get('[data-slot=collapsible]').getAttribute('data-state')).toBe('open')
   await advance()
   expect(container.textContent).toContain('已保存')
   expect(container.textContent).toContain('没有可填报的业务')
+  expect(container.textContent).toContain('规则已保存，待接入定时调度后生效')
 })
 
 it('rejects an empty set of weekdays and preserves the selected days on acknowledgement', async () => {
@@ -78,7 +81,8 @@ it('retains the saved interval and deadline when switching between skip and wait
   initial.rules = { ...initial.rules, automatic: true, retryMinutes: 15, retryUntil: '20:30' }
   await mount(); await click('#submission-skip'); await advance()
   expect(container.querySelector('#submission-retry-until')).toBeNull()
-  expect(container.textContent).toContain('通知功能待接入')
+  expect(container.textContent).toContain('将记录异常并在软件内提醒；外部推送渠道后续接入')
+  expect(container.textContent).not.toContain('通知功能待接入')
   expect(save.mock.calls[0][0].rules).toMatchObject({ retryMinutes: 15, retryUntil: '20:30', missingData: 'skip' })
   await click('#submission-wait')
   expect(get<HTMLInputElement>('#submission-retry-until').value).toBe('20:30')
@@ -129,7 +133,8 @@ it('shows only backend run facts and does not infer a future execution from the 
   invoke.mockResolvedValue({ runs: [{ id: 'older', time: '2026-11-11 09:00:00', status: '成功' }, { id: 'latest', time: '2026-11-12 09:15:00', status: '跳过' }] })
   await mount()
   expect(container.textContent).toContain('下次执行：— · 上次：2026-11-12 09:15:00 跳过')
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.runs', { id: 'job' })
+  expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: 'job', limit: 1 })
+  expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.runs')).toBe(false)
 })
 
 it('does not turn a failed history read or unknown login into a fabricated result', async () => {
@@ -138,4 +143,34 @@ it('does not turn a failed history read or unknown login into a fabricated resul
   expect(container.textContent).toContain('上次：读取失败')
   expect(container.textContent).not.toContain('尚未执行')
   expect(container.textContent).not.toContain('请先登录腾讯文档')
+})
+
+it('updates missing-data label with businessDateMode, saves conflictPolicy, and shows field errors', async () => {
+  initial.rules = { ...initial.rules, automatic: true }
+  await mount()
+  expect(container.textContent).toContain('昨日数据没录完时')
+  expect(container.textContent).toContain('目标格已有不同内容时')
+  expect(container.textContent).toContain('先问再写')
+  expect(container.textContent).toContain('直接跳过')
+  expect(container.textContent).not.toContain('自动覆盖')
+
+  await click('#submission-date-today')
+  expect(container.textContent).toContain('当日数据没录完时')
+  await click('#submission-conflict-skip')
+  await advance()
+  expect(save).toHaveBeenCalledWith({
+    rules: { ...initial.rules, businessDateMode: 'today', conflictPolicy: 'skip' },
+  })
+
+  save.mockResolvedValueOnce({
+    error: '请检查标记的字段。',
+    fieldErrors: {
+      'rules.businessDateMode': '日期口径无效测试',
+      'rules.conflictPolicy': '冲突策略无效测试',
+    },
+  })
+  await click('#submission-date-yesterday')
+  await advance()
+  expect(get('#submission-date-mode-error').textContent).toContain('日期口径无效测试')
+  expect(get('#submission-conflict-policy-error').textContent).toContain('冲突策略无效测试')
 })

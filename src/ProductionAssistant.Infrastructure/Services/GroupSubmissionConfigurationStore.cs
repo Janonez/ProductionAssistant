@@ -6,10 +6,28 @@ using ProductionAssistant.Data;
 
 namespace ProductionAssistant.Services;
 
-public sealed record GroupSubmissionRules([property: JsonRequired] bool Automatic, string Time, int[] Weekdays,
-    string MissingData, int RetryMinutes, string RetryUntil)
+public sealed record GroupSubmissionRules(
+    [property: JsonRequired] bool Automatic,
+    string Time,
+    int[] Weekdays,
+    string MissingData,
+    int RetryMinutes,
+    string RetryUntil,
+    string BusinessDateMode = GroupSubmissionRules.DefaultBusinessDateMode,
+    string ConflictPolicy = GroupSubmissionRules.DefaultConflictPolicy)
 {
-    public static GroupSubmissionRules Defaults() => new(false, "09:00", [1, 2, 3, 4, 5, 6, 0], "wait", 10, "18:00");
+    public const string DefaultBusinessDateMode = "yesterday";
+    public const string DefaultConflictPolicy = "ask";
+
+    public static GroupSubmissionRules Defaults() => new(
+        false,
+        "09:00",
+        [1, 2, 3, 4, 5, 6, 0],
+        "wait",
+        10,
+        "18:00",
+        DefaultBusinessDateMode,
+        DefaultConflictPolicy);
 }
 
 public sealed record GroupSubmissionSource(
@@ -639,13 +657,18 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
     {
         var validTime = TimeOnly.TryParseExact(value.Time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time);
         var validUntil = TimeOnly.TryParseExact(value.RetryUntil, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var until);
+        if (value.BusinessDateMode is not ("yesterday" or "today"))
+            errors["rules.businessDateMode"] = "请选择有效的填报数据日期口径。";
         if (!validTime) errors["rules.time"] = "请输入有效时间，格式为 HH:mm。";
         if (value.Weekdays is not { Length: > 0 } || value.Weekdays.Any(day => day is < 0 or > 6) || value.Weekdays.Distinct().Count() != value.Weekdays.Length)
             errors["rules.weekdays"] = "至少选择一个执行日，执行日不能重复。";
-        if (value.MissingData is not ("wait" or "skip")) errors["rules.missingData"] = "请选择昨日数据没录完时的处理方式。";
+        var missingLabel = value.BusinessDateMode == "today" ? "当日" : "昨日";
+        if (value.MissingData is not ("wait" or "skip")) errors["rules.missingData"] = $"请选择{missingLabel}数据没录完时的处理方式。";
         if (value.RetryMinutes <= 0) errors["rules.retryMinutes"] = "重试间隔必须为正整数。";
         if (!validUntil) errors["rules.retryUntil"] = "请输入有效时间，格式为 HH:mm。";
         else if (value.MissingData == "wait" && validTime && until <= time) errors["rules.retryUntil"] = "最晚时间必须晚于执行时间。";
+        if (value.ConflictPolicy is not ("ask" or "skip"))
+            errors["rules.conflictPolicy"] = "请选择目标格已有不同内容时的处理方式。";
     }
 
     private static GroupSubmissionPosition? NormalizeSavePosition(GroupSubmissionPosition? position, bool allowUnconfigured, bool allowInvalid)
@@ -763,5 +786,99 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
         var column = match.Groups[1].Value.Aggregate(0, (value, letter) => value * 26 + letter - 'A' + 1);
         var row = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
         return column <= 16384 && row <= 1048576 ? (column, row) : null;
+    }
+}
+
+public static class GroupSubmissionRunsStore
+{
+    public const string FileName = "group-submission-runs.json";
+    public const int DefaultLimit = 20;
+    public const int MaxLimit = 100;
+
+    public static JsonElement[] Read(string path, string? documentId = null, int limit = DefaultLimit)
+    {
+        var clampedLimit = Math.Clamp(limit, 1, MaxLimit);
+        if (!File.Exists(path))
+            return [];
+
+        JsonDocument document;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            document = JsonDocument.Parse(stream);
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("集团填报执行记录文件损坏，无法读取。");
+        }
+
+        using (document)
+        {
+            JsonElement arrayElement;
+            if (document.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                arrayElement = document.RootElement;
+            }
+            else if (document.RootElement.ValueKind == JsonValueKind.Object &&
+                     document.RootElement.TryGetProperty("runs", out var runsProp) &&
+                     runsProp.ValueKind == JsonValueKind.Array)
+            {
+                arrayElement = runsProp;
+            }
+            else
+            {
+                throw new InvalidOperationException("集团填报执行记录文件格式无效。");
+            }
+
+            var expectedDocId = string.IsNullOrWhiteSpace(documentId) ? null : documentId.Trim();
+            var matched = new List<(JsonElement Item, long TimestampTicks, bool HasTimestamp, int Index)>();
+            var index = 0;
+            foreach (var item in arrayElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    index++;
+                    continue;
+                }
+
+                if (expectedDocId is not null &&
+                    (!item.TryGetProperty("documentId", out var docIdEl) ||
+                     docIdEl.ValueKind != JsonValueKind.String ||
+                     !string.Equals(docIdEl.GetString()?.Trim(), expectedDocId, StringComparison.Ordinal)))
+                {
+                    index++;
+                    continue;
+                }
+
+                var hasTimestamp = TryReadRunTimestamp(item, out var ticks);
+                matched.Add((item.Clone(), ticks, hasTimestamp, index));
+                index++;
+            }
+
+            return matched
+                .OrderByDescending(entry => entry.HasTimestamp)
+                .ThenByDescending(entry => entry.TimestampTicks)
+                .ThenBy(entry => entry.Index)
+                .Take(clampedLimit)
+                .Select(entry => entry.Item)
+                .ToArray();
+        }
+    }
+
+    private static bool TryReadRunTimestamp(JsonElement item, out long utcTicks)
+    {
+        foreach (var propName in new[] { "startedAt", "finishedAt", "time" })
+        {
+            if (item.TryGetProperty(propName, out var prop) &&
+                prop.ValueKind == JsonValueKind.String &&
+                DateTimeOffset.TryParse(prop.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+            {
+                utcTicks = parsed.UtcTicks;
+                return true;
+            }
+        }
+
+        utcTicks = 0;
+        return false;
     }
 }

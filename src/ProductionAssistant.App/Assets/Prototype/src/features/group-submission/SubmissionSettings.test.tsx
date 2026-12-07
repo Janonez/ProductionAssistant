@@ -32,6 +32,7 @@ beforeEach(async () => {
     if (operation === 'groupSubmission.getConfiguration') return structuredClone(stored)
     if (operation === 'groupSubmission.saveConfiguration') return save(payload)
     if (operation === 'tencentSheet.getConnectionSummary') return { state: 'NotConnected', configRevision: 7 }
+    if (operation === 'groupSubmission.getRuns') return { runs: [] }
     if (operation === 'tencentSheet.runs') return { runs: [] }
     return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown' }
   })
@@ -51,6 +52,8 @@ it('uses the backend default and keeps the existing section layout', () => {
   expect(button('连接').disabled).toBe(false)
   expect(container.textContent).toContain('计划时间：08:45')
   expect(invoke).toHaveBeenCalledWith('groupSubmission.getConfiguration', { documentId: job.id })
+  expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: job.id, limit: 1 })
+  expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.runs')).toBe(false)
 })
 
 it('debounces edits, sends the configuration revision and shows the acknowledged plan', async () => {

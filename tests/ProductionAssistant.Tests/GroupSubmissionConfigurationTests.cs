@@ -20,6 +20,8 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         var initial = Store.Read(Document, [Source]);
         Assert.Equal(0, initial.Revision);
         Assert.Equal("09:00", initial.Rules.Time);
+        Assert.Equal("yesterday", initial.Rules.BusinessDateMode);
+        Assert.Equal("ask", initial.Rules.ConflictPolicy);
         Assert.Empty(initial.Businesses);
         Assert.False(File.Exists(FilePath));
         var saved = Store.Save(Json(new { revision = 0, rules = initial.Rules with { Automatic = true } }), Document, [Source]);
@@ -33,13 +35,87 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
     public void Validates_each_rule_field_and_preserves_the_revision_on_failure()
     {
         var rules = GroupSubmissionRules.Defaults();
-        var invalid = Store.Save(Json(new { revision = 0, rules = rules with { Time = "24:00", Weekdays = [], RetryMinutes = 0, RetryUntil = "9:00" } }), Document, [Source]);
+        var invalid = Store.Save(Json(new
+        {
+            revision = 0,
+            rules = rules with { Time = "24:00", Weekdays = [], RetryMinutes = 0, RetryUntil = "9:00", BusinessDateMode = "tomorrow", ConflictPolicy = "overwrite" }
+        }), Document, [Source]);
         Assert.Null(invalid.Configuration);
-        Assert.Equal(new[] { "rules.retryMinutes", "rules.retryUntil", "rules.time", "rules.weekdays" }, invalid.FieldErrors!.Keys.Order());
+        Assert.Equal(
+            new[] { "rules.businessDateMode", "rules.conflictPolicy", "rules.retryMinutes", "rules.retryUntil", "rules.time", "rules.weekdays" },
+            invalid.FieldErrors!.Keys.Order());
         var invalidDeadline = Store.Save(Json(new { revision = 0, rules = rules with { Weekdays = [1, 1], RetryUntil = rules.Time } }), Document, [Source]);
         Assert.Contains("rules.retryUntil", invalidDeadline.FieldErrors!.Keys);
         Assert.Contains("rules.weekdays", invalidDeadline.FieldErrors.Keys);
         Assert.Equal(0, Store.Read(Document, [Source]).Revision);
+    }
+
+    [Fact]
+    public void Backfills_legacy_rules_missing_new_fields_and_roundtrips_new_modes()
+    {
+        Directory.CreateDirectory(_directory);
+        var legacyJson = JsonSerializer.Serialize(new
+        {
+            revision = 2,
+            businesses = Array.Empty<object>(),
+            rules = new
+            {
+                automatic = true,
+                time = "08:30",
+                weekdays = new[] { 1, 2, 3, 4, 5 },
+                missingData = "skip",
+                retryMinutes = 15,
+                retryUntil = "18:30"
+            }
+        }, JsonOptions);
+        File.WriteAllText(FilePath, legacyJson);
+
+        var diagnostics = new List<string>();
+        var store = new GroupSubmissionConfigurationStore(FilePath, diagnostics.Add);
+        var view = store.Read(Document, [Source]);
+        Assert.Empty(diagnostics);
+        Assert.Empty(Directory.GetFiles(_directory, "*.bak"));
+        Assert.Equal(2, view.Revision);
+        Assert.Equal("yesterday", view.Rules.BusinessDateMode);
+        Assert.Equal("ask", view.Rules.ConflictPolicy);
+
+        var updated = store.Save(Json(new
+        {
+            revision = 2,
+            rules = view.Rules with { BusinessDateMode = "today", ConflictPolicy = "skip" }
+        }), Document, [Source]);
+        Assert.NotNull(updated.Configuration);
+        Assert.Equal("today", updated.Configuration.Rules.BusinessDateMode);
+        Assert.Equal("skip", updated.Configuration.Rules.ConflictPolicy);
+
+        var reloaded = store.Read(Document, [Source]);
+        Assert.Equal(3, reloaded.Revision);
+        Assert.Equal("today", reloaded.Rules.BusinessDateMode);
+        Assert.Equal("skip", reloaded.Rules.ConflictPolicy);
+    }
+
+    [Fact]
+    public void Reads_group_submission_runs_from_empty_missing_and_filtered_store()
+    {
+        var runsPath = Path.Combine(_directory, GroupSubmissionRunsStore.FileName);
+        Assert.Empty(GroupSubmissionRunsStore.Read(runsPath, "doc-1", 20));
+
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(runsPath, JsonSerializer.Serialize(new object[]
+        {
+            new { runId = "r1", documentId = "doc-1", startedAt = "2026-12-01T09:00:00+08:00", overallStatus = "succeeded" },
+            new { runId = "r2", documentId = "doc-2", startedAt = "2026-12-03T09:00:00+08:00", overallStatus = "failed" },
+            new { runId = "r3", documentId = "doc-1", startedAt = "2026-12-04T09:00:00+08:00", overallStatus = "pending_auth" },
+            new { runId = "r4", documentId = "doc-1", startedAt = "2026-12-02T09:00:00+08:00", overallStatus = "partial" },
+        }, JsonOptions));
+
+        var doc1Runs = GroupSubmissionRunsStore.Read(runsPath, "doc-1", 2);
+        Assert.Equal(2, doc1Runs.Length);
+        Assert.Equal("r3", doc1Runs[0].GetProperty("runId").GetString());
+        Assert.Equal("r4", doc1Runs[1].GetProperty("runId").GetString());
+
+        var allRuns = GroupSubmissionRunsStore.Read(runsPath, null, 200);
+        Assert.Equal(4, allRuns.Length);
     }
 
     [Fact]

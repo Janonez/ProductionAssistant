@@ -205,6 +205,35 @@ public sealed partial class OperationDispatcher
         return save ? store.Save(payload, document, catalog) : store.Read(document, catalog);
     }
 
+    internal object GetGroupSubmissionRuns(JsonElement payload)
+    {
+        var documentId = string.Empty;
+        if (payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("documentId", out var docEl) &&
+            docEl.ValueKind != JsonValueKind.Null)
+        {
+            if (docEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("文档标识必须是字符串。");
+            documentId = docEl.GetString()?.Trim() ?? string.Empty;
+        }
+
+        var limit = GroupSubmissionRunsStore.DefaultLimit;
+        if (payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("limit", out var limitEl) &&
+            limitEl.ValueKind != JsonValueKind.Null)
+        {
+            if (limitEl.ValueKind != JsonValueKind.Number || !limitEl.TryGetInt32(out var parsedLimit))
+                throw new ArgumentException("记录条数限制必须是有效整数。");
+            limit = Math.Clamp(parsedLimit, 1, GroupSubmissionRunsStore.MaxLimit);
+        }
+
+        var path = Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionRunsStore.FileName);
+        return new
+        {
+            runs = GroupSubmissionRunsStore.Read(path, string.IsNullOrEmpty(documentId) ? null : documentId, limit)
+        };
+    }
+
     private async Task<GroupSubmissionCatalogContext> ResolveGroupSubmissionCatalogAsync(
         bool allowCache,
         CancellationToken cancellationToken,

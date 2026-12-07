@@ -90,11 +90,13 @@ export type BusinessConfigValue = {
 export type BusinessListItem = BusinessConfigValue & { id: string }
 export type ExecutionRules = {
   automatic: boolean
+  businessDateMode: 'yesterday' | 'today'
   time: string
   weekdays: number[]
   missingData: 'wait' | 'skip'
   retryMinutes: number
   retryUntil: string
+  conflictPolicy: 'ask' | 'skip'
 }
 export type SubmissionConfiguration = {
   revision: number

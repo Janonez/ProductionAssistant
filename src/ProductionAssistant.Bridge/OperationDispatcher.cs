@@ -118,6 +118,7 @@ public sealed partial class OperationDispatcher
             "tencentSheet.save" => await TencentSheetAsync("save", payload, cancellationToken),
             "groupSubmission.getConfiguration" => await GroupSubmissionConfigurationAsync(payload, save: false, cancellationToken),
             "groupSubmission.saveConfiguration" => await GroupSubmissionConfigurationAsync(payload, save: true, cancellationToken),
+            "groupSubmission.getRuns" => GetGroupSubmissionRuns(payload),
             "tencentSheet.getConnectionSummary" => GetTencentConnectionSummary(payload),
             "tencentSheet.importConnectionSummaries" => ImportTencentConnectionSummaries(payload),
             "tencentSheet.sessionStatus" => await ExecuteTencentSessionAsync("Status", payload, cancellationToken),

@@ -23,6 +23,7 @@ internal sealed class StdioHost : IBridgeHost
         "tencentSheet.save",
         "groupSubmission.getConfiguration",
         "groupSubmission.saveConfiguration",
+        "groupSubmission.getRuns",
         "tencentSheet.getConnectionSummary",
         "tencentSheet.importConnectionSummaries",
         "tencentSheet.runs",

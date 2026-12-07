@@ -184,7 +184,8 @@ public sealed class ArchitectureTests
     public void Prototype_bridge_allowlist_no_longer_contains_native_navigation()
     {
         Assert.DoesNotContain("app.navigateNative", PrototypeBridgeProtocol.AllowedOperations);
-        Assert.Equal(104, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Contains("groupSubmission.getRuns", PrototypeBridgeProtocol.AllowedOperations);
+        Assert.Equal(105, PrototypeBridgeProtocol.AllowedOperations.Count);
     }
 
     [Fact]
