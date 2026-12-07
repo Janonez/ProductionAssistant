@@ -1,5 +1,11 @@
 'use strict';
 
+const {
+  isTransientFrameError,
+  isFrameDetached,
+  retryFrameRead,
+} = require('./frame-guard.cjs');
+
 const controlNames = {sheetTab:'Sheet 标签',cellAddressBox:'单元格名称框',cellEditor:'内容编辑区／公式栏',saveStatus:'保存状态'};
 const editable = 'input:not([type]),input[type="text"],input[type="search"],textarea,[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"]';
 const savedPattern = /保存成功|已(?:自动|成功)?保存|最近保存\s*[:：]?\s*(?:[01]?\d|2[0-3])[:：][0-5]\d(?!\d)|已同步|all changes saved|\bsaved\b/i;
@@ -84,7 +90,10 @@ async function resolveControl(page, binding, key, active = false, collectionOnly
       const address = await locator.evaluate(el=>/^(INPUT|TEXTAREA)$/.test(el.tagName)?el.value:el.textContent);
       if(key==='cellAddressBox' && requireAddress && !/^\$?[A-Z]{1,3}\$?[1-9]\d{0,6}(?::\$?[A-Z]{1,3}\$?[1-9]\d{0,6})?$/i.test(String(address).trim())) {reasons.add('名称框尚未显示有效单元格地址');continue;}
       return locator;
-    } catch { reasons.add('定位规则无法解析或控件正在更新'); }
+    } catch (error) {
+      if (isTransientFrameError(error)) throw error;
+      reasons.add('定位规则无法解析或控件正在更新');
+    }
   }
   const error=Error(controlNames[key]+'定位失败，请重新录制对应网页控件。');
   error.code='ControlUnavailable';
@@ -94,7 +103,15 @@ async function resolveControl(page, binding, key, active = false, collectionOnly
 }
 
 // Read-only readiness probes. Never retry navigation, typing or submission here.
-async function waitForControl(page, binding, key, timeout, {active=false,collectionOnly=false,text,requireAddress=true,locationOnly=false} = {}) {
+async function waitForControl(...args) {
+  const page = args[0];
+  return retryFrameRead(() => waitForControlOnce(...args), {
+    checkAlive: () => {
+      if (page?.isClosed?.()) throw Error('专用浏览器已关闭，操作已中断。');
+    },
+  });
+}
+async function waitForControlOnce(page, binding, key, timeout, {active=false,collectionOnly=false,text,requireAddress=true,locationOnly=false} = {}) {
   const deadline=Date.now()+timeout;
   let last;
   do {
@@ -293,24 +310,36 @@ function isTencentLoginFrameUrl(rawUrl) {
 }
 
 async function assertNoLogin(page) {
-  if(!page || page.isClosed())return;
-  for(let attempt=0;;attempt++)try {
-    for(const frame of page.frames()) {
-      if(frame.parentFrame() && !await (await frame.frameElement()).isVisible())continue;
-      const login=await frame.locator('.login-modal:visible').count();
-      const loginFrame=Boolean(frame.parentFrame()) && isTencentLoginFrameUrl(frame.url());
+  if(!page || page.isClosed?.())return;
+  return retryFrameRead(async()=>{
+    async function scan(scope,nested=false) {
+      const login=await scope.locator('.login-modal:visible').count();
+      let loginFrame=false;
+      if(nested) {
+        const body=scope.locator('body');
+        if(await body.count()) {
+          // Keep the effective frame URL (including redirects/history changes), rather than its src attribute.
+          const currentUrl=await body.evaluate(el=>el.ownerDocument.location.href);
+          loginFrame=isTencentLoginFrameUrl(currentUrl);
+        }
+      }
       if(login || loginFrame) {
         const error=Error('请重新扫码登录，然后重新测试控件或检查填报位置。');
         error.code='LoginRequired';
         error.reasonCode='LoginDialogDetected';
         throw error;
       }
+      // Short-lived Locator recipes resolve the current iframe at each action.
+      for(const iframe of await scope.locator('iframe:visible,frame:visible').all()) {
+        await scan(iframe.contentFrame(),true);
+      }
     }
-    return;
-  } catch(error) {
-    // Refresh only this read-only scan, never navigation, input or submission.
-    if(attempt>=2 || !/\bframe (?:was|has been) detached\b/i.test(error.message))throw error;
-  }
+    await scan(page,false);
+  },{
+    checkAlive:()=>{
+      if(page.isClosed?.())throw Object.assign(Error('浏览器页面已关闭。'),{code:'PageClosed'});
+    },
+  });
 }
 
 async function learnSelection(page, binding, timeout, targetName = binding.sampleText) {
@@ -464,4 +493,4 @@ async function testControls(page, controls, timeout = 10000, testTarget = null) 
   return [...steps,...await testCellControls(page,controls,timeout,target)];
 }
 
-module.exports={normalizeControls,resolveControl,waitForControl,recordControl,assertNoLogin,testSheet,captureTestCell,testCellControls,testControls,classifySaveState,readSaveStatus};
+module.exports={isFrameDetached,isTransientFrameError,retryFrameRead,normalizeControls,resolveControl,waitForControl,recordControl,assertNoLogin,testSheet,captureTestCell,testCellControls,testControls,classifySaveState,readSaveStatus};

@@ -1,13 +1,10 @@
 'use strict';
 
-const documentIdentity = value => {
-  try {
-    const u = new URL(value);
-    return u.origin + u.pathname.replace(/\/$/, '');
-  } catch {
-    return null;
-  }
-};
+const {
+  documentIdentity,
+  isTransientFrameError,
+  resolveDocumentFrames,
+} = require('./frame-guard.cjs');
 
 // Runs inside the document frame. Strictly read-only: no DOM edits, no focus/selection mutations, no network calls.
 function readGridPage(options = {}) {
@@ -372,18 +369,19 @@ async function readSheetSnapshot(page, config, options = {}) {
   const targetIdentity = documentIdentity(config?.documentUrl);
   if (!targetIdentity) throw Object.assign(Error('目标文档链接无效。'), { code: 'InvalidDocumentUrl' });
   const timeoutMs = Math.min(10000, Math.max(50, options.timeoutMs ?? (config?.timeout ? config.timeout * 1000 : 6000)));
+  const checkAlive = typeof options.checkAlive === 'function' ? options.checkAlive : null;
   const started = Date.now();
   const deadline = started + timeoutMs;
   let last = null;
 
   do {
+    if (checkAlive) await checkAlive();
     if (!page || page.isClosed?.()) {
       throw Object.assign(Error('浏览器页面已关闭。'), { code: 'PageClosed' });
     }
+    let sawTransientFrameError = false;
     if (documentIdentity(page.url()) === targetIdentity) {
-      const frames = typeof page.frames === 'function'
-        ? page.frames().filter(f => documentIdentity(f.url()) === targetIdentity)
-        : [page];
+      const frames = resolveDocumentFrames(page, targetIdentity);
       const evaluations = [];
       for (const candidate of frames) {
         try {
@@ -399,36 +397,48 @@ async function readSheetSnapshot(page, config, options = {}) {
             evaluations.push(res);
           }
         } catch (error) {
-          if (page.isClosed?.()) break;
+          if (checkAlive) await checkAlive();
+          if (page.isClosed?.()) {
+            throw Object.assign(Error('浏览器页面已关闭。'), { code: 'PageClosed' });
+          }
+          if (isTransientFrameError(error)) {
+            sawTransientFrameError = true;
+            last = { ready: false, ok: false, code: 'FrameDetached', reason: error.message };
+            break;
+          }
           last = { ready: false, ok: false, code: 'FrameEvaluationError', reason: error.message };
         }
       }
-      if (evaluations.length === 1) {
-        const res = evaluations[0];
-        if (res.selectionUnchanged === false) {
-          throw Object.assign(Error('只读快照读取期间选区意外发生变化。'), { code: 'SelectionMutatedDuringRead' });
-        }
-        if (res.ready) {
-          if (!res.ok) {
-            throw Object.assign(Error('无法读取目标工作表快照：' + (res.code || 'Unknown')), {
-              code: res.code || 'SnapshotFailed',
-              sheetNames: res.sheetNames || [],
-            });
+      if (!sawTransientFrameError) {
+        if (evaluations.length === 1) {
+          const res = evaluations[0];
+          if (res.selectionUnchanged === false) {
+            throw Object.assign(Error('只读快照读取期间选区意外发生变化。'), { code: 'SelectionMutatedDuringRead' });
           }
-          return { snapshot: res.snapshot, selection: res.selection, elapsedMs: Date.now() - started };
+          if (res.ready) {
+            if (!res.ok) {
+              throw Object.assign(Error('无法读取目标工作表快照：' + (res.code || 'Unknown')), {
+                code: res.code || 'SnapshotFailed',
+                sheetNames: res.sheetNames || [],
+              });
+            }
+            return { snapshot: res.snapshot, selection: res.selection, elapsedMs: Date.now() - started };
+          }
+          last = res;
+        } else if (evaluations.length > 1) {
+          last = { ready: false, ok: false, code: 'AmbiguousDocumentFrame' };
         }
-        last = res;
-      } else if (evaluations.length > 1) {
-        last = { ready: false, ok: false, code: 'AmbiguousDocumentFrame' };
       }
     }
-    const wait = Math.min(100, Math.max(0, deadline - Date.now()));
+    if (checkAlive) await checkAlive();
+    const wait = Math.min(sawTransientFrameError ? 40 : 100, Math.max(0, deadline - Date.now()));
     if (wait <= 0) break;
     await new Promise(resolve => setTimeout(resolve, wait));
   } while (Date.now() < deadline);
 
   throw Object.assign(Error('等待工作表只读快照就绪超时。'), {
     code: last?.code || 'SnapshotInitializationTimeout',
+    reason: last?.reason ?? null,
     sheetName: last?.sheetName ?? options.sheetName ?? null,
     sheetNames: last?.sheetNames || [],
   });

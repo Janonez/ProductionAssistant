@@ -5,6 +5,7 @@ const core = require('./core.js');
 const site = require('./site-adapter.cjs');
 const gridSnapshot = require('./grid-snapshot.cjs');
 const positionEngine = require('./position-engine.cjs');
+const frameGuard = require('./frame-guard.cjs');
 
 const DEFAULT_AUTO_ADVANCE_MS = 1000;
 const DEFAULT_TICK_INTERVAL_MS = 120;
@@ -1178,12 +1179,13 @@ function readRecorderPageState({ token }) {
   const active = window.SpreadsheetApp?.workbook?.activeSheet;
   const activeSheetId = active?.getSheetId?.() ?? null;
   const activeSheetName = active?.getSheetName?.() ?? null;
+  const hasSpreadsheet = Boolean(active);
   if (!state || state.token !== token) {
-    return { installed: false, actions: [], clicks: [], activeSheetId, activeSheetName };
+    return { installed: false, hasSpreadsheet, actions: [], clicks: [], activeSheetId, activeSheetName };
   }
   const actions = state.actions.splice(0, state.actions.length);
   const clicks = state.clicks.splice(0, state.clicks.length);
-  return { installed: true, actions, clicks, activeSheetId, activeSheetName };
+  return { installed: true, hasSpreadsheet, actions, clicks, activeSheetId, activeSheetName };
 }
 
 function renderHighlightsPage({ token, highlights, activeSheetName }) {
@@ -1200,7 +1202,7 @@ function clearRecorderPage({ token } = {}) {
   if (state && (!token || state.token === token)) {
     state.cleanup();
   }
-  for (const selector of ['[data-pa-position-recorder="banner"]', '[data-pa-position-highlights="1"]', '[data-pa-position-highlights="chips"]']) {
+  for (const selector of ['[data-pa-position-recorder]', '[data-pa-position-highlights]']) {
     for (const el of document.querySelectorAll(selector)) {
       if (!token || el.dataset.paToken === token) el.remove();
     }
@@ -1253,24 +1255,53 @@ class PositionRecorder {
     this._pumping = false;
   }
 
+  checkSessionGeneration(generation) {
+    if (typeof this.browser?.checkGeneration === 'function') {
+      this.browser.checkGeneration(generation);
+      return;
+    }
+    if (generation !== this.browser?.generation) {
+      throw Object.assign(Error('浏览器会话已结束。'), { code: 'SessionClosed' });
+    }
+  }
+
+  async clearFrames(page, config, token) {
+    if (!page || page.isClosed?.()) return;
+    const targetIdentity = frameGuard.documentIdentity(config?.documentUrl || page.url?.());
+    const frames = frameGuard.resolveDocumentFrames(page, targetIdentity);
+    const targets = frames.length > 0 ? frames : (typeof page.frames === 'function' ? [] : [page]);
+    for (const frame of targets) {
+      try {
+        await frame.evaluate(clearRecorderPage, { token: token || undefined });
+      } catch (error) {
+        if (frameGuard.isTransientFrameError(error)) continue;
+      }
+    }
+  }
+
   async resolveFrame(page, config) {
-    const targetIdentity = gridSnapshot.documentIdentity(config?.documentUrl);
-    const frames = typeof page.frames === 'function'
-      ? page.frames().filter(f => !targetIdentity || gridSnapshot.documentIdentity(f.url()) === targetIdentity)
-      : [page];
+    const targetIdentity = frameGuard.documentIdentity(config?.documentUrl);
+    const frames = frameGuard.resolveDocumentFrames(page, targetIdentity);
     if (frames.length <= 1) return frames[0] || page;
 
+    let transientError = null;
     for (const frame of frames) {
       try {
         const hasSheet = await frame.evaluate(() => Boolean(window.SpreadsheetApp?.workbook?.activeSheet));
         if (hasSheet) return frame;
-      } catch {}
+      } catch (error) {
+        if (frameGuard.isTransientFrameError(error)) {
+          transientError = error;
+        }
+      }
     }
+    if (transientError) throw transientError;
     return frames[0];
   }
 
   async trySelectSheet(page, config, targetSheetName) {
     if (!targetSheetName) return false;
+    const generation = this.browser?.generation;
     try {
       const frame = await this.resolveFrame(page, config);
       if (config?.webControls?.sheetTab) {
@@ -1285,7 +1316,11 @@ class PositionRecorder {
       }
       const res = await frame.evaluate(switchSheetInPage, { sheetName: targetSheetName });
       if (!res?.switched) return false;
-      await gridSnapshot.readSheetSnapshot(page, config, { sheetName: targetSheetName, timeoutMs: 3000 });
+      await gridSnapshot.readSheetSnapshot(page, config, {
+        sheetName: targetSheetName,
+        timeoutMs: 3000,
+        checkAlive: () => this.checkSessionGeneration(generation),
+      });
       return true;
     } catch {
       return false;
@@ -1500,14 +1535,17 @@ class PositionRecorder {
       page = this.browser.page;
     }
 
+    const generation = this.browser.generation;
+    const checkAlive = () => this.checkSessionGeneration(generation);
+
     await site.assertNoLogin(page);
 
-    let initialSnap = await gridSnapshot.readSheetSnapshot(page, config);
+    let initialSnap = await gridSnapshot.readSheetSnapshot(page, config, { checkAlive });
     const currentMonthSheet = findCurrentMonthSheet(initialSnap.snapshot.sheetNames, referenceDate);
     if (currentMonthSheet && initialSnap.snapshot.sheetName !== currentMonthSheet) {
       const switched = await this.trySelectSheet(page, config, currentMonthSheet);
       if (switched) {
-        initialSnap = await gridSnapshot.readSheetSnapshot(page, config, { sheetName: currentMonthSheet });
+        initialSnap = await gridSnapshot.readSheetSnapshot(page, config, { sheetName: currentMonthSheet, checkAlive });
       }
     }
 
@@ -1533,9 +1571,10 @@ class PositionRecorder {
       state: 'recording',
       errorCode: null,
       errorMessage: null,
+      consecutiveFrameErrors: 0,
       activeSheetName: initialSnap.snapshot.sheetName,
       page,
-      generation: this.browser.generation,
+      generation,
       pageGeneration: this.browser.pageGeneration,
     };
 
@@ -1565,6 +1604,7 @@ class PositionRecorder {
     const snapResult = await gridSnapshot.readSheetSnapshot(session.page, session.config, {
       minRow: click.row,
       minCol: click.col,
+      checkAlive: () => this.checkSessionGeneration(session.generation),
     });
     const snapshot = snapResult.snapshot;
     session.activeSheetName = snapshot.sheetName;
@@ -1773,13 +1813,14 @@ class PositionRecorder {
     const session = this.session;
     if (!session || session.state !== 'recording' || this._pumping) return;
     this._pumping = true;
+    const isPageAliveForDoc = () => Boolean(
+      session.page &&
+      !session.page.isClosed?.() &&
+      session.generation === this.browser.generation &&
+      frameGuard.documentIdentity(session.page.url()) === frameGuard.documentIdentity(session.config.documentUrl)
+    );
     try {
-      if (
-        !session.page ||
-        session.page.isClosed?.() ||
-        session.generation !== this.browser.generation ||
-        gridSnapshot.documentIdentity(session.page.url()) !== gridSnapshot.documentIdentity(session.config.documentUrl)
-      ) {
+      if (!isPageAliveForDoc()) {
         session.state = 'error';
         session.errorCode = 'SessionClosed';
         session.errorMessage = '文档页面已关闭或离开目标文档，录制已结束。';
@@ -1792,6 +1833,9 @@ class PositionRecorder {
 
       const frame = await this.resolveFrame(session.page, session.config);
       const pageState = await frame.evaluate(readRecorderPageState, { token: session.token });
+      if (!pageState.installed && pageState.hasSpreadsheet === false) {
+        throw Object.assign(Error('Frame has been detached: spreadsheet frame rebuilding'), { code: 'FrameDetached' });
+      }
       if (pageState.activeSheetName) session.activeSheetName = pageState.activeSheetName;
 
       if (!pageState.installed) {
@@ -1821,16 +1865,35 @@ class PositionRecorder {
           await this.syncPageVisuals(session);
         }
       }
+      session.consecutiveFrameErrors = 0;
     } catch (error) {
+      if (!isPageAliveForDoc()) {
+        session.state = 'error';
+        session.errorCode = 'SessionClosed';
+        session.errorMessage = '文档页面已关闭或离开目标文档，录制已结束。';
+        this.emit(session, { type: 'error', code: 'SessionClosed', message: session.errorMessage });
+        this.stopPump();
+        return;
+      }
+      if (frameGuard.isTransientFrameError(error)) {
+        session.consecutiveFrameErrors = (session.consecutiveFrameErrors || 0) + 1;
+        if (session.consecutiveFrameErrors <= 3) {
+          return;
+        }
+        session.state = 'error';
+        session.errorCode = 'FrameDetached';
+        session.errorMessage = error.message || 'iframe 持续重建导致录制中断，请待页面稳定后重新开始。';
+        this.emit(session, { type: 'error', code: 'FrameDetached', message: session.errorMessage });
+        this.stopPump();
+        await this.clearFrames(session.page, session.config, session.token);
+        return;
+      }
       session.state = 'error';
       session.errorCode = error.code || 'RecordingFailed';
       session.errorMessage = error.message || '录制过程中发生异常，已停止录制。';
       this.emit(session, { type: 'error', code: session.errorCode, message: session.errorMessage });
       this.stopPump();
-      try {
-        const frame = await this.resolveFrame(session.page, session.config);
-        await frame.evaluate(clearRecorderPage, { token: session.token });
-      } catch {}
+      await this.clearFrames(session.page, session.config, session.token);
     } finally {
       this._pumping = false;
     }
@@ -1895,12 +1958,9 @@ class PositionRecorder {
         session.state = 'cancelled';
         this.emit(session, { type: 'cancelled', reason });
       }
-      try {
-        if (session.page && !session.page.isClosed?.() && session.generation === this.browser.generation) {
-          const frame = await this.resolveFrame(session.page, session.config);
-          await frame.evaluate(clearRecorderPage, { token: session.token });
-        }
-      } catch {}
+      if (session.page && !session.page.isClosed?.() && session.generation === this.browser.generation) {
+        await this.clearFrames(session.page, session.config, session.token);
+      }
       if (reason !== 'user') {
         this.session = null;
       }
@@ -1919,10 +1979,7 @@ class PositionRecorder {
   async clearPreview() {
     const page = this.browser?.page;
     if (page && !page.isClosed?.()) {
-      try {
-        const frame = await this.resolveFrame(page, { documentUrl: page.url() });
-        await frame.evaluate(clearRecorderPage, { token: this.previewToken || undefined });
-      } catch {}
+      await this.clearFrames(page, { documentUrl: page.url() }, this.previewToken || undefined);
     }
     this.previewToken = null;
     return { cleared: true, items: [] };
@@ -1959,8 +2016,11 @@ class PositionRecorder {
       await page.bringToFront?.();
     }
 
+    const generation = this.browser.generation;
+    const checkAlive = () => this.checkSessionGeneration(generation);
+
     await site.assertNoLogin(page);
-    const activeSnapRes = await gridSnapshot.readSheetSnapshot(page, config);
+    const activeSnapRes = await gridSnapshot.readSheetSnapshot(page, config, { checkAlive });
     const activeSnapshot = activeSnapRes.snapshot;
     const sheetNames = activeSnapshot.sheetNames || [activeSnapshot.sheetName];
 
@@ -1972,7 +2032,7 @@ class PositionRecorder {
     const snapshotsBySheet = new Map([[activeSnapshot.sheetName, activeSnapshot]]);
     const getSnapshotForSheet = async sheetName => {
       if (snapshotsBySheet.has(sheetName)) return snapshotsBySheet.get(sheetName);
-      const res = await gridSnapshot.readSheetSnapshot(page, config, { sheetName });
+      const res = await gridSnapshot.readSheetSnapshot(page, config, { sheetName, checkAlive });
       snapshotsBySheet.set(sheetName, res.snapshot);
       return res.snapshot;
     };

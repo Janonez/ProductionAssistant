@@ -1,0 +1,251 @@
+# 集团填报：设置页收尾与填报重构方案
+
+> 定位：承接 [group-submission-position-engine.md](group-submission-position-engine.md)（切片 A1–A4 已全部完成并真机验收），修正原方案“跳过设置页收尾直接进入首页”与“未纳入 iframe 生命周期护栏”的偏差，确立 **帧底座加固（S0）→ 设置页收尾（S1–S3）→ 填报执行内核（B1–B2）→ 首页与历史（C1–C2）→ 自动调度与外部授权（D1–D2）** 的完整重构路线。
+
+---
+
+## 1. 目标与「稳定版零干扰」隔离红线
+
+本轮重构采用 **“测试版全量重构、验收完工后直接整体替换”** 策略：开发与验收全程不影响现有 `1.8.1` 稳定版日常使用，且不背历史配置自动迁移的兼容包袱。
+
+### 1.1 四道隔离红线（开发与验收期严格执行）
+
+| 隔离维度 | 稳定版 `1.8.1`（Production） | 测试版（Development）重构约束 |
+|---|---|---|
+| **程序与本地数据** | 冻结不动；期间绝不执行 `-SyncRelease`、不改稳定版目录、版本号或 Release | 所有构建、运行与验收严格限定在 `--environment Development`，配置与运行历史均落入开发态 `DataDirectory` |
+| **线上腾讯文档** | 照常读写正式集团填报文档 | **只读操作（S0 / S2 / B1）** 可在正式文档核验快照、定位与权限；**一切写入演练（B2 / C1 / C2 / D1）** 必须绑定复制出来的**演练副本链接**，严禁在测试期向正式集团表写数据 |
+| **Teable 数据源** | 保持现有业务查询/入库不受影响 | 集团填报只做只读查询，直接读正式库安全；如需验证字段改名/删除触发 `needs_rebind`，仅在复制的测试表上操作 |
+| **Windows 计划任务** | 保持现有正式定时任务独立运行 | 阶段 D 联调定时调度时，任务名强制带开发态隔离前缀（如 `ProductionAssistant-Dev-*`）且仅指向演练副本；平时保持关闭，绝不覆盖或停用 `1.8.1` 的正式任务 |
+
+### 1.2 减负约定（不做历史原地兼容）
+
+* **不做 `1.8.1` 旧配置自动迁移**：不编写从旧 `job.config.fields`、`webControls` 控件录制或两点 `teach` 规则到新版 `CellIdentity` 的转换器。新版全链路只读写独立的 `group-submission-configuration.json` 与 `group-submission-runs.json`。
+* **旧链路不再叠补丁**：新填报内核不再耦合旧 `OperationDispatcher.TencentSheet.cs` 中的 `TencentNotion`、`client.cjs` 或 `tencentSheet.runs`；等测试版全模块重构完成后，整块旧填报代码随过渡期退场。
+* **热修复分支“吸魂不合体”**：不将 `codex/hotfix-frame-detached`（`ac9827c`）直接 `git merge` 回主线（避免回退 PR #104 的登录判定收紧）；在切片 S0 中直接吸收其核心机制至新底座，验收后清理多余 worktree。
+
+---
+
+## 2. 现状基线与旧文档收口
+
+### 2.1 仓库真实进度基线
+
+| 模块 | 当前真实状态 | 本方案处理方式 |
+|---|---|---|
+| **网页配置与登录** | `SubmissionConnection.tsx`、`TencentLoginDialog.tsx` 与 `TencentConnectionSummaryStore` 已落地；余「打开文档/核验登录失效同步、扫码确认顺序与只读/拒绝反馈」待真机验收 | 纳入切片 S2 顺带闭环验收 |
+| **业务配置与数据层** | 数据层切片 1–5 已完成，`BusinessConfiguration.tsx` 已切至真实 Teable 目录级联、`needs_rebind` 重绑态、批量管理录制与 `deleteBusinessIds` 原子删除 | 保持不动，作为设置页已封板基线 |
+| **定位引擎与录制（A1–A4）** | `grid-snapshot.cjs`、`position-engine.cjs`、`position-recorder.cjs`、`position-adapter.ts` 与双层高亮/全月范围核对已真机验收 | 归档至 `group-submission-position-engine.md`；在 S0 加固脱帧自愈 |
+| **执行规则** | `SubmissionExecutionRules.tsx` 已持久化基础定时字段，但写死「昨日」、缺冲突策略、通知为占位文案，且仍调旧接口 `tencentSheet.runs` | 切片 S1 补齐并切断旧依赖 |
+| **iframe 生命周期** | `codex/hotfix-frame-detached`（`ac9827c`）未合入主线；新模块 `grid-snapshot.cjs` / `permissions.cjs` / `position-recorder.cjs` 各自寻帧且缺脱帧自愈 | 切片 S0 统一收敛至 `frame-guard.cjs` |
+| **首页工作台与写入** | `SubmissionWorkbench.tsx` 与 `SubmissionHistory.tsx` 尚未接入新内核 | 严格排在阶段 S（设置页收尾）与阶段 B（执行内核）之后 |
+
+### 2.2 `docs/group-submission-position-engine.md` 收口清单（S3 同步执行）
+
+原文档定位调整为 **「通用表格定位引擎规范（已落地归档）」**，需做以下同步：
+1. **更新第 6、8、11 节**：对齐 A1–A4 实际实现（5 个只读 Bridge 操作 `positionRecordStart/Status/Action/Cancel` + `positionPreview`、全月范围核对与缺漏日期、双层高亮与右上角核对卡片、`GroupSubmissionConfigurationStore` 持久化）。
+2. **剥离越界章节**：将第 5 节后半段的「写入顺序、目标格覆盖授权、飞书机器人」与第 11 节的「→ B / C 概览页取数和写入」移出，改为指向本文档。
+
+---
+
+## 3. 架构边界与核心原则
+
+* **单一配置真相源**：新集团填报全链路只消费 `group-submission-configuration.json` + 网页连接摘要 + `IDataProvider` + `position-engine.cjs` + `permissions.cjs` + `frame-guard.cjs`。
+* **先关设置页门，再开首页门**：阶段 S 全部验收前，不修改 `SubmissionWorkbench.tsx` 与 `SubmissionHistory.tsx`。
+* **引擎与渠道解耦**：目标格原值冲突时，内核只产出标准化的 `PendingConflictItem` 与原值指纹；第一版通过应用内弹窗/历史页完成授权，后续飞书机器人仅作为 `ISubmissionConflictChannel` 的独立实现挂载。
+* **脱帧读写分离铁律**：
+  * **只读操作**（快照、定位、权限预检、原值读取）：遇到瞬态脱帧可自动重寻帧并有限重试（共享最多 3 次预算）。
+  * **录制轮询**（`tick()`）：遇到瞬态脱帧先重寻帧并补注提示条，不直接判死会话。
+  * **写入操作**：输入开始后遇脱帧**绝不自动重放写入**，只允许重寻帧后只读回核对，无法确认则立即标 `WriteStateUncertain` 停写单业务并提示人工核对。
+
+---
+
+## 4. 阶段 S：设置页收尾与帧底座加固（优先实施）
+
+### S0：吸收热修复 `ac9827c` 并统一帧生命周期底座 — 已完成（`codex/s0-frame-guard`，`verify.ps1` 通过）
+
+在 `src/ProductionAssistant.App/Assets/TencentSheet/` 下新增单一公共模块 `frame-guard.cjs`，解决当前多头寻帧、脱帧判死与 `evaluate` 销毁上下文漏判问题：
+
+1. **统一瞬态脱帧判定（`isTransientFrameError`）**
+   * 覆盖 `FrameDetached`、`frame (?:has been|was|is) detached`、`Execution context was destroyed`、`Cannot find context with specified id`。
+   * 严格保留 `Target page/context closed`、`TimeoutError`、`LoginRequired`、`SessionClosed` 等非脱帧错误原样上抛。
+2. **共享预算只读重试（`retryFrameRead`）**
+   * 移植 `ac9827c` 的 `AsyncLocalStorage` 嵌套共享预算（外层最多 3 次、嵌套不叠加）。
+   * 每次重试前核对 `page.isClosed()` 与 `browser.generation`，若会话已关闭则立刻中止。
+3. **无枚举登录扫描（合并 PR #104 与 `ac9827c`）**
+   * `site-adapter.cjs` 的 `assertNoLogin` 保留 PR #104 的精准判据（`.login-modal:visible` + `isTencentLoginFrameUrl`），同时改用 `ac9827c` 的 `scope.locator('iframe:visible,frame:visible').all()` + `iframe.contentFrame()` 递归扫描，彻底淘汰 `page.frames()` + `frameElement()`。
+   * `resolveControl` 透传 `isTransientFrameError`，不再将脱帧吞为 `ControlUnavailable`。
+4. **加固 `grid-snapshot.cjs` 与 `position-recorder.cjs`**
+   * `grid-snapshot.cjs` 接入 `browser.generation` 检查，遇瞬态帧销毁立即重寻帧而非空等超时。
+   * `position-recorder.cjs` 的 `tick()` 遇瞬态脱帧且页面存活、`generation` 未变时，允许连续自愈（最多 3 次重寻帧并补注提示条），连续超限才终止会话；`clearPreview` 增加脱帧容错与 DOM 属性兜底清理。
+5. **脱帧回归测试入库**
+   * 移植 `ac9827c` 的 `tests/tencent-sheet/check-frame-detached.cjs` 进主线，并补充「录制中途重建 iframe 不中断」「只读快照读取中途脱帧自愈」用例，接入 `scripts/verify.ps1`。
+
+### S1：执行规则模型补齐与交互收敛
+
+改造 `business-configuration.types.ts`、`SubmissionExecutionRules.tsx` 与 `GroupSubmissionConfigurationStore.cs`：
+
+1. **填报数据日期口径（`businessDateMode`）**
+   * 新增 `businessDateMode: 'yesterday' | 'today'`，默认 `'yesterday'`（旧 JSON 缺省自动回填）。
+   * 页面文案动态联动：「昨日数据没录完时」/「当日数据没录完时」。
+2. **目标格已有不同内容策略（`conflictPolicy`）**
+   * 新增 `conflictPolicy: 'ask' | 'skip'`，默认 `'ask'`（先问再写；刻意不提供“自动无条件覆盖”）：
+     * `ask`：手动填报时弹窗确认；自动填报时该业务暂停并落为「待授权」，其余业务照常写入。
+     * `skip`：遇到已有不同内容时直接跳过并记日志。
+3. **占位文案与状态去模糊化**
+   * `missingData === 'skip'` 下将「通知功能待接入」收口为明确说明（「将记录异常并在软件内提醒；外部推送渠道后续接入」）。
+   * 阶段 D 接入真实调度前，开启 `automatic` 时在描述行明确提示「规则已保存，待接入定时调度后生效」。
+4. **切断旧 `tencentSheet.runs` 依赖**
+   * `SubmissionExecutionRules.tsx` 头部「上次执行」改调新版 `groupSubmission.getRuns`（`limit: 1`）；阶段 S 返回只读空态，阶段 B 写入运行历史后自动点亮。
+
+### S2：位置预览写权限预检与连接收口
+
+将 `permissions.cjs` 接入只读位置预览，避免“设置页全绿、填报时才报单元格受保护”：
+
+* **Worker 侧（`position-recorder.cjs`）**：
+  * `previewInternal` 在定位出 `{ sheet, address, row, col }` 后，调用 `permissions.cjs` 执行只读可写性检查（零改选区、零写数据）。
+  * **规避 15 秒缓存过期与 `ManualSessionBusy` 冲突**：区分「文档级可写」与「受保护区域」——目标格未命中保护区且文档可编辑、模型完整即判 `writable`（不依赖易过期/易被 `framedetached` 清空的 `getUserRangePrivilege`）；仅当命中保护区且服务端权限快照缺失/过期时标为 `unknown`（「受保护区域 · 权限待刷新核验」），**绝不强刷用户的有头页**。
+  * `RecordingPreviewItem` 新增 `permission?: { status: 'writable' | 'protected' | 'readonly' | 'unknown'; message?: string }`。
+* **前端侧（`BusinessPositionField.tsx`）**：
+  * 在录制确认弹窗与预览弹窗行内展示 `protected` / `readonly` 警示 Badge 及原因（允许保存位置但提示当前不可写），`unknown` 展示中性提示。
+* **连接收尾真机验收**：
+  * 顺带完成 `STATUS.md` 挂起的 Electron Development 验收：打开文档与核验时的登录失效同步、企业微信扫码确认顺序、到期/换号与只读/拒绝反馈。
+
+### S3：设置页就绪态契约（Exit Gate）与封板
+
+在 `groupSubmission.getConfiguration` 响应中新增只读聚合字段 `readiness`（由后端基于配置计算，前端结合当前连接状态消费）：
+
+```ts
+export type SubmissionReadinessIssue = {
+  scope: 'connection' | 'catalog' | 'business' | 'position'
+  code:
+    | 'DocumentUnconfigured'
+    | 'NoBusinesses'
+    | 'DataSourceNeedsRebind'
+    | 'PositionUnconfigured'
+    | 'PositionInvalid'
+  businessId?: string
+  message: string
+}
+
+export type SubmissionReadiness = {
+  totalBusinesses: number
+  runnableBusinesses: number      // 数据源有效且位置 status === 'configured'
+  needsRebindCount: number
+  needsPositionCount: number
+  issues: SubmissionReadinessIssue[]
+}
+```
+
+S3 同步更新归档 `docs/group-submission-position-engine.md`。**S3 验收通过后，集团填报设置页正式封板。**
+
+---
+
+## 5. 阶段 B：填报执行内核（后端 + Worker，独立于首页 UI）
+
+### B1：统一预检与取数（`groupSubmission.prepareRun`）
+
+输入：`{ documentId, documentRevision, businessDate?: string, businessIds?: string[] }`（未传 `businessDate` 时按 `rules.businessDateMode` 计算北京日期）。全程只读，零写入：
+
+1. **配置与版本校验**：读取 `group-submission-configuration.json`，校验 `revision` 与 `documentRevision`。
+2. **有头页隔离与后台页健康探针**：
+   * 若检测到当前存在活跃有头页，禁止后台静默复用该页执行 `reload`；返回明确提示由用户决定关闭窗口后继续或显式接管。
+   * 复用长驻 `backgroundPage` 前先跑轻量探针（`SpreadsheetApp` 存活、无登录/刷新遮罩），不健康则干净关闭该后台页并新建。
+3. **批量业务取数（.NET Sidecar）**：经 `IDataProvider` 按 `businessDate` 执行参数化查询，产出 `{ value, formattedValue, recordCount, queryStatus: 'ok' | 'empty' | 'error', message? }`。
+4. **表格只读定位、权限与原值快照（Node Worker，受 `retryFrameRead` 保护）**：
+   * 核验登录与文档可编辑状态 → `position-engine.locate` + **往返校验**（`fixed` 走 `locateFixedPosition`）→ `permissions.cjs` 保护区核验 → 读取目标格当前值并生成原值指纹 `existingFingerprint`（工作表名 + 单元格地址 + 规范化原值）。
+5. **逐项定级与签发 `planToken`**：
+
+| 预检状态 (`status`) | 判定条件 | 默认执行动作 |
+|---|---|---|
+| `ready_write` | 取数成功、定位及往返校验通过、有写权限、目标格为空 | 可直接写入 |
+| `ready_same` | 同上，且目标格当前值与待填值规范化后一致 | 视为已一致，跳过写入记成功 |
+| `conflict` | 同上，但目标格已有**不同**内容 | 暂停该项，记录 `existingValue → nextValue`（若 `conflictPolicy === 'skip'` 则标为 `will_skip`） |
+| `missing_data` | 数据源查询无记录或待填值为空 | 不写入，提示数据未录完 |
+| `blocked` | 数据源 `needs_rebind`、定位失败、无编辑权限或受保护 | 阻断该项，透出人话原因与修复引导 |
+
+Sidecar 在内存中签发绑定 `configRevision` 与各项 `existingFingerprint` 的短时 `planToken`（写入前不落盘业务数值）。
+
+### B2：受控写入、冲突授权与新版运行历史
+
+新增 3 个 Bridge 操作：`groupSubmission.executeRun`、`groupSubmission.authorizeConflict`、`groupSubmission.getRuns`。
+
+1. **无 `webControls` 原生写入与防线移植**：
+   * 不再依赖旧版控件录制，直接基于定位引擎算出的 `(sheet, row, col)` 与文档原生编辑入口执行写入，单业务原子保护、批次隔离。
+   * 写入前顺序执行：`登录与文档权限复核` → `locate + 往返校验` → `permissions.cjs 保护区核验` → `重读目标格比对 existingFingerprint` → `输入并提交` → `本地回读`。若重读原值已变，立即转 `conflict_stale` 停写该项。
+   * **移植 `ac9827c` 写中脱帧状态机**：`inputStarted` 前脱帧且重读仍等于原指纹允许单格重试 1 次；`inputStarted` 后脱帧**严禁重放输入**，重寻帧切回工作表做离开回读——等于目标值认成功，否则立刻标 `WriteStateUncertain` 停写单业务并提示人工核对。
+   * **移植 PR #87 零值与云端保存确认**：必须观察到明确云端保存完成状态，并经 `page.reload()` + 只读快照回读确认数值一致（特别覆盖 `0` 值与空字符串区分），才报告成功；超时未确认则报 `SaveConfirmationPending`，绝不重放输入。
+2. **冲突授权抽象（为飞书机器人留口）**：
+   * 在 `ProductionAssistant.Core` 定义 `ISubmissionConflictChannel`，持久化 `PendingConflictItem`（`runId`、`businessId`、`businessDate`、`sheet`、`address`、`expectedExistingValue`、`targetValue`、`fingerprint`、`status`）。
+   * `authorizeConflict({ runId, businessId, decision: 'overwrite' | 'skip', fingerprint })` 同意覆盖时，写入前必须再次核对目标格当前值仍等于 `fingerprint`；不一致则拒绝覆盖并回传最新原值。
+3. **新版运行历史（`group-submission-runs.json`）**：
+   * 存放在 `RuntimeEnvironment.DataDirectory`，保留最近 100 次运行记录，含 `runId`、`trigger`、`businessDate`、`startedAt`、`finishedAt`、`overallStatus`（`succeeded` / `partial` / `pending_auth` / `failed`）及逐业务明细。
+
+---
+
+## 6. 阶段 C & D：首页工作台、历史与自动调度（后置实施）
+
+* **C1 首页工作台（`SubmissionWorkbench.tsx`）**：
+  * 顶部：业务日期选择器（默认按 `rules.businessDateMode` 选中）、就绪摘要、「刷新取数」与「一键填报」。
+  * 存在 `readiness.issues` 时展示清晰 Alert 引导跳转设置页修复；已就绪业务可独立预览和填报。
+  * 主列表以 shadcn/ui `Card` + `ItemGroup` 展示各业务待填值、目标位置、原值与状态 Badge，支持单行勾选排除。
+  * 遇 `conflict` 项时，先写完所有 `ready_write` 项，再以 `Dialog` 列出原值冲突项逐项「同意覆盖 / 跳过」，也可关闭稍后在历史页继续处理。
+* **C2 历史记录（`SubmissionHistory.tsx`）**：
+  * 接入 `groupSubmission.getRuns`，展示执行时间、触发方式、业务日期与结果汇总；展开查看逐业务单元格、写入值、人话错误原因，并为「待授权」项提供「同意覆盖 / 跳过」入口。
+* **D1 后台调度与缺失数据重试**：
+  * 将 `ExecutionRules` 接入 Sidecar 定时调度与开发态隔离计划任务（`ProductionAssistant-Dev-*`），复用 `prepareRun` + `executeRun`；支持 `missingData === 'wait'` 按 `retryMinutes` 重试至 `retryUntil`，遇冲突且 `conflictPolicy === 'ask'` 自动挂起 `pending_auth`。
+* **D2 飞书机器人授权与异常通知**：
+  * 作为 `ISubmissionConflictChannel` 实现接入，推送冲突审批卡片与缺失数据提醒，回调复用 `authorizeConflict` 的原值指纹复核。
+
+---
+
+## 7. 接口与契约速查
+
+### 7.1 `ExecutionRules` 扩展
+
+```ts
+export type ExecutionRules = {
+  automatic: boolean
+  businessDateMode: 'yesterday' | 'today' // 新增，默认 'yesterday'
+  time: string
+  weekdays: number[]
+  missingData: 'wait' | 'skip'
+  retryMinutes: number
+  retryUntil: string
+  conflictPolicy: 'ask' | 'skip'          // 新增，默认 'ask'
+}
+```
+
+### 7.2 Bridge 操作清单
+
+| 阶段 | 操作名 | 读写属性 | 说明 |
+|---|---|---|---|
+| **S1 / S3** | `groupSubmission.getConfiguration` | 只读 | 补充 `rules.businessDateMode`、`rules.conflictPolicy` 与 `readiness` |
+| **S1** | `groupSubmission.saveConfiguration` | 写配置 | 保存新增规则字段，保持 `revision` 乐观锁 |
+| **S1 / B2** | `groupSubmission.getRuns` | 只读 | 读取 `group-submission-runs.json`，替代设置页旧 `tencentSheet.runs` |
+| **S2** | `tencentSheet.positionPreview` | 只读 | 扩展返回每项 `permission`（`writable`/`protected`/`readonly`/`unknown`） |
+| **B1** | `groupSubmission.prepareRun` | 只读 | `IDataProvider` 取数 + `locate`/往返校验 + 权限检查 + 原值指纹，签发 `planToken` |
+| **B2** | `groupSubmission.executeRun` | 写文档 | 写前双验、脱帧防重放、零值与云端保存回读确认、写运行历史 |
+| **B2** | `groupSubmission.authorizeConflict` | 写文档 | 对「待授权」项执行同意覆盖（含原值指纹复核）或跳过 |
+
+---
+
+## 8. 实施切片与验收路线
+
+| 切片 | 范围 | 核心交付 | 验收标准 |
+|---|---|---|---|
+| **S0** | 帧生命周期底座 | `frame-guard.cjs`、无枚举 `assertNoLogin`、`grid-snapshot` / `position-recorder` 脱帧自愈、`check-frame-detached.cjs` | **已完成（`codex/s0-frame-guard`，`verify.ps1` 通过）**；合成表格重建 iframe 时录制不中断、只读自愈 |
+| **S1** | 设置页 · 执行规则 | `businessDateMode`、`conflictPolicy`、规则持久化、`groupSubmission.getRuns` 空态接线 | Vitest + C# 单测通过；设置页零 `tencentSheet.runs` 调用 |
+| **S2** | 设置页 · 权限与连接 | `positionPreview` 集成 `permissions.cjs`；预览弹窗标出写权限；连接待验收项闭环 | 真实文档 Electron Development 验收通过（零改选区、零写数据、不强刷有头页） |
+| **S3** | 设置页 · 封板归档 | `readiness` 聚合输出；更新归档 `group-submission-position-engine.md`；清理热修复 worktree | `verify.ps1` 全绿；设置页无 Mock、无占位死链、正式封板 |
+| **B1** | 内核 · 预检与取数 | `prepareRun` 打通 `IDataProvider` + 定位 + 权限 + 原值指纹 + 有头页隔离 | 演练副本集成测试通过，覆盖空值、同值、异值、缺数、跨月与表头变更 |
+| **B2** | 内核 · 写入与授权 | `executeRun`、`authorizeConflict`、`ISubmissionConflictChannel`、`group-submission-runs.json` | 演练副本写入读回一致；0 值不落空；写中脱帧不重放；并发改值转 `conflict_stale` |
+| **C1–C2** | 首页 · 工作台与历史 | 重构 `SubmissionWorkbench.tsx` 与 `SubmissionHistory.tsx` | 前端测试 + Electron Development 演练副本全流程验收通过 |
+| **D1–D2** | 调度与飞书授权 | 定时任务（开发态隔离前缀）、缺失数据重试与飞书审批渠道 | 演练副本定时触发、重试超限与审批写回闭环验收通过 |
+
+---
+
+## 9. 测试版完工后的「直接替换」切流步骤
+
+1. **影子双跑（替换前 3–5 个工作日）**：`1.8.1` 稳定版照常完成正式填报；测试版每天在**演练副本**跑完完整填报，并在**正式文档**上只跑只读 `prepareRun` 核对取数、定位、跨月表名与原值是否 100% 吻合。
+2. **备份与停旧调度**：备份现有 `1.8.1` 安装目录与 `Production` 数据目录；**禁用**（暂不删除）`1.8.1` 的旧 Windows 计划任务，杜绝新旧同时写表。
+3. **正式发布与首日切流**：发布新版程序；进入「集团填报 → 设置」核对 Teable 连接、绑定正式集团文档链接并完成企业微信扫码，1 分钟重新录完各业务位置并用「预览位置」核对高亮与写权限，再由人工触发首日正式填报并核对云端保存回读结果。
+4. **开启新调度与保留回退窗口**：首日人工填报确认无误后开启新版自动填报；旧版 `1.8.1` 备份与禁用任务保留 1–2 周（建议覆盖一次月底跨月换表），确认平稳后再彻底清理。
