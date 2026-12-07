@@ -42,6 +42,23 @@ internal static class AppServices
     internal static DailyReportTaskHandler DailyReportTasks { get; } = new();
     internal static NotionFillTaskHandler NotionFillTasks { get; } = new();
     internal static TencentSheetTaskHandler TencentSheetTasks { get; } = new(TencentNotion);
+    internal static GroupSubmissionPlanStore GroupSubmissionPlans { get; } = new();
+    internal static GroupSubmissionPreflightService CreateGroupSubmissionPreflightService(
+        DataProviderRegistry? providers = null,
+        DataConnectionStore? connections = null,
+        Func<string, DataConnectionProfile?>? profileResolver = null,
+        Func<System.Text.Json.Nodes.JsonObject, CancellationToken, Task<System.Text.Json.JsonElement>>? workerCall = null,
+        GroupSubmissionPlanStore? planStore = null,
+        Func<DateTimeOffset>? nowProvider = null)
+    {
+        var resolvedConnections = connections ?? CreateDataConnectionStore();
+        return new GroupSubmissionPreflightService(
+            providers ?? DataProviders,
+            profileResolver ?? (id => resolvedConnections.TryGetRuntimeProfile(id, out var profile) ? profile : null),
+            workerCall ?? ((req, ct) => TencentSheetTasks.Service.CallAsync(req, ct)),
+            planStore ?? GroupSubmissionPlans,
+            nowProvider);
+    }
     internal static TencentSessionService TencentSessions { get; } = new(TencentSheetTasks.Service);
     internal static AutomationTaskHandlerRegistry AutomationTaskHandlers { get; } = new([DailyReportTasks, NotionFillTasks, TencentSheetTasks]);
     internal static AutomationTaskRunner AutomationTasks { get; } = new(AutomationTaskHandlers);

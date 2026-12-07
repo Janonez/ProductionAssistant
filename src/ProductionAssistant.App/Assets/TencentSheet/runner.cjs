@@ -9,9 +9,11 @@ const browser=new TencentDocsBrowser(process.argv[2]);
 const {TencentSession,documentUrl}=require('./session.cjs');
 const {qrTiming}=require('./login.cjs');
 const {PositionRecorder}=require('./position-recorder.cjs');
+const {PreflightInspector}=require('./preflight-inspector.cjs');
 const session=new TencentSession(browser);
 const client=new TencentSheetClient(browser);
 const positionRecorder=new PositionRecorder(browser);
+const preflightInspector=new PreflightInspector(browser,positionRecorder);
 let observedRecorderLoginId=null;
 let confirmation=null;
 let teaching=null;
@@ -156,6 +158,16 @@ async function dispatch(request,observe=()=>{}) {
   }
   if(operation==='positionRecordAction')return positionRecorder.action(request);
   if(operation==='positionPreview' && request.clear===true)return positionRecorder.clearPreview();
+  if(operation==='inspectRunTargets') {
+    confirmation=null;teaching=null;siteValidation=null;sheetValidation=null;siteTestCell=null;
+    const rawUrl=request.documentUrl||request.config?.documentUrl;
+    try {
+      return await preflightInspector.inspectRunTargets(request,observe);
+    } catch(error) {
+      observe(await writeFailureObservation(error,{documentUrl:rawUrl?documentUrl(rawUrl):undefined},'inspectRunTargets'));
+      throw error;
+    }
+  }
   if(['sessionOpen','sessionClose','sessionClear','sessionLoginBegin','sessionLoginRefresh'].includes(operation)) {
     await positionRecorder.cancel('superseded');
     if(['sessionOpen','sessionClose','sessionClear','sessionLoginBegin','sessionLoginRefresh'].includes(operation)){confirmation=null;teaching=null;siteValidation=null;sheetValidation=null;siteTestCell=null;}

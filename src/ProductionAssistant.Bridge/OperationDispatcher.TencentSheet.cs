@@ -234,18 +234,125 @@ public sealed partial class OperationDispatcher
         };
     }
 
+    internal async Task<ProductionAssistant.Models.GroupSubmissionPrepareRunResult> PrepareGroupSubmissionRunAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken,
+        DataProviderRegistry? providers = null,
+        Func<string, DataConnectionProfile?>? profileResolver = null,
+        Func<JsonObject, CancellationToken, Task<JsonElement>>? workerCall = null,
+        GroupSubmissionPlanStore? planStore = null,
+        Func<DateTimeOffset>? nowProvider = null)
+    {
+        string? documentId = null;
+        string? targetDate = null;
+        string[]? businessIds = null;
+        var trigger = "manual";
+
+        if (payload.ValueKind == JsonValueKind.Object)
+        {
+            if (payload.TryGetProperty("documentId", out var docEl) && docEl.ValueKind != JsonValueKind.Null)
+            {
+                if (docEl.ValueKind != JsonValueKind.String)
+                    throw new ArgumentException("文档标识必须是字符串。");
+                documentId = docEl.GetString()?.Trim();
+            }
+
+            if (payload.TryGetProperty("targetDate", out var dateEl) && dateEl.ValueKind != JsonValueKind.Null)
+            {
+                if (dateEl.ValueKind != JsonValueKind.String)
+                    throw new ArgumentException("目标日期必须是字符串（yyyy-MM-dd）。");
+                targetDate = dateEl.GetString()?.Trim();
+            }
+
+            if (payload.TryGetProperty("trigger", out var triggerEl) && triggerEl.ValueKind != JsonValueKind.Null)
+            {
+                if (triggerEl.ValueKind != JsonValueKind.String)
+                    throw new ArgumentException("触发方式必须是字符串。");
+                trigger = triggerEl.GetString()?.Trim() ?? "manual";
+            }
+
+            if (payload.TryGetProperty("businessIds", out var idsEl) && idsEl.ValueKind != JsonValueKind.Null)
+            {
+                if (idsEl.ValueKind != JsonValueKind.Array)
+                    throw new ArgumentException("业务筛选列表必须是字符串数组。");
+                var parsedIds = new List<string>();
+                foreach (var item in idsEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String)
+                        throw new ArgumentException("业务筛选列表中的每项必须是字符串。");
+                    parsedIds.Add(item.GetString() ?? string.Empty);
+                }
+                businessIds = parsedIds.ToArray();
+            }
+        }
+        else if (payload.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        {
+            throw new ArgumentException("请求参数必须是 JSON 对象。");
+        }
+
+        var jobs = TencentSheetTaskHandler.Load().OfType<JsonObject>().ToArray();
+        var job = !string.IsNullOrWhiteSpace(documentId)
+            ? jobs.FirstOrDefault(item => string.Equals((string?)item["id"], documentId, StringComparison.Ordinal))
+            : jobs.FirstOrDefault(item => !string.IsNullOrWhiteSpace((string?)item["config"]?["documentUrl"]));
+
+        var resolvedDocId = (string?)job?["id"];
+        var resolvedDocUrl = (string?)job?["config"]?["documentUrl"];
+        var document = job is null || string.IsNullOrWhiteSpace(resolvedDocId)
+            ? null
+            : new GroupSubmissionDocument(resolvedDocId, (int?)job["configRevision"] ?? 0);
+
+        var catalog = await ResolveGroupSubmissionCatalogAsync(allowCache: false, cancellationToken, providers, profileResolver);
+        var store = new GroupSubmissionConfigurationStore(
+            Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionConfigurationStore.FileName),
+            _host.Mark);
+        var configuration = store.Read(document, catalog);
+
+        var service = AppServices.CreateGroupSubmissionPreflightService(
+            providers: providers,
+            profileResolver: profileResolver,
+            workerCall: workerCall,
+            planStore: planStore,
+            nowProvider: nowProvider);
+
+        return await service.PrepareRunAsync(
+            new ProductionAssistant.Models.GroupSubmissionPrepareRunRequest(
+                TargetDate: targetDate,
+                BusinessIds: businessIds,
+                Trigger: trigger,
+                DocumentId: resolvedDocId),
+            configuration,
+            document,
+            resolvedDocUrl,
+            catalog.LiveCatalog,
+            cancellationToken);
+    }
+
     private async Task<GroupSubmissionCatalogContext> ResolveGroupSubmissionCatalogAsync(
         bool allowCache,
         CancellationToken cancellationToken,
-        DataProviderRegistry? providers)
+        DataProviderRegistry? providers,
+        Func<string, DataConnectionProfile?>? profileResolver = null)
     {
         var resolvedProviders = providers ?? AppServices.DataProviders;
-        var connections = AppServices.CreateDataConnectionStore();
-        var hasProfile = connections.TryGetRuntimeProfile(DataConnectionStore.DefaultTeableConnectionId, out var profile) &&
+        DataConnectionProfile? profile = null;
+        var hasProfile = false;
+        if (profileResolver is not null)
+        {
+            profile = profileResolver(DataConnectionStore.DefaultTeableConnectionId);
+            hasProfile = profile is not null &&
+                         !string.IsNullOrWhiteSpace(profile.Endpoint) &&
+                         (!string.Equals(profile.ProviderType, "teable", StringComparison.OrdinalIgnoreCase) ||
+                          !string.IsNullOrWhiteSpace(profile.Secret));
+        }
+        else
+        {
+            var connections = AppServices.CreateDataConnectionStore();
+            hasProfile = connections.TryGetRuntimeProfile(DataConnectionStore.DefaultTeableConnectionId, out profile) &&
                          profile is not null &&
                          !string.IsNullOrWhiteSpace(profile.Endpoint) &&
                          (!string.Equals(profile.ProviderType, "teable", StringComparison.OrdinalIgnoreCase) ||
                           !string.IsNullOrWhiteSpace(profile.Secret));
+        }
 
         if (!hasProfile)
         {

@@ -185,7 +185,8 @@ public sealed class ArchitectureTests
     {
         Assert.DoesNotContain("app.navigateNative", PrototypeBridgeProtocol.AllowedOperations);
         Assert.Contains("groupSubmission.getRuns", PrototypeBridgeProtocol.AllowedOperations);
-        Assert.Equal(105, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Contains("groupSubmission.prepareRun", PrototypeBridgeProtocol.AllowedOperations);
+        Assert.Equal(106, PrototypeBridgeProtocol.AllowedOperations.Count);
     }
 
     [Fact]

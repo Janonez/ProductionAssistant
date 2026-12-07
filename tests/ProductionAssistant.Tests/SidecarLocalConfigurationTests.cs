@@ -19,7 +19,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         "tencentSheet.get", "tencentSheet.runs", "tencentSheet.sources", "tencentSheet.schema", "tencentSheet.views",
         // T1-A migrates local document configuration; document writes remain blocked below.
         "tencentSheet.create", "tencentSheet.save",
-        "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration", "groupSubmission.getRuns",
+        "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration", "groupSubmission.getRuns", "groupSubmission.prepareRun",
         "tencentSheet.getConnectionSummary", "tencentSheet.importConnectionSummaries",
         "notionFill.runs", "settings.open", "settings.saveConnection", "settings.refreshDataSources", "automation.list", "daily.list", "daily.get", "daily.runs", "report.getState",
         "settings.saveNotification", "settings.saveNotificationRules",

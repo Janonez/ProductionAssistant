@@ -59,6 +59,8 @@ try {
     Assert-NativeSuccess 'TencentSheet position engine checks'
     node tests/tencent-sheet/check-position-recorder.cjs
     Assert-NativeSuccess 'TencentSheet position recorder checks'
+    node tests/tencent-sheet/check-preflight-inspector.cjs
+    Assert-NativeSuccess 'TencentSheet preflight inspector checks'
 
     Push-Location $prototype
     try {

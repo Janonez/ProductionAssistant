@@ -8,6 +8,7 @@ const {
 
 // Runs inside the document frame. Strictly read-only: no DOM edits, no focus/selection mutations, no network calls.
 function readGridPage(options = {}) {
+  const includeCellDetails = options.includeCellDetails === true;
   const maxRows = Number.isInteger(options.maxRows) && options.maxRows > 0 ? options.maxRows : 5000;
   const maxCols = Number.isInteger(options.maxCols) && options.maxCols > 0 ? options.maxCols : 500;
   const minRow = Number.isInteger(options.minRow) && options.minRow >= 0 ? options.minRow : -1;
@@ -40,6 +41,37 @@ function readGridPage(options = {}) {
     };
   }
 
+  function stripZeroWidth(str) {
+    return String(str ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '');
+  }
+
+  function normalizeCellString(str) {
+    const cleaned = stripZeroWidth(str);
+    return /^\s*$/.test(cleaned) ? '' : cleaned;
+  }
+
+  function readFormulaString(cell) {
+    if (!cell) return '';
+    try {
+      const f = cell.getFormula?.();
+      if (typeof f === 'string') {
+        const cleaned = normalizeCellString(f).trim();
+        if (cleaned) return cleaned;
+      }
+    } catch {}
+    try {
+      const cf = cell.getCellFormula?.();
+      if (typeof cf === 'string') {
+        const cleaned = normalizeCellString(cf).trim();
+        if (cleaned) return cleaned;
+      } else if (cf && typeof cf.value === 'string') {
+        const cleaned = normalizeCellString(cf.value).trim();
+        if (cleaned) return cleaned;
+      }
+    } catch {}
+    return '';
+  }
+
   function cellDisplayText(cell) {
     if (!cell) return '';
     let rawText = '';
@@ -59,8 +91,46 @@ function readGridPage(options = {}) {
         }
       }
     }
-    const cleaned = rawText.replace(/[\u200B-\u200D\uFEFF]/g, '');
-    return /^\s*$/.test(cleaned) ? '' : cleaned;
+    return normalizeCellString(rawText);
+  }
+
+  function extractCellInfo(cell) {
+    if (!cell) {
+      return { rawValue: '', displayText: '', isEmpty: true, hasFormula: false };
+    }
+    const displayText = cellDisplayText(cell);
+    const val = cell.getValue?.();
+    const formulaResult = cell.getCellFormulaResult?.();
+    const formulaText = readFormulaString(cell);
+    const valueFormula = typeof val === 'string' && stripZeroWidth(val).trimStart().startsWith('=')
+      ? normalizeCellString(val).trim()
+      : '';
+    const hasFormula = Boolean(
+      cell.isFormula?.() === true ||
+      cell.hasFormula?.() === true ||
+      cell.isFormulaType?.() === true ||
+      formulaText !== '' ||
+      valueFormula !== '' ||
+      (formulaResult && ((formulaResult.value !== undefined && formulaResult.value !== null) || formulaResult.error !== undefined))
+    );
+
+    let rawValue = '';
+    if (formulaText !== '') {
+      rawValue = formulaText;
+    } else if (valueFormula !== '') {
+      rawValue = valueFormula;
+    } else if (cell.isRstType?.() || Array.isArray(val?.r)) {
+      rawValue = normalizeCellString((val?.r || []).map(part => part?.t ?? '').join(''));
+    } else if (val !== undefined && val !== null && typeof val !== 'object') {
+      rawValue = normalizeCellString(String(val));
+    } else if (formulaResult && formulaResult.value !== undefined && formulaResult.value !== null) {
+      rawValue = normalizeCellString(String(formulaResult.value));
+    } else {
+      rawValue = displayText;
+    }
+
+    const isEmpty = !hasFormula && rawValue === '' && displayText === '';
+    return { rawValue, displayText, isEmpty, hasFormula };
   }
 
   const selectionBefore = captureSelection();
@@ -240,6 +310,7 @@ function readGridPage(options = {}) {
   let actualLastRow = minRow;
   let actualLastCol = minCol;
   const rawCells = [];
+  const cellDetails = includeCellDetails ? {} : null;
 
   for (let r = 0; r <= scanMaxRow; r++) {
     const rowValues = new Array(scanMaxCol + 1);
@@ -249,11 +320,21 @@ function readGridPage(options = {}) {
       if (cell?.getPivotTableRef?.()) hasPivotTable = true;
       const mergeRef = cell?.getMergeReference?.();
       if (mergeRef) recordMerge(mergeRef);
-      const text = cellDisplayText(cell);
-      rowValues[c] = text;
-      if (text !== '') {
-        if (r > actualLastRow) actualLastRow = r;
-        if (c > actualLastCol) actualLastCol = c;
+      if (includeCellDetails) {
+        const info = extractCellInfo(cell);
+        rowValues[c] = info.displayText;
+        if (!info.isEmpty || info.hasFormula) {
+          cellDetails[`${r},${c}`] = info;
+          if (r > actualLastRow) actualLastRow = r;
+          if (c > actualLastCol) actualLastCol = c;
+        }
+      } else {
+        const text = cellDisplayText(cell);
+        rowValues[c] = text;
+        if (text !== '') {
+          if (r > actualLastRow) actualLastRow = r;
+          if (c > actualLastCol) actualLastCol = c;
+        }
       }
     }
     rawCells.push(rowValues);
@@ -285,7 +366,15 @@ function readGridPage(options = {}) {
       for (let c = startCol; c <= actualLastCol; c++) {
         const cell = targetSheet.getCellDataAtPosition(r, c, { isIgnoreCustomSheetView: true });
         if (cell?.getPivotTableRef?.()) hasPivotTable = true;
-        rowValues[c] = cellDisplayText(cell);
+        if (includeCellDetails) {
+          const info = extractCellInfo(cell);
+          rowValues[c] = info.displayText;
+          if (!info.isEmpty || info.hasFormula) {
+            cellDetails[`${r},${c}`] = info;
+          }
+        } else {
+          rowValues[c] = cellDisplayText(cell);
+        }
       }
     }
   }
@@ -366,6 +455,7 @@ function readGridPage(options = {}) {
       filterHiddenRows,
       hiddenCols,
       hasPivotTable,
+      ...(includeCellDetails ? { cellDetails } : {}),
     },
   };
 }
@@ -388,6 +478,47 @@ function effectiveCell(snapshot, row, col) {
 
 function effectiveText(snapshot, row, col) {
   return effectiveCell(snapshot, row, col).text;
+}
+
+function effectiveCellDetails(snapshot, row, col) {
+  const merge = mergeAt(snapshot, row, col);
+  const originRow = merge ? merge.startRow : row;
+  const originCol = merge ? merge.startCol : col;
+  if (snapshot && snapshot.cellDetails && typeof snapshot.cellDetails === 'object') {
+    const info = snapshot.cellDetails[`${originRow},${originCol}`];
+    if (info && typeof info === 'object') {
+      return {
+        rawValue: typeof info.rawValue === 'string' ? info.rawValue : '',
+        displayText: typeof info.displayText === 'string' ? info.displayText : '',
+        isEmpty: Boolean(info.isEmpty),
+        hasFormula: Boolean(info.hasFormula),
+        merge,
+        originRow,
+        originCol,
+      };
+    }
+    return {
+      rawValue: '',
+      displayText: '',
+      isEmpty: true,
+      hasFormula: false,
+      merge,
+      originRow,
+      originCol,
+    };
+  }
+  const text = snapshot?.cells?.[originRow]?.[originCol] ?? '';
+  const hasFormula = typeof text === 'string' && text.trimStart().startsWith('=');
+  const isEmpty = !hasFormula && text === '';
+  return {
+    rawValue: text,
+    displayText: text,
+    isEmpty,
+    hasFormula,
+    merge,
+    originRow,
+    originCol,
+  };
 }
 
 function colIndexToA1(colIndex) {
@@ -765,6 +896,7 @@ async function readSheetSnapshot(page, config, options = {}) {
     minCol: options.minCol,
     maxRows: options.maxRows,
     maxCols: options.maxCols,
+    includeCellDetails: options.includeCellDetails === true,
   };
 
   try {
@@ -989,6 +1121,7 @@ module.exports = {
   mergeAt,
   effectiveCell,
   effectiveText,
+  effectiveCellDetails,
   anonymizeSnapshot,
   documentIdentity,
 };

@@ -1153,6 +1153,10 @@ class PositionRecorder {
     this._pumping = false;
   }
 
+  isRecording() {
+    return this.session?.state === 'recording';
+  }
+
   checkSessionGeneration(generation) {
     if (typeof this.browser?.checkGeneration === 'function') {
       this.browser.checkGeneration(generation);

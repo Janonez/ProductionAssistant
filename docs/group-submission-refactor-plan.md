@@ -148,28 +148,28 @@ S3 同步更新归档 `docs/group-submission-position-engine.md` 并对齐前端
 
 ## 5. 阶段 B：填报执行内核（后端 + Worker，独立于首页 UI）
 
-### B1：统一预检与取数（`groupSubmission.prepareRun`）
+### B1：统一预检与取数（`groupSubmission.prepareRun`）— 已完成（`codex/group-submission-execution`，`verify.ps1` 通过）
 
-输入：`{ documentId, documentRevision, businessDate?: string, businessIds?: string[] }`（未传 `businessDate` 时按 `rules.businessDateMode` 计算北京日期）。全程只读，零写入：
+输入：`{ targetDate?, businessIds?, trigger? }`（未传 `targetDate` 时按 `rules.businessDateMode` 计算本地业务日；`'yesterday'` → 昨日，`'today'` → 当日）。全程只读，零写入：
 
-1. **配置与版本校验**：读取 `group-submission-configuration.json`，校验 `revision` 与 `documentRevision`。
-2. **有头页隔离与后台页健康探针**：
-   * 若检测到当前存在活跃有头页，禁止后台静默复用该页执行 `reload`；返回明确提示由用户决定关闭窗口后继续或显式接管。
-   * 复用长驻 `backgroundPage` 前先跑轻量探针（`SpreadsheetApp` 存活、无登录/刷新遮罩），不健康则干净关闭该后台页并新建。
-3. **批量业务取数（.NET Sidecar）**：经 `IDataProvider` 按 `businessDate` 执行参数化查询，产出 `{ value, formattedValue, recordCount, queryStatus: 'ok' | 'empty' | 'error', message? }`。
-4. **表格只读定位、权限与原值快照（Node Worker，受 `retryFrameRead` 保护）**：
-   * 核验登录与文档可编辑状态 → `position-engine.locate` + **往返校验**（`fixed` 走 `locateFixedPosition`）→ `permissions.cjs` 保护区核验 → 读取目标格当前值并生成原值指纹 `existingFingerprint`（工作表名 + 单元格地址 + 规范化原值）。
-5. **逐项定级与签发 `planToken`**：
+1. **快速全局阻断**：检查配置与 `readiness`；存在 `DocumentUnconfigured`、`CatalogUnavailable`、`NoBusinesses` 时直接返回 `status: 'blocked'` 与 `blockingError`，**不启动浏览器、不签发 `planToken`**。
+2. **有头页隔离与互斥检查**：
+   * 处于位置录制活跃态（`recording`）时立即返回 `RecorderBusy`；
+   * 复用了用户打开的有头文档窗口时，**严禁调用 `page.reload()`**；若受保护区 15 秒范围权限缓存缺失/过期，标注 `PermissionUnverified` 阻断并提示关闭文档窗口后重试；仅无头后台页可执行一次只读刷新以捕获最新 `getUserRangePrivilege`。
+3. **批量业务取数（.NET Sidecar）**：经 `IDataProvider` 按 `targetDate` 执行参数化查询，**按原始数值准备写入文本（不强行固定小数位）**，并严格区分**显式数值 `0`**（有效数值）、**当日无记录/未录完**（`missing_data`）与**数据源待重绑/取数异常**（`blocked`）。
+4. **表格只读定位、权限与原值指纹（Node Worker `inspectRunTargets`，受 `retryFrameRead` 保护）**：
+   * 核验登录态（`LoginRequired`）→ 按工作表分组**每张表只读取一次完整快照**（`SnapshotIncomplete` 透传阻断）→ `position-engine.locate` + **往返校验**（`fixed` 走 `locateFixedPosition`）→ 单次调用 `permissions.cjs` 实时核验权限（不信任磁盘缓存）→ 读取语义化单元格详情（`rawValue` / `displayText` / `isEmpty` / `hasFormula`）并生成 SHA-256 `originalFingerprint`。
+5. **逐项定级与内存 `planToken` 签发（10 分钟 TTL、最多 16 条、绝不落盘）**：
 
-| 预检状态 (`status`) | 判定条件 | 默认执行动作 |
+| 预检状态 (`status`) | 判定条件 | 默认执行动作 (`action`) |
 |---|---|---|
-| `ready_write` | 取数成功、定位及往返校验通过、有写权限、目标格为空 | 可直接写入 |
-| `ready_same` | 同上，且目标格当前值与待填值规范化后一致 | 视为已一致，跳过写入记成功 |
-| `conflict` | 同上，但目标格已有**不同**内容 | 暂停该项，记录 `existingValue → nextValue`（若 `conflictPolicy === 'skip'` 则标为 `will_skip`） |
-| `missing_data` | 数据源查询无记录或待填值为空 | 不写入，提示数据未录完 |
-| `blocked` | 数据源 `needs_rebind`、定位失败、无编辑权限或受保护 | 阻断该项，透出人话原因与修复引导 |
+| `ready_to_write` | 取数有效（含显式 `0`）、定位及往返通过、实时权限 `writable`、无公式、目标格为空 | `write` |
+| `already_same` | 同上，且目标格非空并与源值等价（去首尾空格后双方均可解析为有限数且差值 `< 1e-6`，如 `12.5` 与 `12.50`、`0` 与 `0.0`） | `skip_same` |
+| `conflict` | 同上，且目标格非空、无公式且与源值不等价 | 按 `rules.conflictPolicy` 置 `ask_overwrite`（`'ask'`）或 `skip_conflict`（`'skip'`） |
+| `missing_data` | 有效配置、定位、无公式且可写，但数据源当日缺数 | 按 `rules.missingData` 置 `wait_missing` 或 `skip_missing` |
+| `blocked` | 数据源 `needs_rebind`/取数失败、定位或往返失败、`SnapshotIncomplete`、**目标格含公式（`TargetCellHasFormula` 一律禁写）**、或实时权限非 `writable`（`readonly` / `protected` / `unknown` / `PermissionUnverified`，Fail-Closed） | `blocked` |
 
-Sidecar 在内存中签发绑定 `configRevision` 与各项 `existingFingerprint` 的短时 `planToken`（写入前不落盘业务数值）。
+Sidecar 仅在无 `blockingError` 且存在至少一项 `ready_to_write` 或 `ask_overwrite` 项时，在内存中签发绑定 `configurationRevision` 与 10 分钟过期时间的 `planToken`（否则返回 `planToken = null, expiresAt = null`）。
 
 ### B2：受控写入、冲突授权与新版运行历史
 
@@ -244,7 +244,7 @@ export type ExecutionRules = {
 | **S2** | 设置页 · 权限与连接 | `permissions.cjs` 脱帧加固；分块账本+缺块主动加载+`SnapshotIncomplete`；持久化 `position.verification` 单层两行模板（录制保存与「核对位置」直写配置）；连接待验收项闭环 | **已提交（`2e3b0c4`，`verify.ps1` 通过，待真机验收）**；真实文档 Electron Development 验收通过（核对后重启直接保留状态与两行布局、零改选区、零写数据、连接失效同步） |
 | **后续专项** | 企微文档域支持 | `doc.weixin.qq.com` 登录、分块网络识别与权限预检独立适配 | 专项立项评估后实施（本切片 S2 仅面向 `docs.qq.com`） |
 | **S3** | 设置页 · 封板归档 | `readiness` 只读聚合契约与前后端校验对齐；更新归档 `group-submission-position-engine.md`；设置页正式封板 | **已完成（`codex/group-submission-settings`，`verify.ps1` 全绿）**；xUnit + Vitest + UI 回归全通过；旧热修复 worktree 待确认后清理 |
-| **B1** | 内核 · 预检与取数 | `prepareRun` 打通 `IDataProvider` + 定位 + 权限 + 原值指纹 + 有头页隔离 | 演练副本集成测试通过，覆盖空值、同值、异值、缺数、跨月与表头变更 |
+| **B1** | 内核 · 预检与取数 | `prepareRun` 打通 `IDataProvider` + 定位 + 实时权限（Fail-Closed）+ 语义化公式/原值指纹 + 有头页不强刷 + 内存 `planToken` | **已完成（`codex/group-submission-execution`，`verify.ps1` 通过）**；覆盖 `0` 值/空白/缺数区分、原始数值与 `1e-6` 等价、公式禁写、有头页隔离与 TTL/revision 失效 |
 | **B2** | 内核 · 写入与授权 | `executeRun`、`authorizeConflict`、`ISubmissionConflictChannel`、`group-submission-runs.json` | 演练副本写入读回一致；0 值不落空；写中脱帧不重放；并发改值转 `conflict_stale` |
 | **C1–C2** | 首页 · 工作台与历史 | 重构 `SubmissionWorkbench.tsx` 与 `SubmissionHistory.tsx` | 前端测试 + Electron Development 演练副本全流程验收通过 |
 | **D1–D2** | 调度与飞书授权 | 定时任务（开发态隔离前缀）、缺失数据重试与飞书审批渠道 | 演练副本定时触发、重试超限与审批写回闭环验收通过 |
