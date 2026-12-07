@@ -12,7 +12,8 @@ public sealed record GroupSubmissionStoredPlan(
     int DocumentRevision,
     string TargetDate,
     string Trigger,
-    GroupSubmissionPrepareRunResult Plan);
+    GroupSubmissionPrepareRunResult Plan,
+    IReadOnlyDictionary<string, string>? ConflictDecisions = null);
 
 /// <summary>Thread-safe, strictly in-memory store for issued group-submission preflight plan tokens.</summary>
 public sealed class GroupSubmissionPlanStore
@@ -22,7 +23,7 @@ public sealed class GroupSubmissionPlanStore
 
     private sealed class Entry(GroupSubmissionStoredPlan stored, long sequence)
     {
-        public GroupSubmissionStoredPlan Stored { get; } = stored;
+        public GroupSubmissionStoredPlan Stored { get; set; } = stored;
         public long Sequence { get; } = sequence;
         public bool IsExecuting { get; set; }
     }
@@ -76,7 +77,8 @@ public sealed class GroupSubmissionPlanStore
             DocumentRevision: documentRevision,
             TargetDate: plan.TargetDate,
             Trigger: plan.Trigger,
-            Plan: plan);
+            Plan: plan,
+            ConflictDecisions: new Dictionary<string, string>(StringComparer.Ordinal));
 
         lock (_gate)
         {
@@ -138,6 +140,209 @@ public sealed class GroupSubmissionPlanStore
 
             entry.IsExecuting = true;
             return true;
+        }
+    }
+
+    public bool TryAcquireExecutionLock(
+        string? planToken,
+        long currentConfigRevision,
+        Func<string, int?>? resolveDocumentRevision,
+        out GroupSubmissionStoredPlan? stored,
+        out string? errorCode,
+        out string? errorMessage)
+    {
+        stored = null;
+        errorCode = null;
+        errorMessage = null;
+        if (string.IsNullOrWhiteSpace(planToken))
+        {
+            errorCode = "PlanNotFound";
+            errorMessage = "缺少有效的预检方案令牌（planToken），请先执行预检。";
+            return false;
+        }
+
+        var key = planToken.Trim();
+        var now = _utcNow();
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(key, out var entry))
+            {
+                PruneExpiredLocked(now);
+                errorCode = "PlanNotFound";
+                errorMessage = "预检方案不存在、已消费或已失效，请重新执行预检。";
+                return false;
+            }
+
+            if (now >= entry.Stored.ExpiresAtUtc)
+            {
+                if (!entry.IsExecuting)
+                    _entries.Remove(key);
+                PruneExpiredLocked(now);
+                errorCode = "PlanExpired";
+                errorMessage = "预检方案已过期（超过 10 分钟），请重新执行预检。";
+                return false;
+            }
+
+            if (entry.Stored.ConfigurationRevision != currentConfigRevision)
+            {
+                errorCode = "PlanStale";
+                errorMessage = "填报配置已发生变更，当前预检方案已失效，请重新预检。";
+                return false;
+            }
+
+            var liveDocRevision = resolveDocumentRevision?.Invoke(entry.Stored.DocumentId);
+            if (liveDocRevision is null || liveDocRevision.Value != entry.Stored.DocumentRevision)
+            {
+                errorCode = "PlanStale";
+                errorMessage = "绑定文档版本已变更，当前预检方案已失效，请重新预检。";
+                return false;
+            }
+
+            if (entry.IsExecuting)
+            {
+                errorCode = "PlanExecuting";
+                errorMessage = "该预检方案正在执行中，请勿重复提交。";
+                return false;
+            }
+
+            PruneExpiredLocked(now);
+            entry.IsExecuting = true;
+            stored = entry.Stored;
+            return true;
+        }
+    }
+
+    public bool UpdateConflictDecisions(
+        string? planToken,
+        long currentConfigRevision,
+        Func<string, int?>? resolveDocumentRevision,
+        IReadOnlyDictionary<string, string> decisions,
+        out GroupSubmissionStoredPlan? updated,
+        out string? errorCode,
+        out string? errorMessage)
+    {
+        updated = null;
+        errorCode = null;
+        errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(planToken))
+        {
+            errorCode = "PlanNotFound";
+            errorMessage = "缺少有效的预检方案令牌（planToken）。";
+            return false;
+        }
+        if (decisions is null || decisions.Count == 0)
+        {
+            errorCode = "InvalidDecision";
+            errorMessage = "请至少提供一个冲突授权决定。";
+            return false;
+        }
+
+        var key = planToken.Trim();
+        var now = _utcNow();
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(key, out var entry))
+            {
+                PruneExpiredLocked(now);
+                errorCode = "PlanNotFound";
+                errorMessage = "预检方案不存在、已消费或已失效，请重新预检。";
+                return false;
+            }
+            if (now >= entry.Stored.ExpiresAtUtc)
+            {
+                if (!entry.IsExecuting)
+                    _entries.Remove(key);
+                PruneExpiredLocked(now);
+                errorCode = "PlanExpired";
+                errorMessage = "预检方案已过期，请重新预检。";
+                return false;
+            }
+            if (entry.Stored.ConfigurationRevision != currentConfigRevision ||
+                resolveDocumentRevision?.Invoke(entry.Stored.DocumentId) != entry.Stored.DocumentRevision)
+            {
+                errorCode = "PlanStale";
+                errorMessage = "配置或绑定文档已变更，预检方案已失效，请重新预检。";
+                return false;
+            }
+            if (entry.IsExecuting)
+            {
+                errorCode = "PlanExecuting";
+                errorMessage = "该预检方案正在执行中，无法修改授权决定。";
+                return false;
+            }
+
+            var itemsById = entry.Stored.Plan.Items.ToDictionary(i => i.BusinessId, StringComparer.Ordinal);
+            var merged = new Dictionary<string, string>(
+                entry.Stored.ConflictDecisions ?? new Dictionary<string, string>(StringComparer.Ordinal),
+                StringComparer.Ordinal);
+
+            foreach (var (rawId, rawDecision) in decisions)
+            {
+                var id = rawId?.Trim() ?? string.Empty;
+                var decision = rawDecision?.Trim().ToLowerInvariant() ?? string.Empty;
+                if (decision is not ("overwrite" or "skip"))
+                {
+                    errorCode = "InvalidDecision";
+                    errorMessage = $"业务「{id}」的授权决定无效（仅允许 overwrite 或 skip）。";
+                    return false;
+                }
+                if (!itemsById.TryGetValue(id, out var item))
+                {
+                    errorCode = "ItemNotFound";
+                    errorMessage = $"预检方案中找不到业务「{id}」。";
+                    return false;
+                }
+                if (!IsAuthorizableConflictItem(item, out var rejectMessage))
+                {
+                    errorCode = "NotAuthorizable";
+                    errorMessage = rejectMessage;
+                    return false;
+                }
+                merged[id] = decision;
+            }
+
+            entry.Stored = entry.Stored with { ConflictDecisions = merged };
+            updated = entry.Stored;
+            return true;
+        }
+    }
+
+    public static bool IsAuthorizableConflictItem(GroupSubmissionPlanItem item, out string rejectMessage)
+    {
+        if (!string.Equals(item.Status, "conflict", StringComparison.Ordinal) ||
+            !string.Equals(item.Action, "ask_overwrite", StringComparison.Ordinal))
+        {
+            rejectMessage = $"业务「{item.BusinessName}」当前状态为 {item.Status}（{item.Action}），仅允许对可交互确认的冲突项授权。";
+            return false;
+        }
+        if (item.Existing?.HasFormula == true)
+        {
+            rejectMessage = $"业务「{item.BusinessName}」目标格包含公式，严禁授权覆盖。";
+            return false;
+        }
+        if (!string.Equals(item.Permission?.Status, "writable", StringComparison.Ordinal))
+        {
+            rejectMessage = $"业务「{item.BusinessName}」目标格无实时可写权限，严禁授权覆盖。";
+            return false;
+        }
+        if (item.Target is null || string.IsNullOrWhiteSpace(item.OriginalFingerprint) || string.IsNullOrWhiteSpace(item.SourceValue?.Text))
+        {
+            rejectMessage = $"业务「{item.BusinessName}」缺少目标坐标、指纹或待填数值，无法授权覆盖。";
+            return false;
+        }
+        rejectMessage = string.Empty;
+        return true;
+    }
+
+    public bool Consume(string? planToken)
+    {
+        if (string.IsNullOrWhiteSpace(planToken))
+            return false;
+
+        lock (_gate)
+        {
+            return _entries.Remove(planToken.Trim());
         }
     }
 

@@ -10,10 +10,12 @@ const {TencentSession,documentUrl}=require('./session.cjs');
 const {qrTiming}=require('./login.cjs');
 const {PositionRecorder}=require('./position-recorder.cjs');
 const {PreflightInspector}=require('./preflight-inspector.cjs');
+const {WriteEngine}=require('./write-engine.cjs');
 const session=new TencentSession(browser);
 const client=new TencentSheetClient(browser);
 const positionRecorder=new PositionRecorder(browser);
 const preflightInspector=new PreflightInspector(browser,positionRecorder);
+const writeEngine=new WriteEngine(browser,positionRecorder);
 let observedRecorderLoginId=null;
 let confirmation=null;
 let teaching=null;
@@ -165,6 +167,16 @@ async function dispatch(request,observe=()=>{}) {
       return await preflightInspector.inspectRunTargets(request,observe);
     } catch(error) {
       observe(await writeFailureObservation(error,{documentUrl:rawUrl?documentUrl(rawUrl):undefined},'inspectRunTargets'));
+      throw error;
+    }
+  }
+  if(operation==='executeWritePlan') {
+    confirmation=null;teaching=null;siteValidation=null;sheetValidation=null;siteTestCell=null;
+    const rawUrl=request.documentUrl||request.config?.documentUrl;
+    try {
+      return await writeEngine.executeWritePlan(request,observe);
+    } catch(error) {
+      observe(await writeFailureObservation(error,{documentUrl:rawUrl?documentUrl(rawUrl):undefined},'executeWritePlan'));
       throw error;
     }
   }

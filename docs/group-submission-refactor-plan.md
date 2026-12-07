@@ -230,8 +230,8 @@ export type ExecutionRules = {
 | **S1 / B2** | `groupSubmission.getRuns` | 只读 | 读取 `group-submission-runs.json`，替代设置页旧 `tencentSheet.runs` |
 | **S2** | `tencentSheet.positionPreview` | 只读 | 扩展返回每项 `permission`（`writable`/`protected`/`readonly`/`unknown`） |
 | **B1** | `groupSubmission.prepareRun` | 只读 | `IDataProvider` 取数 + `locate`/往返校验 + 权限检查 + 原值指纹，签发 `planToken` |
-| **B2** | `groupSubmission.executeRun` | 写文档 | 写前双验、脱帧防重放、零值与云端保存回读确认、写运行历史 |
-| **B2** | `groupSubmission.authorizeConflict` | 写文档 | 对「待授权」项执行同意覆盖（含原值指纹复核）或跳过 |
+| **B2** | `groupSubmission.executeRun` | 写文档 | 单次消费 `planToken`；闲置有头预览自动关窗切无头；`PRE_INPUT` 指纹比对、原生选格聚焦、`0` 值与 `POST /websocket/save` 云端确认、全批 `RELOAD_VERIFY`、脱帧防重放与写 `group-submission-runs.json` |
+| **B2** | `groupSubmission.authorizeConflict` | 写文档 | 执行前（`planToken`）记录冲突覆盖/跳过决定，或执行后（`runId`）对 `conflict_pending` 项安全执行/跳过（含原值指纹复核，禁写公式/阻断项） |
 
 ---
 
@@ -245,7 +245,7 @@ export type ExecutionRules = {
 | **后续专项** | 企微文档域支持 | `doc.weixin.qq.com` 登录、分块网络识别与权限预检独立适配 | 专项立项评估后实施（本切片 S2 仅面向 `docs.qq.com`） |
 | **S3** | 设置页 · 封板归档 | `readiness` 只读聚合契约与前后端校验对齐；更新归档 `group-submission-position-engine.md`；设置页正式封板 | **已完成（`codex/group-submission-settings`，`verify.ps1` 全绿）**；xUnit + Vitest + UI 回归全通过；旧热修复 worktree 待确认后清理 |
 | **B1** | 内核 · 预检与取数 | `prepareRun` 打通 `IDataProvider` + 定位 + 实时权限（Fail-Closed）+ 语义化公式/原值指纹 + 有头页不强刷 + 内存 `planToken` | **已完成（`codex/group-submission-execution`，`verify.ps1` 通过）**；覆盖 `0` 值/空白/缺数区分、原始数值与 `1e-6` 等价、公式禁写、有头页隔离与 TTL/revision 失效 |
-| **B2** | 内核 · 写入与授权 | `executeRun`、`authorizeConflict`、`ISubmissionConflictChannel`、`group-submission-runs.json` | 演练副本写入读回一致；0 值不落空；写中脱帧不重放；并发改值转 `conflict_stale` |
+| **B2** | 内核 · 写入与授权 | `write-engine.cjs`、`browser.cjs`（`cloudSaves`）、`GroupSubmissionExecutionService`、`executeRun`、`authorizeConflict`、`GroupSubmissionRunsStore`（`group-submission-runs.json`） | **已完成（`codex/group-submission-execution`，`verify.ps1` 通过，待确认提交与演练副本真机验收）**；单测与 Node 状态机覆盖 0 值落盘、云端保存回读、`WriteStateUncertain` 零重放与冲突授权门禁 |
 | **C1–C2** | 首页 · 工作台与历史 | 重构 `SubmissionWorkbench.tsx` 与 `SubmissionHistory.tsx` | 前端测试 + Electron Development 演练副本全流程验收通过 |
 | **D1–D2** | 调度与飞书授权 | 定时任务（开发态隔离前缀）、缺失数据重试与飞书审批渠道 | 演练副本定时触发、重试超限与审批写回闭环验收通过 |
 

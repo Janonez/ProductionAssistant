@@ -9,7 +9,7 @@ const parseSheetChunkMeta=request=>{try{const u=new URL(request.url());if(u.host
 
 // One owner for the dedicated profile; clients borrow its page and never reopen it on errors.
 class TencentDocsBrowser {
-  constructor(profile,{headless=false,viewport,args=[]}={}) {this.profile=profile;this.options={headless,viewport,args};this.context=null;this.page=null;this.documentUrl=null;this.generation=0;this.pageGeneration=0;this.authentication=null;this.permissions=null;this.sheetChunks=null;}
+  constructor(profile,{headless=false,viewport,args=[]}={}) {this.profile=profile;this.options={headless,viewport,args};this.context=null;this.page=null;this.documentUrl=null;this.generation=0;this.pageGeneration=0;this.authentication=null;this.permissions=null;this.sheetChunks=null;this.cloudSaves=null;}
   adoptPage(page) {
     if(this.page===page)return;
     this.unwatchPage?.();this.page=page;++this.pageGeneration;this.permissions?.reset();
@@ -35,7 +35,15 @@ class TencentDocsBrowser {
       },
     };
     this.sheetChunks=chunkTracker;
-    const invalidate=()=>{++this.pageGeneration;this.permissions?.reset();chunkTracker.reset();};
+    const inFlightSaves=new Set(),saveRequests=new WeakMap();
+    let completedSaveCount=0,failedSaveCount=0,lastCompletedAt=0,lastFailedAt=0;
+    const isSaveRequest=request=>{try{if(request.method?.()!=='POST')return false;const framePage=request.frame?.()?.page?.();if(framePage&&framePage!==page)return false;const pathname=new URL(request.url()).pathname;return pathname.includes('/websocket/save');}catch{return false;}};
+    const saveTracker={
+      reset(){inFlightSaves.clear();completedSaveCount=0;failedSaveCount=0;lastCompletedAt=0;lastFailedAt=0;},
+      snapshot:()=>({inFlightSaveCount:inFlightSaves.size,completedSaveCount,failedSaveCount,lastCompletedAt,lastFailedAt,pageGeneration:this.pageGeneration}),
+    };
+    this.cloudSaves=saveTracker;
+    const invalidate=()=>{++this.pageGeneration;this.permissions?.reset();chunkTracker.reset();saveTracker.reset();};
     const relevant=new WeakSet(),navigating=new WeakSet(),locations=new WeakMap();
     const frameIdentity=frame=>{try{const u=new URL(frame.url());return u.origin+u.pathname;}catch{return null;}};
     const documentFrame=frame=>{try{const u=new URL(frame.url()),target=new URL(this.documentUrl||page.url());return frame===page.mainFrame?.()||(u.origin===target.origin&&u.pathname===target.pathname);}catch{return frame===page.mainFrame?.();}};
@@ -53,8 +61,14 @@ class TencentDocsBrowser {
     const releaseChunk=request=>{const entry=chunkRequests.get(request);if(!entry)return null;chunkRequests.delete(request);inFlight.delete(request);if(entry.sheetId)inFlightBySheet.get(entry.sheetId)?.delete(request);lastActivityAt=Date.now();return entry;};
     const onChunkFinished=request=>{try{const entry=releaseChunk(request);if(!entry||entry.status!==200||entry.pageGeneration!==this.pageGeneration)return;if(entry.isFullSheet&&entry.sheetId){fullSheetBySheet.add(entry.sheetId);hasAnyRecord=true;return;}if(Number.isInteger(entry.blockStartCol)&&Number.isInteger(entry.blockEndCol)){const rect={startRow:entry.blockStartRow??0,endRow:entry.blockEndRow??Number.MAX_SAFE_INTEGER,startCol:entry.blockStartCol,endCol:entry.blockEndCol};if(entry.sheetId){let list=coveredRectsBySheet.get(entry.sheetId);if(!list){list=[];coveredRectsBySheet.set(entry.sheetId,list);}addRect(list,rect);hasAnyRecord=true;}else if(entry.isOpenDoc){addRect(unattributedOpenDocRects,rect);hasAnyRecord=true;}}}catch{}};
     const onChunkFailed=request=>{try{releaseChunk(request);}catch{}};
+    const onSaveRequest=request=>{try{if(!isSaveRequest(request))return;const entry={status:null,pageGeneration:this.pageGeneration};saveRequests.set(request,entry);inFlightSaves.add(request);}catch{}};
+    const onSaveResponse=response=>{try{const req=response.request?.();const entry=req?saveRequests.get(req):null;if(!entry)return;entry.status=typeof response.status==='function'?response.status():null;}catch{}};
+    const releaseSave=request=>{const entry=saveRequests.get(request);if(!entry)return null;saveRequests.delete(request);inFlightSaves.delete(request);return entry;};
+    const onSaveFinished=request=>{try{const entry=releaseSave(request);if(!entry||entry.pageGeneration!==this.pageGeneration)return;if(entry.status===200){++completedSaveCount;lastCompletedAt=Date.now();}else{++failedSaveCount;lastFailedAt=Date.now();}}catch{}};
+    const onSaveFailed=request=>{try{const entry=releaseSave(request);if(!entry||entry.pageGeneration!==this.pageGeneration)return;++failedSaveCount;lastFailedAt=Date.now();}catch{}};
     this.context?.on?.('request',navigation);this.context?.on?.('request',onChunkRequest);this.context?.on?.('response',onChunkResponse);this.context?.on?.('requestfinished',onChunkFinished);this.context?.on?.('requestfailed',onChunkFailed);
-    this.unwatchPage=()=>{page.off?.('framenavigated',frameChanged);page.off?.('framedetached',frameDetached);page.off?.('close',invalidate);this.context?.off?.('request',navigation);this.context?.off?.('request',onChunkRequest);this.context?.off?.('response',onChunkResponse);this.context?.off?.('requestfinished',onChunkFinished);this.context?.off?.('requestfailed',onChunkFailed);};
+    this.context?.on?.('request',onSaveRequest);this.context?.on?.('response',onSaveResponse);this.context?.on?.('requestfinished',onSaveFinished);this.context?.on?.('requestfailed',onSaveFailed);
+    this.unwatchPage=()=>{page.off?.('framenavigated',frameChanged);page.off?.('framedetached',frameDetached);page.off?.('close',invalidate);this.context?.off?.('request',navigation);this.context?.off?.('request',onChunkRequest);this.context?.off?.('response',onChunkResponse);this.context?.off?.('requestfinished',onChunkFinished);this.context?.off?.('requestfailed',onChunkFailed);this.context?.off?.('request',onSaveRequest);this.context?.off?.('response',onSaveResponse);this.context?.off?.('requestfinished',onSaveFinished);this.context?.off?.('requestfailed',onSaveFailed);};
   }
   checkGeneration(value) {
     if(value!==this.generation)throw Object.assign(Error('浏览器会话已结束。'),{code:'SessionClosed'});
@@ -85,7 +99,7 @@ class TencentDocsBrowser {
       this.context=context;
       this.authentication=new TencentAuthentication(context);
       this.permissions=new TencentPermissions(this);
-      context.on('close',()=>{if(this.context===context){this.unwatchPage?.();this.sheetChunks=null;this.permissions?.dispose();this.permissions=null;this.authentication?.dispose();this.authentication=null;this.context=null;this.page=null;this.documentUrl=null;++this.generation;++this.pageGeneration;}});
+      context.on('close',()=>{if(this.context===context){this.unwatchPage?.();this.sheetChunks=null;this.cloudSaves=null;this.permissions?.dispose();this.permissions=null;this.authentication?.dispose();this.authentication=null;this.context=null;this.page=null;this.documentUrl=null;++this.generation;++this.pageGeneration;}});
     }
     return this.context;
   }
@@ -137,7 +151,7 @@ class TencentDocsBrowser {
   }
   async close(){
     ++this.generation;
-    ++this.pageGeneration;this.sheetChunks=null;this.permissions?.dispose();
+    ++this.pageGeneration;this.sheetChunks=null;this.cloudSaves=null;this.permissions?.dispose();
     this.authentication?.dispose();
     if(this.closing)return this.closing;
     const context=this.context,launching=this.launching;

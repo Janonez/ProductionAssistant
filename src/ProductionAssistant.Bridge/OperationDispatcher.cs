@@ -120,6 +120,8 @@ public sealed partial class OperationDispatcher
             "groupSubmission.saveConfiguration" => await GroupSubmissionConfigurationAsync(payload, save: true, cancellationToken),
             "groupSubmission.getRuns" => GetGroupSubmissionRuns(payload),
             "groupSubmission.prepareRun" => await PrepareGroupSubmissionRunAsync(payload, cancellationToken),
+            "groupSubmission.executeRun" => await ExecuteGroupSubmissionRunAsync(payload, cancellationToken),
+            "groupSubmission.authorizeConflict" => await AuthorizeGroupSubmissionConflictAsync(payload, cancellationToken),
             "tencentSheet.getConnectionSummary" => GetTencentConnectionSummary(payload),
             "tencentSheet.importConnectionSummaries" => ImportTencentConnectionSummaries(payload),
             "tencentSheet.sessionStatus" => await ExecuteTencentSessionAsync("Status", payload, cancellationToken),

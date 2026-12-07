@@ -327,6 +327,128 @@ public sealed partial class OperationDispatcher
             cancellationToken);
     }
 
+    internal async Task<ProductionAssistant.Models.GroupSubmissionRunRecord> ExecuteGroupSubmissionRunAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken,
+        Func<JsonObject, CancellationToken, Task<JsonElement>>? workerCall = null,
+        GroupSubmissionPlanStore? planStore = null,
+        GroupSubmissionRunsStore? runsStore = null,
+        Func<long>? currentConfigRevisionResolver = null,
+        Func<string, int?>? currentDocumentRevisionResolver = null,
+        Func<DateTimeOffset>? utcNowProvider = null)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("请求参数必须是 JSON 对象。");
+
+        var planToken = ReadString(payload, "planToken").Trim();
+        if (string.IsNullOrWhiteSpace(planToken))
+            throw new ArgumentException("缺少有效的预检方案令牌（planToken）。");
+
+        Dictionary<string, string>? conflictDecisions = null;
+        if (payload.TryGetProperty("conflictDecisions", out var decisionsEl) && decisionsEl.ValueKind != JsonValueKind.Null)
+        {
+            conflictDecisions = ParseDecisionMap(decisionsEl, "conflictDecisions");
+        }
+
+        var service = AppServices.CreateGroupSubmissionExecutionService(
+            workerCall: workerCall,
+            planStore: planStore,
+            runsStore: runsStore,
+            currentConfigRevisionResolver: currentConfigRevisionResolver,
+            currentDocumentRevisionResolver: currentDocumentRevisionResolver,
+            utcNowProvider: utcNowProvider,
+            diagnostic: _host.Mark);
+
+        return await service.ExecuteRunAsync(
+            new ProductionAssistant.Models.GroupSubmissionExecuteRunRequest(planToken, conflictDecisions),
+            cancellationToken);
+    }
+
+    internal async Task<ProductionAssistant.Models.GroupSubmissionAuthorizeConflictResult> AuthorizeGroupSubmissionConflictAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken,
+        Func<JsonObject, CancellationToken, Task<JsonElement>>? workerCall = null,
+        GroupSubmissionPlanStore? planStore = null,
+        GroupSubmissionRunsStore? runsStore = null,
+        Func<long>? currentConfigRevisionResolver = null,
+        Func<string, int?>? currentDocumentRevisionResolver = null,
+        Func<DateTimeOffset>? utcNowProvider = null)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("请求参数必须是 JSON 对象。");
+
+        string? planToken = null;
+        if (payload.TryGetProperty("planToken", out var ptEl) && ptEl.ValueKind != JsonValueKind.Null)
+        {
+            if (ptEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("planToken 必须是字符串。");
+            planToken = ptEl.GetString()?.Trim();
+        }
+
+        string? runId = null;
+        if (payload.TryGetProperty("runId", out var runEl) && runEl.ValueKind != JsonValueKind.Null)
+        {
+            if (runEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("runId 必须是字符串。");
+            runId = runEl.GetString()?.Trim();
+        }
+
+        string? businessId = null;
+        if (payload.TryGetProperty("businessId", out var bEl) && bEl.ValueKind != JsonValueKind.Null)
+        {
+            if (bEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("businessId 必须是字符串。");
+            businessId = bEl.GetString()?.Trim();
+        }
+
+        string? decision = null;
+        if (payload.TryGetProperty("decision", out var dEl) && dEl.ValueKind != JsonValueKind.Null)
+        {
+            if (dEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("decision 必须是字符串。");
+            decision = dEl.GetString()?.Trim();
+        }
+
+        Dictionary<string, string>? decisions = null;
+        if (payload.TryGetProperty("decisions", out var mapEl) && mapEl.ValueKind != JsonValueKind.Null)
+        {
+            decisions = ParseDecisionMap(mapEl, "decisions");
+        }
+
+        var service = AppServices.CreateGroupSubmissionExecutionService(
+            workerCall: workerCall,
+            planStore: planStore,
+            runsStore: runsStore,
+            currentConfigRevisionResolver: currentConfigRevisionResolver,
+            currentDocumentRevisionResolver: currentDocumentRevisionResolver,
+            utcNowProvider: utcNowProvider,
+            diagnostic: _host.Mark);
+
+        return await service.AuthorizeConflictAsync(
+            new ProductionAssistant.Models.GroupSubmissionAuthorizeConflictRequest(
+                PlanToken: planToken,
+                RunId: runId,
+                BusinessId: businessId,
+                Decision: decision,
+                Decisions: decisions),
+            cancellationToken);
+    }
+
+    private static Dictionary<string, string> ParseDecisionMap(JsonElement element, string fieldName)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException($"{fieldName} 必须是对象。");
+
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.String)
+                throw new ArgumentException($"{fieldName}.{prop.Name} 的值必须是字符串。");
+            map[prop.Name] = prop.Value.GetString() ?? string.Empty;
+        }
+        return map;
+    }
+
     private async Task<GroupSubmissionCatalogContext> ResolveGroupSubmissionCatalogAsync(
         bool allowCache,
         CancellationToken cancellationToken,
