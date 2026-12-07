@@ -47,11 +47,28 @@ export type CellIdentity = {
   pathLabels: string[]
   evidence: { date: string; address: string; sheet: string }
 }
+export type PositionVerification = {
+  status: 'ok' | 'error'
+  sheet?: string
+  firstDate?: string
+  lastDate?: string
+  firstAddress?: string
+  lastAddress?: string
+  spacingText?: string
+  matchedDays?: number
+  totalDaysInMonth?: number
+  missingDates?: string[]
+  crossMonthVerified?: boolean
+  permission?: PositionPermissionInfo
+  error?: { code: string; message: string }
+  checkedAt?: string
+}
 export type IdentityPosition = {
   status: 'configured'
   mode: 'identity'
   identity: CellIdentity
   summary?: string
+  verification?: PositionVerification | null
 }
 export type FixedPosition = {
   status: 'configured'
@@ -64,6 +81,7 @@ export type FixedPosition = {
   preview: PositionSample[]
   summary?: string
   range?: string
+  verification?: PositionVerification | null
 }
 export type ConfiguredPosition = IdentityPosition | FixedPosition
 export type InvalidPosition = {
@@ -123,6 +141,12 @@ export type SaveConfiguration = (change: ConfigurationChange) => Promise<Configu
 
 export type RecordingStepInput = { businessId: string; name: string }
 export type RecordingPreviewDateReason = 'explicit' | 'next-month' | 'nearest-available' | 'today'
+export type PositionPermissionStatus = 'writable' | 'protected' | 'readonly' | 'unknown'
+export type PositionPermissionInfo = {
+  status: PositionPermissionStatus
+  reason?: string
+  message?: string
+}
 export type RecordingPreviewItem = {
   businessId: string
   sheet?: string
@@ -137,6 +161,7 @@ export type RecordingPreviewItem = {
   spacingText?: string
   missingDates?: string[]
   crossMonthVerified?: boolean
+  permission?: PositionPermissionInfo
   error?: { code: string; message: string }
 }
 export type RecordingPreviewResult = {
@@ -319,13 +344,104 @@ export function formatMatchedDaysText(
   return '已识别填报位置'
 }
 
+export function formatVerifiedPositionLine(verification: PositionVerification, mode?: 'identity' | 'fixed'): string {
+  const rangeText = formatMatchedDaysText(verification, mode)
+  return verification.sheet ? `${verification.sheet} · ${rangeText}` : rangeText
+}
+
+export function toPositionVerification(
+  item: RecordingPreviewItem | undefined,
+  fallbackSheet?: string | null,
+  checkedAt?: string,
+): PositionVerification {
+  const sheet = item?.sheet || fallbackSheet || undefined
+  if (!item) {
+    return {
+      status: 'error',
+      ...(sheet ? { sheet } : {}),
+      error: { code: 'PreviewMissing', message: '未返回核对结果，请重新核对' },
+      ...(checkedAt ? { checkedAt } : {}),
+    }
+  }
+  if (item.error) {
+    return {
+      status: 'error',
+      ...(sheet ? { sheet } : {}),
+      error: { code: item.error.code, message: item.error.message },
+      ...(checkedAt ? { checkedAt } : {}),
+    }
+  }
+  return {
+    status: 'ok',
+    ...(sheet ? { sheet } : {}),
+    ...(item.firstDate ? { firstDate: item.firstDate } : {}),
+    ...(item.lastDate ? { lastDate: item.lastDate } : {}),
+    ...(item.firstAddress ? { firstAddress: item.firstAddress } : {}),
+    ...(item.lastAddress ? { lastAddress: item.lastAddress } : {}),
+    ...(item.spacingText ? { spacingText: item.spacingText } : {}),
+    ...(item.matchedDays !== undefined ? { matchedDays: item.matchedDays } : {}),
+    ...(item.totalDaysInMonth !== undefined ? { totalDaysInMonth: item.totalDaysInMonth } : {}),
+    ...(Array.isArray(item.missingDates) ? { missingDates: item.missingDates } : {}),
+    ...(item.crossMonthVerified !== undefined ? { crossMonthVerified: item.crossMonthVerified } : {}),
+    ...(item.permission ? { permission: item.permission } : {}),
+    ...(checkedAt ? { checkedAt } : {}),
+  }
+}
+
 export function previewBannerText(preview: RecordingPreviewResult) {
   const sheetLabel = preview.sheet ? `「${preview.sheet}」` : '目标工作表'
   if (preview.dateReason === 'next-month') {
-    return `已在${sheetLabel}高亮下月填报范围，顺带验证跨月换表。`
+    return `已在${sheetLabel}核对下月填写范围与写权限，顺带验证跨月换表。`
   }
   if (preview.dateReason === 'nearest-available') {
-    return `今日不在当前表内，已在${sheetLabel}高亮最近可用月份的填报范围。`
+    return `今日不在当前表内，已在${sheetLabel}核对最近可用月份的填写范围与写权限。`
   }
-  return `已在${sheetLabel}高亮本月填报范围，请核对文档中的彩色标注。`
+  return `已在${sheetLabel}核对本月填写范围与写权限，请确认各业务定位与可写状态。`
+}
+
+export function summarizePreviewPermissions(
+  items: readonly (RecordingPreviewItem | undefined)[],
+  options?: { allowSaveHint?: boolean },
+): string | null {
+  const checked = items.filter(
+    (item): item is RecordingPreviewItem & { permission: PositionPermissionInfo } =>
+      Boolean(item && !item.error && item.permission),
+  )
+  if (checked.length === 0) return null
+
+  let writable = 0
+  let readonly = 0
+  let protectedDenied = 0
+  let protectedUnverified = 0
+  let unknown = 0
+  for (const item of checked) {
+    const perm = item.permission
+    if (perm.status === 'writable') writable += 1
+    else if (perm.status === 'readonly') readonly += 1
+    else if (perm.status === 'protected') {
+      if (perm.reason === 'protected-read-only') protectedDenied += 1
+      else protectedUnverified += 1
+    } else {
+      unknown += 1
+    }
+  }
+
+  if (writable === checked.length) {
+    return `写权限预检：${writable} 项均可写入`
+  }
+
+  const parts: string[] = []
+  if (writable > 0) parts.push(`${writable} 项可写入`)
+  if (readonly > 0) parts.push(`${readonly} 项文档只读`)
+  if (protectedDenied > 0) parts.push(`${protectedDenied} 项受保护`)
+  if (protectedUnverified > 0) parts.push(`${protectedUnverified} 项待核验`)
+  if (unknown > 0) parts.push(`${unknown} 项待确认`)
+
+  const summary = `写权限预检：${parts.join('，')}`
+  if (readonly + protectedDenied + protectedUnverified > 0) {
+    return options?.allowSaveHint
+      ? `${summary}（仍可保存位置，待具备编辑权限后方可填报）`
+      : `${summary}（部分位置暂不可直接填报，待具备编辑权限后生效）`
+  }
+  return summary
 }

@@ -6,6 +6,7 @@ const frameGuard = require('../../src/ProductionAssistant.App/Assets/TencentShee
 const site = require('../../src/ProductionAssistant.App/Assets/TencentSheet/site-adapter.cjs');
 const gridSnapshot = require('../../src/ProductionAssistant.App/Assets/TencentSheet/grid-snapshot.cjs');
 const { PositionRecorder } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/position-recorder.cjs');
+const { TencentPermissions } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/permissions.cjs');
 
 const detachedError = (msg = 'frame.frameElement: Frame has been detached.') => Error(msg);
 const destroyedError = () => Error('frame.evaluate: Execution context was destroyed, most likely because of a navigation.');
@@ -761,6 +762,117 @@ async function positionRecorderChecks(browser) {
     );
 
     console.log('PASS group 4 (position-recorder): mid-recording iframe rebuild self-heals, re-injects banner, finishes click, and stops after >3 consecutive transient errors');
+
+    // Group 5: PositionRecorder.preview() + TencentPermissions.inspect() recover when iframe detaches/rebuilds mid-permission-check
+    await page.locator('#sheet-frame').evaluate(el => {
+      const next = el.cloneNode();
+      next.src = '/sheet/rec-doc?embed=3';
+      el.replaceWith(next);
+    });
+    await page.locator('#sheet-frame').contentFrame().locator('td[data-row="2"][data-col="5"]').waitFor();
+    await page.locator('#sheet-frame').contentFrame().locator('body').evaluate(() => {
+      class PermRange {
+        constructor(sheetId, sr, er, sc, ec) {
+          this.sheetId = sheetId;
+          this.startRowIndex = sr;
+          this.endRowIndex = er;
+          this.startColIndex = sc;
+          this.endColIndex = ec;
+        }
+        clone() {
+          return new PermRange(this.sheetId, this.startRowIndex, this.endRowIndex, this.startColIndex, this.endColIndex);
+        }
+        isInvalid() {
+          return this.startRowIndex < 0 || this.startColIndex < 0 || this.endRowIndex < this.startRowIndex || this.endColIndex < this.startColIndex;
+        }
+        contains(other) {
+          return this.sheetId === other.sheetId && !this.isInvalid() && !other.isInvalid() &&
+            this.startRowIndex <= other.startRowIndex && other.endRowIndex <= this.endRowIndex &&
+            this.startColIndex <= other.startColIndex && other.endColIndex <= this.endColIndex;
+        }
+        isAll() { return this.isRow() && this.isCol(); }
+        isRow() { return this.startColIndex === 0 && this.endColIndex === 2147483647; }
+        isCol() { return this.startRowIndex === 0 && this.endRowIndex === 2147483647; }
+      }
+      const app = window.SpreadsheetApp;
+      const sheet = app.workbook.activeSheet;
+      sheet.getSheetProtection = () => undefined;
+      window.basicClientVars = { authInfo: { attribute: { canEdit: true } } };
+      window.clientVars = { privilegeAttribute: { can_edit: 1 }, privilegeExpire: false, dataIniting: false };
+      const eventBus = { listen: () => {}, remove: () => {} };
+      app.event = { init: eventBus, rangeAuthEvent: eventBus };
+      app.sheetStatus = { getRangeCanEdit: () => true };
+      app.view.getSelectionRanges = () => [new PermRange(sheet.getSheetId(), 0, 0, 0, 0)];
+      app.workbook.workbookRangeManager = {
+        getAllWorkbookRanges: () => [],
+        getWorkbookRangesByType: () => [],
+        getWorkbookRangeById: () => undefined,
+        getWorkbookRangeBySheetId: () => [],
+      };
+    });
+
+    const authState = { authentication: 'authenticated', authenticationSource: 'server', authenticationStale: false };
+    const permBrowserStub = {
+      ...browserStub,
+      authentication: {
+        scopeVersion: 1,
+        principalScope: 'synthetic-scope',
+        snapshot: () => authState,
+        verify: async () => authState,
+        waitForObservation: async () => {},
+      },
+    };
+    const permissions = new TencentPermissions(permBrowserStub);
+    const rawInspect = permissions.inspect.bind(permissions);
+    let injectedTransient = false;
+    permissions.inspect = async (cfg, targetPage, auth) => {
+      if (!injectedTransient) {
+        injectedTransient = true;
+        const origEval = page.frames.bind(page);
+        let firstCall = true;
+        targetPage.frames = () => {
+          const list = origEval();
+          if (firstCall) {
+            firstCall = false;
+            return [
+              {
+                url: () => url,
+                isDetached: () => false,
+                evaluate: async () => { throw destroyedError(); },
+              },
+              ...list,
+            ];
+          }
+          return list;
+        };
+      }
+      return rawInspect(cfg, targetPage, auth);
+    };
+    permBrowserStub.permissions = permissions;
+
+    const permRecorder = new PositionRecorder(permBrowserStub);
+    let permReloads = 0;
+    const origPermReload = page.reload.bind(page);
+    page.reload = async (...args) => { permReloads++; return origPermReload(...args); };
+    const activeBeforePerm = await page.locator('#sheet-frame').contentFrame().locator('body').evaluate(() => window.SpreadsheetApp.view.getActiveCell());
+
+    const permPreview = await permRecorder.preview(config, {
+      items: [{
+        businessId: 'cut',
+        name: '下料量',
+        position: finished.items[0].position,
+      }],
+      date: '2026-12-01',
+      highlight: false,
+    });
+    assert.equal(injectedTransient, true);
+    assert.deepEqual(permPreview.items[0].permission, { status: 'writable' });
+    assert.equal(permReloads, 0);
+    const activeAfterPerm = await page.locator('#sheet-frame').contentFrame().locator('body').evaluate(() => window.SpreadsheetApp.view.getActiveCell());
+    assert.deepEqual(activeAfterPerm, activeBeforePerm, 'permission preview must preserve selection');
+    permissions.dispose();
+
+    console.log('PASS group 5 (permissions + preview): recovers from transient detached frame with zero reload and unchanged selection');
   } finally {
     await context.close();
   }

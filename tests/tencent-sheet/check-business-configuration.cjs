@@ -12,7 +12,6 @@ module.exports = async function checkBusinessConfiguration(page) {
   const editDialog = page.getByRole('dialog', { name: '编辑业务', exact: true });
   const recordDialog = page.getByRole('dialog', { name: '录制填写位置', exact: true });
   const previewConfirmDialog = page.getByRole('dialog', { name: '核对填报位置', exact: true });
-  const standalonePreviewDialog = page.getByRole('dialog', { name: '预览填报位置', exact: true });
 
   await settings.getByRole('heading', { name: '执行规则', exact: true }).waitFor();
   assert.equal(await settings.locator('nav').count(), 0);
@@ -68,11 +67,14 @@ module.exports = async function checkBusinessConfiguration(page) {
 
   assert.equal(await rows.count(), 2);
   await business.getByText('2/2 已定位', { exact: true }).waitFor();
+  // Confirm save writes position.verification directly and renders the unified 2-line row with no second shell
+  assert.equal(await business.getByRole('button', { name: '收起核对', exact: true }).count(), 0);
+  assert.equal(await business.locator('[data-slot=preview-permission-summary]').count(), 0);
   assert.equal(await business.locator('[aria-label="业务列表"] [data-slot=item-description]').count(), 0);
-  assert.equal(await rows.first().locator('[data-slot=badge]').count(), 1);
-  assert.equal(await rows.first().locator('[data-slot=badge]').textContent(), '下料、焊接 · 第9行');
+  assert.deepEqual(await rows.first().locator('[data-slot=badge]').allTextContents(), ['已核对', '跨月已验证']);
+  await rows.first().locator('[data-slot=position-line]').getByText('下料、焊接（27年1月） · F9 → AJ9 · 逐列相邻 · 1月1日 – 1月31日（31/31 天）', { exact: true }).waitFor();
   assert.equal(await rows.first().getByRole('switch').count(), 0);
-  assert.ok(!(await rows.first().textContent()).match(/起|每天|步长|日期轴|按日期找列|F9/));
+  assert.ok(!(await rows.first().textContent()).match(/起|每天|步长|日期轴|按日期找列/));
 
   // Verify batch management mode (select all, batch delete cancel, exit)
   await business.getByRole('button', { name: '批量管理', exact: true }).click();
@@ -88,13 +90,12 @@ module.exports = async function checkBusinessConfiguration(page) {
   await business.getByRole('button', { name: '完成管理', exact: true }).click();
   await batchToolbar.waitFor({ state: 'hidden' });
 
-  // Verify standalone preview dialog when all businesses are configured
-  await business.getByRole('button', { name: '预览位置', exact: true }).click();
-  await standalonePreviewDialog.waitFor();
-  await standalonePreviewDialog.getByText('F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）', { exact: false }).first().waitFor();
-  await standalonePreviewDialog.getByText('F10 → AJ10 · 每隔 1 列 · 12月1日 – 12月31日（31/31 天）', { exact: false }).first().waitFor();
-  await standalonePreviewDialog.getByRole('button', { name: '关闭', exact: true }).first().click();
-  await standalonePreviewDialog.waitFor({ state: 'hidden' });
+  // Verify 核对位置 updates persisted position.verification in place without dialogs or 收起核对 button
+  await business.getByRole('button', { name: '核对位置', exact: true }).click();
+  await rows.nth(0).locator('[data-slot=position-line]').getByText('下料、焊接（26年12月） · F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）', { exact: true }).waitFor();
+  await rows.nth(1).locator('[data-slot=position-line]').getByText('下料、焊接（26年12月） · F10 → AJ10 · 每隔 1 列 · 12月1日 – 12月31日（31/31 天）', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await business.getByRole('button', { name: '收起核对', exact: true }).count(), 0);
 
   const connectionItem = settings.locator('#submission-settings-web [data-slot=item][data-variant=outline]');
   assert.equal(await connectionItem.locator('[data-slot=item-media]').count(), 1);

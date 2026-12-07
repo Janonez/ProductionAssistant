@@ -9,6 +9,7 @@ const frameGuard = require('./frame-guard.cjs');
 
 const DEFAULT_AUTO_ADVANCE_MS = 1000;
 const DEFAULT_TICK_INTERVAL_MS = 120;
+const UNKNOWN_PERMISSION_MESSAGE = '写权限未确认，填报前将重新核验';
 const HIGHLIGHT_COLORS = Object.freeze([
   '#C2703D',
   '#2563EB',
@@ -17,6 +18,62 @@ const HIGHLIGHT_COLORS = Object.freeze([
   '#D97706',
   '#0891B2',
 ]);
+
+function mapTargetPermission(inspectResult, targetResult) {
+  if (!inspectResult || typeof inspectResult !== 'object') {
+    return {
+      status: 'unknown',
+      reason: 'permission-unavailable',
+      message: UNKNOWN_PERMISSION_MESSAGE,
+    };
+  }
+
+  const reason = typeof targetResult?.reason === 'string' && targetResult.reason ? targetResult.reason : undefined;
+  if (reason === 'authentication-unconfirmed' || reason === 'authentication-required') {
+    return {
+      status: 'unknown',
+      reason,
+      message: UNKNOWN_PERMISSION_MESSAGE,
+    };
+  }
+  if (inspectResult.documentAccess === 'denied' || reason === 'document-access-denied') {
+    return {
+      status: 'readonly',
+      reason: 'document-access-denied',
+      message: '当前账号无文档访问权限',
+    };
+  }
+  if (inspectResult.editPermission === 'read-only' || reason === 'document-read-only') {
+    return {
+      status: 'readonly',
+      reason: 'document-read-only',
+      message: '当前文档仅支持查看，无法写入',
+    };
+  }
+  if (targetResult?.protection === 'unprotected' && targetResult?.eligibility === 'eligible') {
+    return { status: 'writable' };
+  }
+  if (reason === 'protected-read-only') {
+    return {
+      status: 'protected',
+      reason: 'protected-read-only',
+      message: '目标格位于受保护区域，当前账号无写入权限',
+    };
+  }
+  if (targetResult?.protection === 'protected' && targetResult?.eligibility === 'unknown') {
+    return {
+      status: 'protected',
+      reason: 'range-privilege-unverified',
+      message: '目标格位于受保护区域，写权限待刷新核验（不自动刷新当前页面）',
+    };
+  }
+
+  return {
+    status: 'unknown',
+    ...(reason ? { reason } : {}),
+    message: UNKNOWN_PERMISSION_MESSAGE,
+  };
+}
 
 function beijingToday(now = Date.now()) {
   const ts = Number(now);
@@ -498,17 +555,6 @@ function installRecorderPage({ token, bannerState }) {
   actionsEl.append(prevBtn, skipBtn, cancelBtn);
   banner.append(left, actionsEl);
 
-  const highlightLayer = document.createElement('div');
-  highlightLayer.dataset.paPositionHighlights = '1';
-  highlightLayer.dataset.paToken = token;
-  Object.assign(highlightLayer.style, {
-    position: 'fixed',
-    inset: '0',
-    pointerEvents: 'none',
-    zIndex: '2147483645',
-    overflow: 'hidden',
-  });
-
   const chipPanel = document.createElement('div');
   chipPanel.dataset.paPositionHighlights = 'chips';
   chipPanel.dataset.paToken = token;
@@ -533,7 +579,7 @@ function installRecorderPage({ token, bannerState }) {
     boxShadow: '0 4px 12px rgba(0, 0, 0, 0.24)',
   });
 
-  document.body.append(highlightLayer, chipPanel, banner);
+  document.body.append(chipPanel, banner);
 
   const applyBanner = next => {
     if (!next) return;
@@ -662,7 +708,7 @@ function installRecorderPage({ token, bannerState }) {
   const isNonGridUiTarget = (target, event) => {
     const el = target && target.nodeType === 1 ? target : target?.parentElement || null;
     if (!el || typeof el.closest !== 'function') return false;
-    if (banner.contains(el) || highlightLayer.contains(el) || chipPanel.contains(el)) return true;
+    if (banner.contains(el) || chipPanel.contains(el)) return true;
     if (
       el.closest(
         '[role="tab"],[role="tablist"],[role="toolbar"],[role="menubar"],[role="menu"],[role="scrollbar"],[role="slider"],[role="dialog"],[role="status"],.tab-bar-item,.sheets-bar,header,nav,footer,button,a,input,textarea,select'
@@ -852,108 +898,7 @@ function installRecorderPage({ token, bannerState }) {
     }
   };
 
-  const resolveCellBox = item => {
-    const app = window.SpreadsheetApp;
-    const view = app?.view;
-    const sheet = app?.workbook?.activeSheet;
-    const row = item.row;
-    const col = item.col;
-    const endRow = Number.isInteger(item.endRow) ? item.endRow : row;
-    const endCol = Number.isInteger(item.endCol) ? item.endCol : col;
-    if (!Number.isInteger(row) || !Number.isInteger(col)) return null;
-
-    // Level 1: Native View rect API if available
-    if (typeof view?.getRangeRect === 'function') {
-      try {
-        const rect = view.getRangeRect({ startRowIndex: row, endRowIndex: endRow, startColIndex: col, endColIndex: endCol });
-        if (rect && Number.isFinite(rect.left) && Number.isFinite(rect.top) && rect.width > 0 && rect.height > 0) {
-          return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-        }
-      } catch {}
-    }
-    if (typeof view?.getCellRect === 'function') {
-      try {
-        const rect = view.getCellRect(row, col);
-        if (rect && Number.isFinite(rect.left) && Number.isFinite(rect.top) && rect.width > 0 && rect.height > 0) {
-          return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-        }
-      } catch {}
-    }
-
-    // Level 2: Tencent sheet canvas geometry
-    const canvasObj = view?.canvas;
-    const canvasEl = document.querySelector('canvas');
-    const accessor = sheet?.getCurrentViewAccessor?.();
-    if (canvasObj?.areaData && canvasEl && typeof accessor?.getColWidthWithDefault === 'function' && typeof accessor?.getRowHeightWithDefault === 'function') {
-      try {
-        const canvasRect = canvasEl.getBoundingClientRect();
-        const scale = typeof canvasObj.scale === 'number' ? canvasObj.scale : (canvasObj.scale?.getScale?.() ?? 1);
-        const headW = (canvasObj.headSize?.rowWidth ?? canvasObj.headSize?.width ?? 0) * scale;
-        const headH = (canvasObj.headSize?.colHeight ?? canvasObj.headSize?.height ?? 0) * scale;
-        const rowFrozenEnd = canvasObj.areaData.row?.frozen?.endIndex ?? -1;
-        const colFrozenEnd = canvasObj.areaData.col?.frozen?.endIndex ?? -1;
-        const rowScroll = canvasObj.areaData.row?.flow?.offsetSize ?? 0;
-        const colScroll = canvasObj.areaData.col?.flow?.offsetSize ?? 0;
-
-        let x = canvasRect.left + headW;
-        for (let c = 0; c < col; c++) {
-          if (sheet.isColHidden?.(c) || sheet.isColHiddenByUser?.(c)) continue;
-          x += accessor.getColWidthWithDefault(c) * scale;
-        }
-        if (col > colFrozenEnd) x -= colScroll * scale;
-
-        let y = canvasRect.top + headH;
-        for (let r = 0; r < row; r++) {
-          if (sheet.isRowHidden?.(r) || sheet.isRowHiddenByFilter?.(r) || sheet.isRowHiddenByUser?.(r)) continue;
-          y += accessor.getRowHeightWithDefault(r) * scale;
-        }
-        if (row > rowFrozenEnd) y -= rowScroll * scale;
-
-        let w = 0;
-        for (let c = col; c <= endCol; c++) {
-          if (sheet.isColHidden?.(c) || sheet.isColHiddenByUser?.(c)) continue;
-          w += accessor.getColWidthWithDefault(c) * scale;
-        }
-        let h = 0;
-        for (let r = row; r <= endRow; r++) {
-          if (sheet.isRowHidden?.(r) || sheet.isRowHiddenByFilter?.(r) || sheet.isRowHiddenByUser?.(r)) continue;
-          h += accessor.getRowHeightWithDefault(r) * scale;
-        }
-
-        if (w > 0 && h > 0 && x + w > canvasRect.left && y + h > canvasRect.top && x < canvasRect.right && y < canvasRect.bottom) {
-          return { left: x, top: y, width: w, height: h };
-        }
-      } catch {}
-    }
-
-    // Level 3: DOM fallback for synthetic tables/tests
-    const startEl = document.querySelector(`[data-row="${row}"][data-col="${col}"]`);
-    if (startEl && typeof startEl.getBoundingClientRect === 'function') {
-      const r1 = startEl.getBoundingClientRect();
-      if (r1.width > 0 && r1.height > 0) {
-        let right = r1.right;
-        let bottom = r1.bottom;
-        if (endRow !== row || endCol !== col) {
-          const endEl = document.querySelector(`[data-row="${endRow}"][data-col="${endCol}"]`);
-          if (endEl && typeof endEl.getBoundingClientRect === 'function') {
-            const r2 = endEl.getBoundingClientRect();
-            if (r2.width > 0 && r2.height > 0) {
-              right = Math.max(right, r2.right);
-              bottom = Math.max(bottom, r2.bottom);
-            }
-          }
-        }
-        if (right > 0 && bottom > 0 && r1.left < window.innerWidth && r1.top < window.innerHeight) {
-          return { left: r1.left, top: r1.top, width: right - r1.left, height: bottom - r1.top };
-        }
-      }
-    }
-
-    return null;
-  };
-
   const renderHighlights = () => {
-    highlightLayer.innerHTML = '';
     chipPanel.innerHTML = '';
     const list = Array.isArray(state.highlights) ? state.highlights : [];
     if (list.length === 0) {
@@ -962,73 +907,6 @@ function installRecorderPage({ token, bannerState }) {
     }
 
     const currentSheet = window.SpreadsheetApp?.workbook?.activeSheet?.getSheetName?.() ?? state.activeSheetName ?? '';
-    const missingChips = [];
-    for (const item of list) {
-      const color = item.color || '#C2703D';
-      const sameSheet = !item.sheet || !currentSheet || item.sheet === currentSheet;
-      const box = sameSheet ? resolveCellBox(item) : null;
-      if (!box) {
-        missingChips.push({ item, sameSheet });
-        continue;
-      }
-
-      if (sameSheet && Array.isArray(item.rangeCells)) {
-        for (const rc of item.rangeCells) {
-          const rbox = resolveCellBox(rc);
-          if (!rbox) continue;
-          const rangeEl = document.createElement('div');
-          rangeEl.dataset.paHighlightRange = item.businessId || '';
-          Object.assign(rangeEl.style, {
-            position: 'fixed',
-            left: `${rbox.left}px`,
-            top: `${rbox.top}px`,
-            width: `${rbox.width}px`,
-            height: `${rbox.height}px`,
-            border: `1px dashed ${color}99`,
-            background: `${color}1A`,
-            boxSizing: 'border-box',
-            borderRadius: '2px',
-            pointerEvents: 'none',
-          });
-          highlightLayer.appendChild(rangeEl);
-        }
-      }
-
-      const boxEl = document.createElement('div');
-      boxEl.dataset.paHighlightBusiness = item.businessId || '';
-      boxEl.dataset.paHighlightAddress = item.address || '';
-      Object.assign(boxEl.style, {
-        position: 'fixed',
-        left: `${box.left}px`,
-        top: `${box.top}px`,
-        width: `${box.width}px`,
-        height: `${box.height}px`,
-        border: `2px solid ${color}`,
-        background: `${color}2E`,
-        boxSizing: 'border-box',
-        borderRadius: '3px',
-        pointerEvents: 'none',
-      });
-
-      const tagEl = document.createElement('div');
-      tagEl.textContent = item.label || item.address;
-      Object.assign(tagEl.style, {
-        position: 'absolute',
-        left: '-2px',
-        top: box.top > 72 ? '-22px' : `${box.height + 2}px`,
-        background: color,
-        color: '#ffffff',
-        padding: '1px 6px',
-        borderRadius: '4px',
-        fontSize: '11px',
-        fontWeight: '600',
-        whiteSpace: 'nowrap',
-        boxShadow: '0 2px 6px rgba(0,0,0,0.2)',
-      });
-      boxEl.appendChild(tagEl);
-      highlightLayer.appendChild(boxEl);
-    }
-
     const fmtMonthDay = iso => {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
       return m ? `${Number(m[2])}月${Number(m[3])}日` : String(iso || '');
@@ -1038,106 +916,128 @@ function installRecorderPage({ token, bannerState }) {
       if (missing.length <= 4) return `未识别：${missing.map(fmtMonthDay).join('、')}`;
       return `未识别：${fmtMonthDay(missing[0])}–${fmtMonthDay(missing[missing.length - 1])} 等 ${missing.length} 天`;
     };
-
-    if (missingChips.length > 0) {
-      chipPanel.style.display = 'flex';
-      const hasRangeInfo = missingChips.some(({ item }) => item.firstAddress && item.lastAddress);
-      if (hasRangeInfo) {
-        const header = document.createElement('div');
-        header.textContent = currentSheet ? `填写范围核对 · ${currentSheet}` : '填写范围核对';
-        Object.assign(header.style, {
-          fontWeight: '600',
-          fontSize: '12px',
-          color: '#fed7aa',
-          borderBottom: '1px solid rgba(255, 255, 255, 0.14)',
-          paddingBottom: '4px',
-        });
-        chipPanel.appendChild(header);
+    const permissionTagStyle = permission => {
+      if (!permission || !permission.status) return null;
+      if (permission.status === 'writable') {
+        return { text: '可写入', bg: 'rgba(34, 197, 94, 0.18)', color: '#86efac', border: 'rgba(34, 197, 94, 0.45)' };
       }
+      if (permission.status === 'readonly') {
+        return { text: '文档只读', bg: 'rgba(239, 68, 68, 0.2)', color: '#fca5a5', border: 'rgba(239, 68, 68, 0.45)' };
+      }
+      if (permission.status === 'protected') {
+        if (permission.reason === 'protected-read-only') {
+          return { text: '区域受保护', bg: 'rgba(239, 68, 68, 0.2)', color: '#fca5a5', border: 'rgba(239, 68, 68, 0.45)' };
+        }
+        return { text: '受保护·待核验', bg: 'rgba(245, 158, 11, 0.2)', color: '#fcd34d', border: 'rgba(245, 158, 11, 0.45)' };
+      }
+      return { text: '权限待确认', bg: 'rgba(168, 162, 158, 0.2)', color: '#e7e5e4', border: 'rgba(168, 162, 158, 0.45)' };
+    };
 
-      for (const { item, sameSheet } of missingChips) {
-        const chip = document.createElement('div');
-        chip.dataset.paHighlightChip = item.businessId || '';
-        Object.assign(chip.style, {
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '2px',
-        });
-        const row1 = document.createElement('div');
-        Object.assign(row1.style, {
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px',
-        });
-        const dot = document.createElement('span');
-        Object.assign(dot.style, {
-          width: '8px',
-          height: '8px',
+    chipPanel.style.display = 'flex';
+    const header = document.createElement('div');
+    header.textContent = currentSheet ? `填写范围核对 · ${currentSheet}` : '填写范围核对';
+    Object.assign(header.style, {
+      fontWeight: '600',
+      fontSize: '12px',
+      color: '#fed7aa',
+      borderBottom: '1px solid rgba(255, 255, 255, 0.14)',
+      paddingBottom: '4px',
+    });
+    chipPanel.appendChild(header);
+
+    for (const item of list) {
+      const sameSheet = !item.sheet || !currentSheet || item.sheet === currentSheet;
+      const chip = document.createElement('div');
+      chip.dataset.paHighlightChip = item.businessId || '';
+      if (item.address) chip.dataset.paHighlightAddress = item.address;
+      Object.assign(chip.style, {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '2px',
+      });
+      const row1 = document.createElement('div');
+      Object.assign(row1.style, {
+        display: 'flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '6px',
+      });
+      const dot = document.createElement('span');
+      Object.assign(dot.style, {
+        width: '8px',
+        height: '8px',
+        borderRadius: '9999px',
+        background: item.color || '#C2703D',
+        flexShrink: '0',
+      });
+      const title = document.createElement('span');
+      title.style.fontWeight = '600';
+      const label = item.label || item.businessId;
+      if (item.firstAddress && item.lastAddress && item.targetDate && item.address) {
+        title.textContent = `${label} · ${fmtMonthDay(item.targetDate)} → ${item.address}`;
+      } else {
+        const addrSuffix = item.address ? ` · ${item.address}` : '';
+        const sheetSuffix = !sameSheet && item.sheet ? `（${item.sheet}）` : '';
+        title.textContent = `${label}${addrSuffix}${sheetSuffix}`;
+      }
+      row1.append(dot, title);
+
+      const permTag = permissionTagStyle(item.permission);
+      if (permTag) {
+        const pill = document.createElement('span');
+        pill.dataset.paPermissionStatus = item.permission.status;
+        pill.textContent = permTag.text;
+        Object.assign(pill.style, {
+          fontSize: '10px',
+          lineHeight: '1.3',
+          padding: '1px 6px',
           borderRadius: '9999px',
-          background: item.color || '#C2703D',
-          flexShrink: '0',
+          background: permTag.bg,
+          color: permTag.color,
+          border: `1px solid ${permTag.border}`,
+          whiteSpace: 'nowrap',
         });
-        const title = document.createElement('span');
-        title.style.fontWeight = '600';
-        const label = item.label || item.businessId;
-        if (item.firstAddress && item.lastAddress && item.targetDate && item.address) {
-          title.textContent = `${label} · ${fmtMonthDay(item.targetDate)} → ${item.address}`;
-        } else {
-          const sheetSuffix = !sameSheet && item.sheet ? `（${item.sheet}）` : '';
-          title.textContent = `${label}${sheetSuffix}`;
-        }
-        row1.append(dot, title);
-        chip.appendChild(row1);
-
-        if (item.firstAddress && item.lastAddress) {
-          const row2 = document.createElement('div');
-          Object.assign(row2.style, {
-            paddingLeft: '14px',
-            fontSize: '11px',
-            color: '#d6d3d1',
-          });
-          const sheetTag = !sameSheet && item.sheet ? ` · ${item.sheet}` : '';
-          row2.textContent = `${item.firstAddress} → ${item.lastAddress} · ${item.spacingText || '按日期表头定位'} · ${fmtMonthDay(item.firstDate)}–${fmtMonthDay(item.lastDate)}（${item.matchedDays}/${item.totalDaysInMonth} 天）${sheetTag}`;
-          chip.appendChild(row2);
-        }
-
-        const missingText = fmtMissingSummary(item.missingDates);
-        if (missingText) {
-          const row3 = document.createElement('div');
-          Object.assign(row3.style, {
-            paddingLeft: '14px',
-            fontSize: '11px',
-            color: '#fdba74',
-          });
-          row3.textContent = missingText;
-          chip.appendChild(row3);
-        }
-
-        chipPanel.appendChild(chip);
+        row1.appendChild(pill);
       }
-    } else {
-      chipPanel.style.display = 'none';
-    }
-  };
 
-  const scheduleHighlightRender = () => {
-    if (state.scrollTimer) return;
-    state.scrollTimer = setTimeout(() => {
-      state.scrollTimer = null;
-      renderHighlights();
-    }, 120);
+      chip.appendChild(row1);
+
+      if (item.firstAddress && item.lastAddress) {
+        const row2 = document.createElement('div');
+        Object.assign(row2.style, {
+          paddingLeft: '14px',
+          fontSize: '11px',
+          color: '#d6d3d1',
+        });
+        const sheetTag = !sameSheet && item.sheet ? ` · ${item.sheet}` : '';
+        row2.textContent = `${item.firstAddress} → ${item.lastAddress} · ${item.spacingText || '按日期表头定位'} · ${fmtMonthDay(item.firstDate)}–${fmtMonthDay(item.lastDate)}（${item.matchedDays}/${item.totalDaysInMonth} 天）${sheetTag}`;
+        chip.appendChild(row2);
+      }
+
+      const missingText = fmtMissingSummary(item.missingDates);
+      if (missingText) {
+        const row3 = document.createElement('div');
+        Object.assign(row3.style, {
+          paddingLeft: '14px',
+          fontSize: '11px',
+          color: '#fdba74',
+        });
+        row3.textContent = missingText;
+        chip.appendChild(row3);
+      }
+
+      chipPanel.appendChild(chip);
+    }
   };
 
   const onScroll = () => {
     state.scrollSeq += 1;
-    scheduleHighlightRender();
   };
 
   document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('pointerup', onPointerUp, true);
   document.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('scroll', onScroll, true);
-  window.addEventListener('resize', scheduleHighlightRender, false);
 
   state.applyBanner = applyBanner;
   state.setHighlights = (highlights, activeSheetName) => {
@@ -1153,9 +1053,7 @@ function installRecorderPage({ token, bannerState }) {
     document.removeEventListener('pointerup', onPointerUp, true);
     document.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('scroll', onScroll, true);
-    window.removeEventListener('resize', scheduleHighlightRender, false);
     banner.remove();
-    highlightLayer.remove();
     chipPanel.remove();
     if (window[GLOBAL_KEY] === state) {
       delete window[GLOBAL_KEY];
@@ -1320,6 +1218,7 @@ class PositionRecorder {
         sheetName: targetSheetName,
         timeoutMs: 3000,
         checkAlive: () => this.checkSessionGeneration(generation),
+        chunkTracker: this.browser?.sheetChunks,
       });
       return true;
     } catch {
@@ -1339,8 +1238,8 @@ class PositionRecorder {
       return {
         capturing: false,
         status: 'captured',
-        stepText: '录制完成，已在表格中高亮预览位置，请返回软件确认保存',
-        echoText: session.preview?.items?.length ? `已预览 ${session.preview.items.length} 项` : '',
+        stepText: '录制完成，请在右上角卡片或软件内确认保存',
+        echoText: session.preview?.items?.length ? `已核对 ${session.preview.items.length} 项` : '',
         showPrev: false,
         showSkip: false,
         cancelLabel: '关闭提示 (Esc)',
@@ -1540,12 +1439,19 @@ class PositionRecorder {
 
     await site.assertNoLogin(page);
 
-    let initialSnap = await gridSnapshot.readSheetSnapshot(page, config, { checkAlive });
+    let initialSnap = await gridSnapshot.readSheetSnapshot(page, config, {
+      checkAlive,
+      chunkTracker: this.browser?.sheetChunks,
+    });
     const currentMonthSheet = findCurrentMonthSheet(initialSnap.snapshot.sheetNames, referenceDate);
     if (currentMonthSheet && initialSnap.snapshot.sheetName !== currentMonthSheet) {
       const switched = await this.trySelectSheet(page, config, currentMonthSheet);
       if (switched) {
-        initialSnap = await gridSnapshot.readSheetSnapshot(page, config, { sheetName: currentMonthSheet, checkAlive });
+        initialSnap = await gridSnapshot.readSheetSnapshot(page, config, {
+          sheetName: currentMonthSheet,
+          checkAlive,
+          chunkTracker: this.browser?.sheetChunks,
+        });
       }
     }
 
@@ -1605,6 +1511,7 @@ class PositionRecorder {
       minRow: click.row,
       minCol: click.col,
       checkAlive: () => this.checkSessionGeneration(session.generation),
+      chunkTracker: this.browser?.sheetChunks,
     });
     const snapshot = snapResult.snapshot;
     session.activeSheetName = snapshot.sheetName;
@@ -2020,7 +1927,10 @@ class PositionRecorder {
     const checkAlive = () => this.checkSessionGeneration(generation);
 
     await site.assertNoLogin(page);
-    const activeSnapRes = await gridSnapshot.readSheetSnapshot(page, config, { checkAlive });
+    const activeSnapRes = await gridSnapshot.readSheetSnapshot(page, config, {
+      checkAlive,
+      chunkTracker: this.browser?.sheetChunks,
+    });
     const activeSnapshot = activeSnapRes.snapshot;
     const sheetNames = activeSnapshot.sheetNames || [activeSnapshot.sheetName];
 
@@ -2032,13 +1942,18 @@ class PositionRecorder {
     const snapshotsBySheet = new Map([[activeSnapshot.sheetName, activeSnapshot]]);
     const getSnapshotForSheet = async sheetName => {
       if (snapshotsBySheet.has(sheetName)) return snapshotsBySheet.get(sheetName);
-      const res = await gridSnapshot.readSheetSnapshot(page, config, { sheetName, checkAlive });
+      const res = await gridSnapshot.readSheetSnapshot(page, config, {
+        sheetName,
+        checkAlive,
+        chunkTracker: this.browser?.sheetChunks,
+      });
       snapshotsBySheet.set(sheetName, res.snapshot);
       return res.snapshot;
     };
 
     const resolvedItems = [];
     const highlights = [];
+    const locatedTargets = [];
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
@@ -2064,18 +1979,11 @@ class PositionRecorder {
           });
           continue;
         }
-        const rangeCells = [];
         const matchedEntries = [];
         for (const iso of allMonthDates) {
           const dayLoc = locateFixedPosition(pos, iso, sheetNames);
           if (!dayLoc.ok || dayLoc.sheet !== fixedLoc.sheet || dayLoc.row < 0 || dayLoc.col < 0) continue;
           matchedEntries.push({ date: iso, row: dayLoc.row, col: dayLoc.col, address: dayLoc.address });
-          rangeCells.push({
-            row: dayLoc.row,
-            col: dayLoc.col,
-            endRow: dayLoc.row,
-            endCol: dayLoc.col,
-          });
         }
         const rangeSummary = summarizeRange(
           matchedEntries.length ? matchedEntries : [{ date: targetDate, row: fixedLoc.row, col: fixedLoc.col, address: fixedLoc.address }],
@@ -2098,6 +2006,13 @@ class PositionRecorder {
           missingDates: rangeSummary.missingDates,
           crossMonthVerified,
         });
+        locatedTargets.push({
+          itemIndex: resolvedItems.length - 1,
+          highlightIndex: highlights.length,
+          sheetName: fixedLoc.sheet,
+          address: fixedLoc.address,
+          label,
+        });
         highlights.push({
           businessId,
           label,
@@ -2117,7 +2032,6 @@ class PositionRecorder {
           lastAddress: rangeSummary.lastAddress,
           spacingText: rangeSummary.spacingText,
           missingDates: rangeSummary.missingDates,
-          rangeCells: rangeCells.length ? rangeCells : [{ row: fixedLoc.row, col: fixedLoc.col, endRow: fixedLoc.row, endCol: fixedLoc.col }],
         });
         continue;
       }
@@ -2144,6 +2058,9 @@ class PositionRecorder {
       try {
         targetSnapshot = await getSnapshotForSheet(sheetCheck.sheetName);
       } catch (error) {
+        if (error?.code === 'SnapshotIncomplete') {
+          throw error;
+        }
         resolvedItems.push({
           businessId,
           error: { code: error.code || 'SheetMissing', message: error.message },
@@ -2160,19 +2077,11 @@ class PositionRecorder {
         continue;
       }
 
-      const rangeCells = [];
       const matchedEntries = [];
       for (const iso of allMonthDates) {
         const dayLoc = positionEngine.locate(targetSnapshot, id, iso);
         if (!dayLoc.ok) continue;
-        const dayEff = gridSnapshot.effectiveCell(targetSnapshot, dayLoc.row, dayLoc.col);
         matchedEntries.push({ date: iso, row: dayLoc.row, col: dayLoc.col, address: dayLoc.address });
-        rangeCells.push({
-          row: dayLoc.row,
-          col: dayLoc.col,
-          endRow: dayEff.merge ? dayEff.merge.endRow : dayLoc.row,
-          endCol: dayEff.merge ? dayEff.merge.endCol : dayLoc.col,
-        });
       }
       const rangeSummary = summarizeRange(
         matchedEntries.length ? matchedEntries : [{ date: targetDate, row: located.row, col: located.col, address: located.address }],
@@ -2196,6 +2105,13 @@ class PositionRecorder {
         missingDates: rangeSummary.missingDates,
         crossMonthVerified,
       });
+      locatedTargets.push({
+        itemIndex: resolvedItems.length - 1,
+        highlightIndex: highlights.length,
+        sheetName: located.sheet,
+        address: located.address,
+        label,
+      });
       highlights.push({
         businessId,
         label,
@@ -2215,13 +2131,54 @@ class PositionRecorder {
         lastAddress: rangeSummary.lastAddress,
         spacingText: rangeSummary.spacingText,
         missingDates: rangeSummary.missingDates,
-        rangeCells: rangeCells.length ? rangeCells : [{
-          row: located.row,
-          col: located.col,
-          endRow: eff.merge ? eff.merge.endRow : located.row,
-          endCol: eff.merge ? eff.merge.endCol : located.col,
-        }],
       });
+    }
+
+    if (locatedTargets.length > 0) {
+      if (typeof this.browser?.permissions?.inspect === 'function') {
+        const permissionTargets = locatedTargets.map(target => ({
+          sheetName: target.sheetName,
+          address: target.address,
+          label: target.label,
+        }));
+        try {
+          const authSnapshot = this.browser.authentication?.snapshot?.() || { authentication: 'unknown' };
+          const inspectResult = await this.browser.permissions.inspect(
+            { ...config, permissionTargets },
+            page,
+            authSnapshot
+          );
+          const inspectedTargets = Array.isArray(inspectResult?.permissionCheck?.targets)
+            ? inspectResult.permissionCheck.targets
+            : [];
+          for (let idx = 0; idx < locatedTargets.length; idx++) {
+            const target = locatedTargets[idx];
+            const perm = mapTargetPermission(inspectResult, inspectedTargets[idx]);
+            resolvedItems[target.itemIndex].permission = perm;
+            if (highlights[target.highlightIndex]) highlights[target.highlightIndex].permission = perm;
+          }
+        } catch {
+          for (const target of locatedTargets) {
+            const perm = {
+              status: 'unknown',
+              reason: 'permission-check-failed',
+              message: UNKNOWN_PERMISSION_MESSAGE,
+            };
+            resolvedItems[target.itemIndex].permission = perm;
+            if (highlights[target.highlightIndex]) highlights[target.highlightIndex].permission = perm;
+          }
+        }
+      } else {
+        for (const target of locatedTargets) {
+          const perm = {
+            status: 'unknown',
+            reason: 'permission-unavailable',
+            message: UNKNOWN_PERMISSION_MESSAGE,
+          };
+          resolvedItems[target.itemIndex].permission = perm;
+          if (highlights[target.highlightIndex]) highlights[target.highlightIndex].permission = perm;
+        }
+      }
     }
 
     const locatedSheets = [...new Set(resolvedItems.filter(r => r.sheet).map(r => r.sheet))];
@@ -2238,12 +2195,12 @@ class PositionRecorder {
         bannerState: {
           capturing: false,
           standalonePreview: true,
-          stepText: '已高亮预览各业务的填写位置（只读）',
+          stepText: '已核对各业务的填写范围与写权限（只读）',
           echoText: '',
           status: 'waiting',
           showPrev: false,
           showSkip: false,
-          cancelLabel: '关闭高亮 (Esc)',
+          cancelLabel: '关闭提示 (Esc)',
         },
       });
       await frame.evaluate(renderHighlightsPage, {
@@ -2292,6 +2249,7 @@ module.exports = {
   inferFixedPosition,
   locateFixedPosition,
   choosePreviewDate,
+  mapTargetPermission,
   installRecorderPage,
   updateRecorderPage,
   readRecorderPageState,

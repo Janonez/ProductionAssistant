@@ -76,6 +76,28 @@ public sealed record GroupSubmissionCellIdentity(
     string[] CrossLabels,
     string[] PathLabels,
     GroupSubmissionIdentityEvidence Evidence);
+public sealed record GroupSubmissionPositionPermission(
+    string Status,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Message = null);
+public sealed record GroupSubmissionPositionError(
+    string Code,
+    string Message);
+public sealed record GroupSubmissionPositionVerification(
+    string Status,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sheet = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FirstDate = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastDate = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FirstAddress = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastAddress = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SpacingText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MatchedDays = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalDaysInMonth = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? MissingDates = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CrossMonthVerified = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GroupSubmissionPositionPermission? Permission = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GroupSubmissionPositionError? Error = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CheckedAt = null);
 public sealed record GroupSubmissionPosition(
     string Status,
     string? Mode = null,
@@ -87,7 +109,8 @@ public sealed record GroupSubmissionPosition(
     string? Direction = null,
     int? Step = null,
     GroupSubmissionPositionSample[]? Preview = null,
-    string? Range = null);
+    string? Range = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GroupSubmissionPositionVerification? Verification = null);
 public sealed record GroupSubmissionPositionUpdate(string Id, GroupSubmissionPosition Position);
 public sealed record GroupSubmissionBusiness(
     string Id,
@@ -627,7 +650,7 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
         if (normalized is null)
             return new("invalid");
         if (document is null || item.DocumentId != document.Id || item.DocumentRevision != document.Revision)
-            return normalized with { Status = "invalid" };
+            return normalized with { Status = "invalid", Verification = null };
         return normalized;
     }
 
@@ -683,6 +706,7 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
     private static GroupSubmissionPosition? NormalizeConfiguredPosition(GroupSubmissionPosition? position)
     {
         if (position is not { Status: "configured" }) return null;
+        if (!TryNormalizeVerification(position.Verification, out var verification)) return null;
 
         if (position.Mode == "identity")
         {
@@ -724,7 +748,7 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
                 ? FormatIdentitySummary(cleanPath, cleanCross)
                 : position.Summary.Trim();
 
-            return new("configured", Mode: "identity", Identity: cleanIdentity, Summary: summary);
+            return new("configured", Mode: "identity", Identity: cleanIdentity, Summary: summary, Verification: verification);
         }
 
         if (position.Mode == "fixed")
@@ -767,10 +791,141 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
                 Direction: position.Direction,
                 Step: step,
                 Preview: preview,
-                Range: position.Range);
+                Range: position.Range,
+                Verification: verification);
         }
 
         return null;
+    }
+
+    private static bool TryNormalizeVerification(
+        GroupSubmissionPositionVerification? raw,
+        out GroupSubmissionPositionVerification? normalized)
+    {
+        normalized = null;
+        if (raw is null) return true;
+
+        string? checkedAt = null;
+        if (!string.IsNullOrWhiteSpace(raw.CheckedAt))
+        {
+            var trimmedCheckedAt = raw.CheckedAt.Trim();
+            if (trimmedCheckedAt.Length > 64 ||
+                !DateTimeOffset.TryParse(trimmedCheckedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
+                return false;
+            checkedAt = trimmedCheckedAt;
+        }
+
+        string? sheet = null;
+        if (!string.IsNullOrWhiteSpace(raw.Sheet))
+        {
+            sheet = raw.Sheet.Trim();
+            if (sheet.Length > 256) return false;
+        }
+
+        if (raw.Status == "error")
+        {
+            if (raw.Error is null ||
+                string.IsNullOrWhiteSpace(raw.Error.Code) ||
+                string.IsNullOrWhiteSpace(raw.Error.Message))
+                return false;
+            var code = raw.Error.Code.Trim();
+            var message = raw.Error.Message.Trim();
+            if (code.Length > 128 || message.Length > 512) return false;
+            normalized = new("error", Sheet: sheet, Error: new(code, message), CheckedAt: checkedAt);
+            return true;
+        }
+
+        if (raw.Status != "ok" || raw.Error is not null)
+            return false;
+
+        if (!TryNormalizeIsoDate(raw.FirstDate, out var firstDate) ||
+            !TryNormalizeIsoDate(raw.LastDate, out var lastDate) ||
+            !TryNormalizeCellAddress(raw.FirstAddress, out var firstAddress) ||
+            !TryNormalizeCellAddress(raw.LastAddress, out var lastAddress))
+            return false;
+
+        string? spacingText = null;
+        if (!string.IsNullOrWhiteSpace(raw.SpacingText))
+        {
+            spacingText = raw.SpacingText.Trim();
+            if (spacingText.Length > 128) return false;
+        }
+
+        if (raw.MatchedDays is < 0 or > 366) return false;
+        if (raw.TotalDaysInMonth is < 1 or > 31) return false;
+        if (raw.MatchedDays is { } matched && raw.TotalDaysInMonth is { } total && matched > total) return false;
+
+        string[]? missingDates = null;
+        if (raw.MissingDates is not null)
+        {
+            if (raw.MissingDates.Length > 31) return false;
+            var list = new string[raw.MissingDates.Length];
+            for (var i = 0; i < raw.MissingDates.Length; i++)
+            {
+                if (!TryNormalizeIsoDate(raw.MissingDates[i], out var cleanDate) || cleanDate is null)
+                    return false;
+                list[i] = cleanDate;
+            }
+            missingDates = list;
+        }
+
+        GroupSubmissionPositionPermission? permission = null;
+        if (raw.Permission is not null)
+        {
+            if (raw.Permission.Status is not ("writable" or "protected" or "readonly" or "unknown"))
+                return false;
+            string? reason = null;
+            if (!string.IsNullOrWhiteSpace(raw.Permission.Reason))
+            {
+                reason = raw.Permission.Reason.Trim();
+                if (reason.Length > 128) return false;
+            }
+            string? permMessage = null;
+            if (!string.IsNullOrWhiteSpace(raw.Permission.Message))
+            {
+                permMessage = raw.Permission.Message.Trim();
+                if (permMessage.Length > 512) return false;
+            }
+            permission = new(raw.Permission.Status, reason, permMessage);
+        }
+
+        normalized = new(
+            Status: "ok",
+            Sheet: sheet,
+            FirstDate: firstDate,
+            LastDate: lastDate,
+            FirstAddress: firstAddress,
+            LastAddress: lastAddress,
+            SpacingText: spacingText,
+            MatchedDays: raw.MatchedDays,
+            TotalDaysInMonth: raw.TotalDaysInMonth,
+            MissingDates: missingDates,
+            CrossMonthVerified: raw.CrossMonthVerified,
+            Permission: permission,
+            Error: null,
+            CheckedAt: checkedAt);
+        return true;
+    }
+
+    private static bool TryNormalizeIsoDate(string? raw, out string? normalized)
+    {
+        normalized = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        var trimmed = raw.Trim();
+        if (!DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            return false;
+        normalized = trimmed;
+        return true;
+    }
+
+    private static bool TryNormalizeCellAddress(string? raw, out string? normalized)
+    {
+        normalized = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        var upper = raw.Trim().ToUpperInvariant();
+        if (ParseCell(upper) is null) return false;
+        normalized = upper;
+        return true;
     }
 
     private static string FormatIdentitySummary(string[] pathLabels, string[] crossLabels)

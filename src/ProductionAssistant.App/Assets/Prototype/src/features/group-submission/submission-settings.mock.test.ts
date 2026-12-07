@@ -69,8 +69,8 @@ it('formats human-readable names, summaries and preview explanations', () => {
   expect(positionSummaryText(createFixedFixture())).toContain('按固定间隔定位')
   expect(positionSummaryText({ status: 'unconfigured' })).toBe('待录制位置')
   expect(positionSummaryText({ status: 'invalid' })).toBe('位置已失效，请重新录制')
-  expect(previewBannerText({ date: '2027-01-01', dateReason: 'next-month', sheet: '日报（27年1月）', items: [] })).toContain('高亮下月填报范围')
-  expect(previewBannerText({ date: '2026-12-02', dateReason: 'nearest-available', sheet: '日报（26年12月）', items: [] })).toContain('最近可用月份的填报范围')
+  expect(previewBannerText({ date: '2027-01-01', dateReason: 'next-month', sheet: '日报（27年1月）', items: [] })).toContain('核对下月填写范围与写权限')
+  expect(previewBannerText({ date: '2026-12-02', dateReason: 'nearest-available', sheet: '日报（26年12月）', items: [] })).toContain('最近可用月份的填写范围与写权限')
   expect(formatMonthDay('2026-12-01')).toBe('12月1日')
   expect(formatMatchedDaysText({
     matchedDays: 31,

@@ -66,8 +66,59 @@ async function permissionChecks() {
   context.emit('request',secondRequest);context.emit('response',{request:()=>secondRequest,status:()=>200,json:async()=>body});await Promise.all([...detector.pending]);
   result=await detector.inspect({documentUrl:url,permissionTargets:[target('A8')],timeout:1},page,auth);assert.equal(result.permissionCheck.targets[0].eligibility,'unknown','document observations are isolated');
   fixture=realm({initializing:true});result=await detector.inspect({documentUrl:url,permissionTargets:[target('A25')],timeout:.01},page,auth);assert.equal(result.permissionCheck.targets[0].eligibility,'unknown');
+
+  // Frame-guard integration: current() skips detached/transient frames and resolves inner sheet frame cleanly.
+  fixture=realm({ranges:[]},()=>now);
+  const outerFrame={url:()=>url,isDetached:()=>false,evaluate:async()=>({sheet:false,denied:false})};
+  const detachedFrame={url:()=>url,isDetached:()=>true,evaluate:async()=>{throw Error('should not evaluate detached frame');}};
+  const staleTransientFrame={url:()=>url,isDetached:()=>false,evaluate:async()=>{throw Error('frame.evaluate: Frame has been detached.');}};
+  const liveSheetFrame={url:()=>url,isDetached:()=>false,evaluate:async(fn,arg)=>vm.runInContext('('+fn.toString()+')('+JSON.stringify(arg)+')',fixture.context)};
+  const multiFramePage={url:()=>url,isClosed:()=>false,frames:()=>[outerFrame,detachedFrame,liveSheetFrame]};
+  browser.page=multiFramePage;
+  result=await detector.inspect({documentUrl:url,permissionTargets:[target('A25')],timeout:1},multiFramePage,auth);
+  assert.equal(result.permissionCheck.targets[0].eligibility,'eligible','outer wrapper + live inner frame resolves cleanly');
+  assert.equal(await detector.current(result.permissionCheck,multiFramePage,{documentUrl:url}),true,'current() skips detached frame and resolves live inner frame');
+  const transientCurrentPage={url:()=>url,isClosed:()=>false,frames:()=>[staleTransientFrame,liveSheetFrame]};
+  assert.equal(await detector.current(result.permissionCheck,transientCurrentPage,{documentUrl:url}),true,'current() tolerates transient error on stale sibling frame');
+
+  // inspect() recovers when frame detaches/destroys context mid-discovery or during re-verification.
+  let verifyAttempts=0;
+  const recoveringFrame={
+    url:()=>url,isDetached:()=>false,
+    evaluate:async(fn,arg)=>{
+      verifyAttempts++;
+      if(verifyAttempts===1)throw Error('frame.evaluate: Execution context was destroyed, most likely because of a navigation.');
+      return vm.runInContext('('+fn.toString()+')('+JSON.stringify(arg)+')',fixture.context);
+    },
+  };
+  const recoveringPage={url:()=>url,isClosed:()=>false,frames:()=>[detachedFrame,recoveringFrame]};
+  browser.page=recoveringPage;
+  result=await detector.inspect({documentUrl:url,permissionTargets:[target('A25')],timeout:1},recoveringPage,auth);
+  assert.equal(result.permissionCheck.targets[0].eligibility,'eligible','recovers from transient frame error during discovery');
+
+  let secondEvalThrows=false;
+  const flakyInitialFrame={
+    url:()=>url,isDetached:()=>false,
+    evaluate:async(fn,arg)=>{
+      if(secondEvalThrows)throw Error('Protocol error (Runtime.callFunctionOn): Cannot find context with specified id');
+      secondEvalThrows=true;
+      return vm.runInContext('('+fn.toString()+')('+JSON.stringify(arg)+')',fixture.context);
+    },
+  };
+  let useLiveFallback=false;
+  const reverifyRecoverPage={
+    url:()=>url,isClosed:()=>false,
+    frames:()=>{
+      if(!useLiveFallback){useLiveFallback=true;return [flakyInitialFrame];}
+      return [flakyInitialFrame,liveSheetFrame];
+    },
+  };
+  browser.page=reverifyRecoverPage;
+  result=await detector.inspect({documentUrl:url,permissionTargets:[target('A25')],timeout:1},reverifyRecoverPage,auth);
+  assert.equal(result.permissionCheck.targets[0].eligibility,'eligible','recovers via live document frame when second verify evaluate detaches');
+
   detector.dispose();assert.equal(context.listenerCount('request'),0);
-  console.log('PASS permissions unit/Mock: strict fields, initialization/zero ranges, native model shapes, overlap, unvalidated=2, scoped natural responses, expiry/events/navigation/user changes, errors and bounded timeout');
+  console.log('PASS permissions unit/Mock: strict fields, initialization/zero ranges, native model shapes, overlap, unvalidated=2, scoped natural responses, expiry/events/navigation/user changes, frame-guard recovery, errors and bounded timeout');
 }
 if(require.main===module)permissionChecks().catch(error=>{console.error(error);process.exitCode=1;});
 module.exports={permissionChecks};

@@ -2,6 +2,8 @@
 
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+const { TencentDocsBrowser } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
 const {
   readGridPage,
   readSheetSnapshot,
@@ -311,7 +313,291 @@ async function runChecks() {
   assert.notEqual(anon.cells[1][2], '128.50');
   assert.match(anon.cells[1][2], /^\d{3}\.\d{2}$/, 'decimal precision and digit magnitude are preserved');
 
-  console.log('PASS grid-snapshot checks: formatted/rich/formula text, merges, hidden & filter-hidden rows/cols, custom-view bypass, pivot flag, readiness/error codes, selection invariance, and fixture anonymizer');
+  // 6. Deterministic missing-block ledger + active read-only trigger + SnapshotIncomplete guardrail
+  const chunkBrowser = new TencentDocsBrowser('unused-profile', { headless: true });
+  const fakeContext = new EventEmitter();
+  chunkBrowser.context = fakeContext;
+  const fakeAdoptedPage = Object.assign(new EventEmitter(), {
+    url: () => url,
+    isClosed: () => false,
+    mainFrame: () => fakeAdoptedPage,
+  });
+  chunkBrowser.adoptPage(fakeAdoptedPage);
+  assert.ok(chunkBrowser.sheetChunks, 'adoptPage attaches sheetChunks tracker');
+
+  const makeChunkReq = reqUrl => ({
+    url: () => reqUrl,
+    postData: () => null,
+    frame: () => ({ page: () => fakeAdoptedPage }),
+  });
+  const emitChunkFinished = (req, status = 200) => {
+    fakeContext.emit('request', req);
+    fakeContext.emit('response', { request: () => req, status: () => status });
+    fakeContext.emit('requestfinished', req);
+  };
+
+  const buildBlockSheet = ({ sheetId, sheetName, totalRows = 40, totalCols, blockCount, loadedCols, lastRow = 30, merges = [], cells = {} }) => {
+    const visibleCells = {};
+    for (const [k, v] of Object.entries(cells)) {
+      const col = Number(k.split(',')[1]);
+      if (col < loadedCols) visibleCells[k] = v;
+    }
+    const visibleMerges = merges.filter(m => m.endColIndex < loadedCols);
+    return {
+      getSheetId: () => sheetId,
+      getSheetName: () => sheetName,
+      getIsInitialized: () => true,
+      getDisplayHidden: () => false,
+      getRowCount: () => totalRows,
+      getColCount: () => totalCols,
+      getColWidthWithDefault: () => 80,
+      getRowHeightWithDefault: () => 24,
+      cellDataGrid: {
+        blockWidth: 32,
+        blockHeight: 64,
+        getBlockCount: () => blockCount,
+        getLastRow: () => lastRow,
+        getLastCol: () => Math.max(0, loadedCols - 1),
+      },
+      mergeManager: { mergeList: visibleMerges },
+      isRowHidden: () => false,
+      isRowHiddenByUser: () => false,
+      isRowHiddenByFilter: () => false,
+      isColHidden: () => false,
+      isColHiddenByUser: () => false,
+      getCellDataAtPosition: (r, c) => {
+        const val = visibleCells[`${r},${c}`];
+        return val === undefined ? null : { getValue: () => val, getFormattedValue: () => ({ value: val }) };
+      },
+    };
+  };
+
+  const createBlockEvalHarness = ({ sheetsRef, onScrollByPixel }) => {
+    const scrollState = { colOffset: 0, rowOffset: 54 };
+    const scrollCalls = [];
+    const activeCell = { rowIndex: 8, colIndex: 5 };
+    const activeSelection = { sheetId: 'sheet-a', startRowIndex: 8, endRowIndex: 8, startColIndex: 5, endColIndex: 5 };
+    const evaluate = async (fn, arg) => {
+      const sheets = sheetsRef();
+      const prevWin = globalThis.window;
+      const prevDoc = globalThis.document;
+      globalThis.document = { querySelectorAll: () => [] };
+      globalThis.window = {
+        clientVars: { dataIniting: false },
+        SpreadsheetApp: {
+          view: {
+            getActiveCell: () => activeCell,
+            getSelectionRanges: () => [activeSelection],
+            canvas: {
+              areaData: {
+                col: { flow: { get offsetSize() { return scrollState.colOffset; } } },
+                row: { flow: { get offsetSize() { return scrollState.rowOffset; } } },
+              },
+              scrollApi: {
+                scrollByPixel: payload => {
+                  scrollCalls.push({ ...payload });
+                  if (Number.isFinite(payload?.diffX)) scrollState.colOffset += payload.diffX;
+                  if (Number.isFinite(payload?.diffY)) scrollState.rowOffset += payload.diffY;
+                  onScrollByPixel?.(scrollState, payload);
+                },
+              },
+            },
+          },
+          workbook: {
+            activeSheet: sheets[0],
+            worksheetManager: {
+              getDisplayedSheetList: () => sheets,
+              getSheetBySheetId: id => sheets.find(s => s.getSheetId() === id) || null,
+              getSheetBySheetName: name => sheets.find(s => s.getSheetName() === name) || null,
+            },
+            workbookRangeManager: { getWorkbookRangeBySheetId: () => [] },
+          },
+        },
+      };
+      try {
+        return JSON.parse(JSON.stringify(fn(arg)));
+      } finally {
+        globalThis.window = prevWin;
+        globalThis.document = prevDoc;
+      }
+    };
+    return { evaluate, scrollState, scrollCalls, activeCell };
+  };
+
+  // Scenario 6a: Lazy block 2 (64..95, BM-BO) only arrives after active read-only scroll trigger -> returns full 67 cols & restores scroll
+  const sheetACells = {
+    '1,5': '2026年12月1日',
+    '1,31': '2026年12月27日',
+    '1,37': '2026年12月31日',
+    '2,0': '下料',
+    '24,65': '型材',
+    '24,66': '板材',
+  };
+  let sheetAState = { sheetId: 'sheet-a', sheetName: '表A', totalRows: 40, totalCols: 67, blockCount: 7, loadedCols: 64, cells: sheetACells };
+  let activeSheetsA = [buildBlockSheet(sheetAState)];
+  let block2Triggered = false;
+  const harnessA = createBlockEvalHarness({
+    sheetsRef: () => activeSheetsA,
+    onScrollByPixel: state => {
+      if (!block2Triggered && state.colOffset >= 32 * 80) {
+        block2Triggered = true;
+        const req2 = makeChunkReq('https://docs.qq.com/dop-api/get/sheet?subId=sheet-a&block_start_row=0&block_end_row=255&block_start_col=64&block_end_col=95');
+        fakeContext.emit('request', req2);
+        setTimeout(() => {
+          sheetAState = { ...sheetAState, blockCount: 9, loadedCols: 67 };
+          activeSheetsA = [buildBlockSheet(sheetAState)];
+          fakeContext.emit('response', { request: () => req2, status: () => 200 });
+          fakeContext.emit('requestfinished', req2);
+        }, 40);
+      }
+    },
+  });
+  const chunkPageA = {
+    url: () => url,
+    isClosed: () => false,
+    frames: () => [{ url: () => url, evaluate: harnessA.evaluate }],
+  };
+
+  emitChunkFinished(makeChunkReq('https://docs.qq.com/dop-api/opendoc?tab=sheet-a&block_start_row=0&block_end_row=255&block_start_col=0&block_end_col=31'));
+  emitChunkFinished(makeChunkReq('https://docs.qq.com/dop-api/get/sheet?subId=sheet-a&block_start_row=0&block_end_row=255&block_start_col=32&block_end_col=63'));
+
+  const fullChunkRes = await readSheetSnapshot(chunkPageA, { documentUrl: url, timeout: 5 }, {
+    chunkTracker: chunkBrowser.sheetChunks,
+    triggerIntervalMs: 30,
+    maxTriggerAttempts: 3,
+    postFinishFlushMs: 0,
+  });
+  assert.equal(block2Triggered, true, 'must actively trigger read-only scroll for missing block 2 (BM-BO)');
+  assert.ok(harnessA.scrollCalls.length >= 2, 'must scroll to target block and restore original scroll');
+  assert.deepEqual(harnessA.scrollState, { colOffset: 0, rowOffset: 54 }, 'viewport scroll must be restored exactly');
+  assert.deepEqual(fullChunkRes.selection.activeCell, { row: 8, col: 5 }, 'selection must remain unchanged');
+  assert.equal(fullChunkRes.snapshot.colCount, 67, 'must return all 67 columns after active trigger');
+  assert.equal(fullChunkRes.snapshot.cells[24][66], '板材');
+
+  // Scenario 6b: Persistent missing block 2 (64..66, BM-BO) -> hard error SnapshotIncomplete, never returns 64-col partial snapshot
+  chunkBrowser.sheetChunks.reset();
+  const stuckSheet = buildBlockSheet({
+    sheetId: 'sheet-stuck',
+    sheetName: '缺块表',
+    totalRows: 40,
+    totalCols: 67,
+    blockCount: 7,
+    loadedCols: 64,
+    cells: sheetACells,
+  });
+  const harnessStuck = createBlockEvalHarness({
+    sheetsRef: () => [stuckSheet],
+    onScrollByPixel: state => {
+      if (state.colOffset >= 32 * 80) {
+        const failedReq = makeChunkReq('https://docs.qq.com/dop-api/get/sheet?subId=sheet-stuck&block_start_row=0&block_end_row=255&block_start_col=64&block_end_col=95');
+        fakeContext.emit('request', failedReq);
+        fakeContext.emit('requestfailed', failedReq);
+      }
+    },
+  });
+  const stuckPage = {
+    url: () => url,
+    isClosed: () => false,
+    frames: () => [{ url: () => url, evaluate: harnessStuck.evaluate }],
+  };
+  emitChunkFinished(makeChunkReq('https://docs.qq.com/dop-api/opendoc?tab=sheet-stuck&block_start_row=0&block_end_row=255&block_start_col=0&block_end_col=31'));
+  emitChunkFinished(makeChunkReq('https://docs.qq.com/dop-api/get/sheet?subId=sheet-stuck&block_start_row=0&block_end_row=255&block_start_col=32&block_end_col=63'));
+
+  await assert.rejects(
+    () => readSheetSnapshot(stuckPage, { documentUrl: url, timeout: 3 }, {
+      chunkTracker: chunkBrowser.sheetChunks,
+      triggerIntervalMs: 25,
+      maxTriggerAttempts: 2,
+      postTriggerGraceMs: 40,
+      timeoutMs: 1500,
+    }),
+    err => {
+      assert.equal(err.code, 'SnapshotIncomplete');
+      assert.match(err.message, /BM–BO/, 'error message must clearly name missing columns BM–BO');
+      assert.ok(Array.isArray(err.missingBlocks) && err.missingBlocks.some(b => b.blockCol === 2 && b.startCol === 64 && b.endCol === 66));
+      return true;
+    }
+  );
+  assert.deepEqual(harnessStuck.scrollState, { colOffset: 0, rowOffset: 54 }, 'scroll must still be restored in finally on SnapshotIncomplete');
+
+  // Scenario 6c-1: Empty trailing blocks (206x67 with empty rows 192..205, blockCount=9) -> completes without false SnapshotIncomplete
+  chunkBrowser.sheetChunks.reset();
+  const emptyTrailingSheet = buildBlockSheet({
+    sheetId: 'sheet-206',
+    sheetName: '含空尾块表',
+    totalRows: 206,
+    totalCols: 67,
+    blockCount: 9,
+    lastRow: 170,
+    loadedCols: 67,
+    cells: { '1,5': '2026年12月1日', '170,66': '尾格' },
+  });
+  const harness206 = createBlockEvalHarness({ sheetsRef: () => [emptyTrailingSheet] });
+  const page206 = {
+    url: () => url,
+    isClosed: () => false,
+    frames: () => [{ url: () => url, evaluate: harness206.evaluate }],
+  };
+  emitChunkFinished(makeChunkReq('https://docs.qq.com/dop-api/opendoc?tab=sheet-206&block_start_row=0&block_end_row=255&block_start_col=0&block_end_col=31'));
+  emitChunkFinished(makeChunkReq('https://docs.qq.com/dop-api/get/sheet?subId=sheet-206&block_start_row=0&block_end_row=255&block_start_col=32&block_end_col=63'));
+  emitChunkFinished(makeChunkReq('https://docs.qq.com/dop-api/get/sheet?subId=sheet-206&block_start_row=0&block_end_row=255&block_start_col=64&block_end_col=95'));
+
+  const res206 = await readSheetSnapshot(page206, { documentUrl: url, timeout: 3 }, {
+    chunkTracker: chunkBrowser.sheetChunks,
+    postFinishFlushMs: 0,
+  });
+  assert.equal(res206.snapshot.colCount, 67);
+  assert.equal(res206.snapshot.rowCount, 171);
+  assert.equal(harness206.scrollCalls.length, 0, 'complete 206x67 sheet with empty trailing row blocks must not trigger scroll');
+
+  // Scenario 6c-2: Cross-sheet isolation + requestfinished gate (Sheet A's blocks never satisfy Sheet B; response alone does not release)
+  let sheetBState = {
+    sheetId: 'sheet-b',
+    sheetName: '表B',
+    totalRows: 40,
+    totalCols: 67,
+    blockCount: 4,
+    loadedCols: 32,
+    cells: { '1,5': '2027年1月1日', '24,66': '板材' },
+  };
+  let activeSheetsB = [buildBlockSheet(sheetBState)];
+  const harnessB = createBlockEvalHarness({ sheetsRef: () => activeSheetsB });
+  const pageB = {
+    url: () => url,
+    isClosed: () => false,
+    frames: () => [{ url: () => url, evaluate: harnessB.evaluate }],
+  };
+  emitChunkFinished(makeChunkReq('https://docs.qq.com/dop-api/opendoc?tab=sheet-b&block_start_row=0&block_end_row=255&block_start_col=0&block_end_col=31'));
+  const reqB1 = makeChunkReq('https://docs.qq.com/dop-api/get/sheet?subId=sheet-b&block_start_row=0&block_end_row=255&block_start_col=32&block_end_col=66');
+  fakeContext.emit('request', reqB1);
+  // Emit response headers ONLY (body not finished yet) -> must NOT mark covered or release!
+  fakeContext.emit('response', { request: () => reqB1, status: () => 200 });
+  assert.equal(chunkBrowser.sheetChunks.snapshot('sheet-b').sheetInFlightCount, 1, 'in-flight must remain active until requestfinished');
+  assert.equal(chunkBrowser.sheetChunks.snapshot('sheet-b').coveredRects.length, 1, 'response headers alone must not commit chunk coverage');
+
+  let sheetBResolved = false;
+  const sheetBPromise = readSheetSnapshot(pageB, { documentUrl: url, timeout: 5 }, {
+    sheetName: '表B',
+    chunkTracker: chunkBrowser.sheetChunks,
+    postFinishFlushMs: 0,
+  }).then(r => {
+    sheetBResolved = true;
+    return r;
+  });
+
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(sheetBResolved, false, 'Sheet A finished blocks and Sheet B headers-only response must NOT release Sheet B');
+
+  sheetBState = { ...sheetBState, blockCount: 9, loadedCols: 67 };
+  activeSheetsB = [buildBlockSheet(sheetBState)];
+  fakeContext.emit('requestfinished', reqB1);
+
+  const sheetBRes = await sheetBPromise;
+  assert.equal(sheetBRes.snapshot.colCount, 67, 'Sheet B must complete with all 67 cols after requestfinished');
+  assert.equal(sheetBRes.snapshot.cells[24][66], '板材');
+
+  chunkBrowser.unwatchPage?.();
+  console.log('PASS grid-snapshot checks: formatted/rich/formula text, merges, hidden & filter-hidden rows/cols, custom-view bypass, pivot flag, readiness/error codes, selection invariance, deterministic missing-block active trigger & SnapshotIncomplete guardrail, and fixture anonymizer');
 }
 
 if (require.main === module) {

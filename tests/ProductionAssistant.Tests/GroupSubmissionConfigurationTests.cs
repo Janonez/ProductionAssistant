@@ -179,7 +179,7 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         {
             revision = 0,
             documentRevision = Document.Revision,
-            businesses = new[]
+            businesses = new object[]
             {
                 new GroupSubmissionBusiness("b1", "下料量", Source, new("unconfigured")),
                 new GroupSubmissionBusiness("b2", "焊接量", SecondSource, new("unconfigured")),
@@ -195,7 +195,7 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         {
             revision = 1,
             documentRevision = Document.Revision,
-            businesses = new[]
+            businesses = new object[]
             {
                 new GroupSubmissionBusiness("b3", "合法业务", Source, new("unconfigured")),
                 new GroupSubmissionBusiness("b4", "下料量", SecondSource, new("unconfigured")),
@@ -238,6 +238,155 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
     }
 
     [Fact]
+    public void Persists_position_verification_supports_legacy_missing_verification_and_rejects_invalid_fields()
+    {
+        Directory.CreateDirectory(_directory);
+        var legacyJson = JsonSerializer.Serialize(new
+        {
+            revision = 1,
+            rules = GroupSubmissionRules.Defaults(),
+            businesses = new object[]
+            {
+                new
+                {
+                    id = "b1",
+                    name = "下料量",
+                    dataSource = Source,
+                    documentId = Document.Id,
+                    documentRevision = Document.Revision,
+                    position = new
+                    {
+                        status = "configured",
+                        mode = "identity",
+                        summary = "下料 · 滨海公司 · 吨",
+                        identity = IdentityPosition().Identity,
+                    }
+                },
+                new
+                {
+                    id = "b2",
+                    name = "焊接量",
+                    dataSource = SecondSource,
+                    documentId = Document.Id,
+                    documentRevision = Document.Revision,
+                    position = FixedPosition(),
+                }
+            }
+        }, JsonOptions);
+        File.WriteAllText(FilePath, legacyJson);
+
+        var diagnostics = new List<string>();
+        var store = new GroupSubmissionConfigurationStore(FilePath, diagnostics.Add);
+        var initial = store.Read(Document, [Source, SecondSource]);
+        Assert.Empty(diagnostics);
+        Assert.Empty(Directory.GetFiles(_directory, "*.bak"));
+        Assert.Null(initial.Businesses[0].Position.Verification);
+        Assert.Null(initial.Businesses[1].Position.Verification);
+
+        var okVerification = new GroupSubmissionPositionVerification(
+            Status: "ok",
+            Sheet: "  下料、焊接（26年12月） ",
+            FirstDate: "2026-12-01",
+            LastDate: "2026-12-31",
+            FirstAddress: " f9 ",
+            LastAddress: " aj9 ",
+            SpacingText: " 逐列相邻 ",
+            MatchedDays: 31,
+            TotalDaysInMonth: 31,
+            MissingDates: [],
+            CrossMonthVerified: true,
+            Permission: new("writable"),
+            Error: null,
+            CheckedAt: "2026-12-07T05:00:00Z");
+
+        var errorVerification = new GroupSubmissionPositionVerification(
+            Status: "error",
+            Sheet: "日报",
+            Error: new("RowNotFound", "未找到对应行标题"),
+            CheckedAt: "2026-12-07T05:00:00Z");
+
+        var saved = store.Save(Json(new
+        {
+            revision = 1,
+            documentRevision = Document.Revision,
+            businessPositions = new[]
+            {
+                new GroupSubmissionPositionUpdate("b1", IdentityPosition() with { Verification = okVerification }),
+                new GroupSubmissionPositionUpdate("b2", FixedPosition() with { Verification = errorVerification }),
+            }
+        }), Document, [Source, SecondSource]);
+
+        Assert.NotNull(saved.Configuration);
+        var reloaded = store.Read(Document, [Source, SecondSource]);
+        var b1 = Assert.Single(reloaded.Businesses, b => b.Id == "b1");
+        Assert.NotNull(b1.Position.Verification);
+        Assert.Equal("ok", b1.Position.Verification!.Status);
+        Assert.Equal("下料、焊接（26年12月）", b1.Position.Verification.Sheet);
+        Assert.Equal("F9", b1.Position.Verification.FirstAddress);
+        Assert.Equal("AJ9", b1.Position.Verification.LastAddress);
+        Assert.Equal("逐列相邻", b1.Position.Verification.SpacingText);
+        Assert.Equal(31, b1.Position.Verification.MatchedDays);
+        Assert.Equal(31, b1.Position.Verification.TotalDaysInMonth);
+        Assert.True(b1.Position.Verification.CrossMonthVerified);
+        Assert.Equal("writable", b1.Position.Verification.Permission?.Status);
+        Assert.Null(b1.Position.Verification.Error);
+
+        var b2 = Assert.Single(reloaded.Businesses, b => b.Id == "b2");
+        Assert.NotNull(b2.Position.Verification);
+        Assert.Equal("error", b2.Position.Verification!.Status);
+        Assert.Equal("RowNotFound", b2.Position.Verification.Error?.Code);
+        Assert.Equal("未找到对应行标题", b2.Position.Verification.Error?.Message);
+        Assert.Null(b2.Position.Verification.FirstAddress);
+
+        // Editing a business keeps persisted verification cleanly.
+        var edited = store.Save(Json(new
+        {
+            revision = 2,
+            documentRevision = Document.Revision,
+            business = b1 with { Name = "下料量（重命名）" }
+        }), Document, [Source, SecondSource]);
+        Assert.NotNull(edited.Configuration);
+        Assert.Equal("writable", Assert.Single(edited.Configuration.Businesses, b => b.Id == "b1").Position.Verification?.Permission?.Status);
+
+        // Document revision change invalidates position and drops stale verification.
+        var invalidatedView = store.Read(Document with { Revision = Document.Revision + 1 }, [Source, SecondSource]);
+        Assert.All(invalidatedView.Businesses, b =>
+        {
+            Assert.Equal("invalid", b.Position.Status);
+            Assert.Null(b.Position.Verification);
+        });
+
+        // Invalid verification payloads are rejected without incrementing revision.
+        var badCases = new[]
+        {
+            okVerification with { Status = "bogus" },
+            okVerification with { Error = new("RowNotFound", "bad") },
+            errorVerification with { Error = null },
+            okVerification with { Permission = new("admin") },
+            okVerification with { FirstDate = "2026/12/01" },
+            okVerification with { FirstAddress = "99Z" },
+            okVerification with { MatchedDays = -1 },
+            okVerification with { MatchedDays = 31, TotalDaysInMonth = 30 },
+            okVerification with { CheckedAt = "not-a-timestamp" },
+        };
+        foreach (var badVer in badCases)
+        {
+            var rejected = store.Save(Json(new
+            {
+                revision = 3,
+                documentRevision = Document.Revision,
+                businessPositions = new[]
+                {
+                    new GroupSubmissionPositionUpdate("b1", IdentityPosition() with { Verification = badVer }),
+                }
+            }), Document, [Source, SecondSource]);
+            Assert.Null(rejected.Configuration);
+            Assert.Contains("businessPositions[0].position", rejected.FieldErrors!.Keys);
+        }
+        Assert.Equal(3, store.Read(Document, [Source, SecondSource]).Revision);
+    }
+
+    [Fact]
     public void Legacy_sample_positions_on_disk_are_marked_invalid_without_failing_validation()
     {
         Directory.CreateDirectory(_directory);
@@ -245,7 +394,7 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         {
             revision = 3,
             rules = GroupSubmissionRules.Defaults(),
-            businesses = new[]
+            businesses = new object[]
             {
                 new
                 {

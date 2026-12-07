@@ -96,18 +96,22 @@
 4. **切断旧 `tencentSheet.runs` 依赖**
    * `SubmissionExecutionRules.tsx` 头部「上次执行」改调新版 `groupSubmission.getRuns`（`limit: 1`）；阶段 S 返回只读空态，阶段 B 写入运行历史后自动点亮。
 
-### S2：位置预览写权限预检与连接收口
+### S2：位置预览写权限预检与连接收口 — 代码与单测已完成（待 Electron Development 真机验收）
 
 将 `permissions.cjs` 接入只读位置预览，避免“设置页全绿、填报时才报单元格受保护”：
 
-* **Worker 侧（`position-recorder.cjs`）**：
-  * `previewInternal` 在定位出 `{ sheet, address, row, col }` 后，调用 `permissions.cjs` 执行只读可写性检查（零改选区、零写数据）。
-  * **规避 15 秒缓存过期与 `ManualSessionBusy` 冲突**：区分「文档级可写」与「受保护区域」——目标格未命中保护区且文档可编辑、模型完整即判 `writable`（不依赖易过期/易被 `framedetached` 清空的 `getUserRangePrivilege`）；仅当命中保护区且服务端权限快照缺失/过期时标为 `unknown`（「受保护区域 · 权限待刷新核验」），**绝不强刷用户的有头页**。
-  * `RecordingPreviewItem` 新增 `permission?: { status: 'writable' | 'protected' | 'readonly' | 'unknown'; message?: string }`。
-* **前端侧（`BusinessPositionField.tsx`）**：
-  * 在录制确认弹窗与预览弹窗行内展示 `protected` / `readonly` 警示 Badge 及原因（允许保存位置但提示当前不可写），`unknown` 展示中性提示。
-* **连接收尾真机验收**：
-  * 顺带完成 `STATUS.md` 挂起的 Electron Development 验收：打开文档与核验时的登录失效同步、企业微信扫码确认顺序、到期/换号与只读/拒绝反馈。
+* **Worker 侧（`browser.cjs`、`grid-snapshot.cjs`、`permissions.cjs`、`position-recorder.cjs`）**：
+  * `browser.cjs` 在 `adoptPage` 挂载只读分块追踪器（监听 `/dop-api/opendoc` 与 `/dop-api/get/sheet` 的 `block_start_col`/`block_end_col` 与表标识），`grid-snapshot.cjs` 结合按表分块覆盖与静默稳定窗等待跨块列加载完备后再返回快照，避免大于 32 列的工作表截断在 `AF` 列，同时防止末尾纯空列或跨表切换死等超时。
+  * `permissions.cjs` 的 `current()` 与 `inspect()` 接入 `frame-guard.cjs` 的 `resolveDocumentFrames` 与 `isTransientFrameError`，在切表或子帧重建瞬间自动跳过已销毁帧并从存活文档帧恢复，保持未知绝不伪装为可写或只读。
+  * `position-recorder.cjs` 取消单元格上层高亮覆盖层（`highlightLayer` / `resolveCellBox` / `rangeCells`），将右上角「填写范围核对」卡片转正固定展示并透出权限标签；`previewInternal` 在定位出所有目标格（覆盖 `identity` 与 `fixed` 模式）后，汇总 `{ sheetName, address, label }` 调用 `permissions.inspect` 执行单次只读可写性检查（零改选区、零写数据、绝不强刷用户的有头页）。
+  * **规避 15 秒缓存过期与 `ManualSessionBusy` 冲突**：目标格未命中保护区（`protection === 'unprotected'`）且 `eligibility === 'eligible'` 即判 `writable`（不依赖易过期/易被脱帧清空的 `getUserRangePrivilege`）；已证实受保护不可写标为 `protected`（`reason: 'protected-read-only'`）；命中保护区且 15 秒缓存缺失/过期标为 `protected`（`reason: 'range-privilege-unverified'`）；认证未确认或预检异常优雅降级为 `unknown`（不阻断位置预览）。
+  * `RecordingPreviewItem` 新增 `permission?: { status: 'writable' | 'protected' | 'readonly' | 'unknown'; reason?: string; message?: string }`。
+* **前端侧（`business-configuration.types.ts`、`BusinessPositionField.tsx`）**：
+  * 修正预览弹窗与加载文案（去掉「高亮单元格」「彩色标注」），在顶部增加写权限预检汇总并在录制确认弹窗与预览弹窗行内展示 `可写入`（`writable`）、`文档只读`（`readonly`）、`区域受保护`/`受保护 · 待核验`（`protected`）与 `写权限未确认`（`unknown`）徽章及说明，允许在存在只读/受保护项时继续「确认保存」位置。
+* **待人工真机验收项（Electron Development）**：
+  * 外部点击「预览位置」完整识别 31/31 天（不再截断在 `AF` 列），且文档内右上角「填写范围核对」卡片与软件内弹窗同步展示范围与写权限；
+  * 打开文档与任务核验时的登录失效同步；企业微信扫码确认顺序、到期/换号反馈；
+  * 真实文档下可写、只读、受保护无权与受保护待核验（含等待超过 15 秒后再次预览，确认不强刷有头页、选区零变动）的徽章与卡片展示。
 
 ### S3：设置页就绪态契约（Exit Gate）与封板
 
@@ -234,7 +238,8 @@ export type ExecutionRules = {
 |---|---|---|---|
 | **S0** | 帧生命周期底座 | `frame-guard.cjs`、无枚举 `assertNoLogin`、`grid-snapshot` / `position-recorder` 脱帧自愈、`check-frame-detached.cjs` | **已完成（`codex/s0-frame-guard`，`verify.ps1` 通过）**；合成表格重建 iframe 时录制不中断、只读自愈 |
 | **S1** | 设置页 · 执行规则 | `businessDateMode`、`conflictPolicy`、规则持久化、`groupSubmission.getRuns` 空态接线 | **已完成（`codex/group-submission-settings`，`verify.ps1` 通过）**；Vitest + C# 单测通过；设置页零 `tencentSheet.runs` 调用 |
-| **S2** | 设置页 · 权限与连接 | `positionPreview` 集成 `permissions.cjs`；预览弹窗标出写权限；连接待验收项闭环 | 真实文档 Electron Development 验收通过（零改选区、零写数据、不强刷有头页） |
+| **S2** | 设置页 · 权限与连接 | `permissions.cjs` 脱帧加固；分块账本+缺块主动加载+`SnapshotIncomplete`；持久化 `position.verification` 单层两行模板（录制保存与「核对位置」直写配置）；连接待验收项闭环 | **代码与 `verify.ps1` 已完成（待真机验收）**；真实文档 Electron Development 验收通过（核对后重启直接保留状态与两行布局、零改选区、零写数据、连接失效同步） |
+| **后续专项** | 企微文档域支持 | `doc.weixin.qq.com` 登录、分块网络识别与权限预检独立适配 | 专项立项评估后实施（本切片 S2 仅面向 `docs.qq.com`） |
 | **S3** | 设置页 · 封板归档 | `readiness` 聚合输出；更新归档 `group-submission-position-engine.md`；清理热修复 worktree | `verify.ps1` 全绿；设置页无 Mock、无占位死链、正式封板 |
 | **B1** | 内核 · 预检与取数 | `prepareRun` 打通 `IDataProvider` + 定位 + 权限 + 原值指纹 + 有头页隔离 | 演练副本集成测试通过，覆盖空值、同值、异值、缺数、跨月与表头变更 |
 | **B2** | 内核 · 写入与授权 | `executeRun`、`authorizeConflict`、`ISubmissionConflictChannel`、`group-submission-runs.json` | 演练副本写入读回一致；0 值不落空；写中脱帧不重放；并发改值转 `conflict_stale` |
@@ -247,5 +252,5 @@ export type ExecutionRules = {
 
 1. **影子双跑（替换前 3–5 个工作日）**：`1.8.1` 稳定版照常完成正式填报；测试版每天在**演练副本**跑完完整填报，并在**正式文档**上只跑只读 `prepareRun` 核对取数、定位、跨月表名与原值是否 100% 吻合。
 2. **备份与停旧调度**：备份现有 `1.8.1` 安装目录与 `Production` 数据目录；**禁用**（暂不删除）`1.8.1` 的旧 Windows 计划任务，杜绝新旧同时写表。
-3. **正式发布与首日切流**：发布新版程序；进入「集团填报 → 设置」核对 Teable 连接、绑定正式集团文档链接并完成企业微信扫码，1 分钟重新录完各业务位置并用「预览位置」核对高亮与写权限，再由人工触发首日正式填报并核对云端保存回读结果。
+3. **正式发布与首日切流**：发布新版程序；进入「集团填报 → 设置」核对 Teable 连接、绑定正式集团文档链接并完成企业微信扫码，1 分钟重新录完各业务位置并用「核对位置」在列表内核对范围与写权限，再由人工触发首日正式填报并核对云端保存回读结果。
 4. **开启新调度与保留回退窗口**：首日人工填报确认无误后开启新版自动填报；旧版 `1.8.1` 备份与禁用任务保留 1–2 周（建议覆盖一次月底跨月换表），确认平稳后再彻底清理。
