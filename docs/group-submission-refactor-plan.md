@@ -96,7 +96,7 @@
 4. **切断旧 `tencentSheet.runs` 依赖**
    * `SubmissionExecutionRules.tsx` 头部「上次执行」改调新版 `groupSubmission.getRuns`（`limit: 1`）；阶段 S 返回只读空态，阶段 B 写入运行历史后自动点亮。
 
-### S2：位置预览写权限预检与连接收口 — 代码与单测已完成（待 Electron Development 真机验收）
+### S2：位置预览写权限预检与连接收口 — 已提交（`2e3b0c4`，`verify.ps1` 通过，待 Electron Development 真机验收）
 
 将 `permissions.cjs` 接入只读位置预览，避免“设置页全绿、填报时才报单元格受保护”：
 
@@ -113,33 +113,36 @@
   * 打开文档与任务核验时的登录失效同步；企业微信扫码确认顺序、到期/换号反馈；
   * 真实文档下可写、只读、受保护无权与受保护待核验（含等待超过 15 秒后再次预览，确认不强刷有头页、选区零变动）的徽章与卡片展示。
 
-### S3：设置页就绪态契约（Exit Gate）与封板
+### S3：设置页就绪态契约（Exit Gate）与封板 — 已完成（设置页 `S0–S3` 封板）
 
-在 `groupSubmission.getConfiguration` 响应中新增只读聚合字段 `readiness`（由后端基于配置计算，前端结合当前连接状态消费）：
+在 `groupSubmission.getConfiguration` 和 `groupSubmission.saveConfiguration` 返回的配置对象中新增只读实时聚合字段 `readiness`（由后端根据当前 `document`、`catalog` 与 `businesses` 计算，**不落盘**至 `group-submission-configuration.json`）：
 
 ```ts
 export type SubmissionReadinessIssue = {
   scope: 'connection' | 'catalog' | 'business' | 'position'
   code:
     | 'DocumentUnconfigured'
+    | 'CatalogUnavailable'
     | 'NoBusinesses'
     | 'DataSourceNeedsRebind'
     | 'PositionUnconfigured'
     | 'PositionInvalid'
+    | 'PositionVerificationError'
   businessId?: string
   message: string
 }
 
 export type SubmissionReadiness = {
   totalBusinesses: number
-  runnableBusinesses: number      // 数据源有效且位置 status === 'configured'
+  runnableBusinesses: number      // 数据源有效且 position.status === 'configured' 且 verification.status !== 'error'
   needsRebindCount: number
   needsPositionCount: number
+  verificationErrorCount: number
   issues: SubmissionReadinessIssue[]
 }
 ```
 
-S3 同步更新归档 `docs/group-submission-position-engine.md`。**S3 验收通过后，集团填报设置页正式封板。**
+S3 同步更新归档 `docs/group-submission-position-engine.md` 并对齐前端类型、`useSubmissionConfiguration` 校验与测试夹具（不在设置页新增额外看板或大块 Alert）。**设置页阶段（`S0–S3`）已正式封板，下一步按阶段 B（填报执行内核 B1/B2）推进。**
 
 ---
 
@@ -238,9 +241,9 @@ export type ExecutionRules = {
 |---|---|---|---|
 | **S0** | 帧生命周期底座 | `frame-guard.cjs`、无枚举 `assertNoLogin`、`grid-snapshot` / `position-recorder` 脱帧自愈、`check-frame-detached.cjs` | **已完成（`codex/s0-frame-guard`，`verify.ps1` 通过）**；合成表格重建 iframe 时录制不中断、只读自愈 |
 | **S1** | 设置页 · 执行规则 | `businessDateMode`、`conflictPolicy`、规则持久化、`groupSubmission.getRuns` 空态接线 | **已完成（`codex/group-submission-settings`，`verify.ps1` 通过）**；Vitest + C# 单测通过；设置页零 `tencentSheet.runs` 调用 |
-| **S2** | 设置页 · 权限与连接 | `permissions.cjs` 脱帧加固；分块账本+缺块主动加载+`SnapshotIncomplete`；持久化 `position.verification` 单层两行模板（录制保存与「核对位置」直写配置）；连接待验收项闭环 | **代码与 `verify.ps1` 已完成（待真机验收）**；真实文档 Electron Development 验收通过（核对后重启直接保留状态与两行布局、零改选区、零写数据、连接失效同步） |
+| **S2** | 设置页 · 权限与连接 | `permissions.cjs` 脱帧加固；分块账本+缺块主动加载+`SnapshotIncomplete`；持久化 `position.verification` 单层两行模板（录制保存与「核对位置」直写配置）；连接待验收项闭环 | **已提交（`2e3b0c4`，`verify.ps1` 通过，待真机验收）**；真实文档 Electron Development 验收通过（核对后重启直接保留状态与两行布局、零改选区、零写数据、连接失效同步） |
 | **后续专项** | 企微文档域支持 | `doc.weixin.qq.com` 登录、分块网络识别与权限预检独立适配 | 专项立项评估后实施（本切片 S2 仅面向 `docs.qq.com`） |
-| **S3** | 设置页 · 封板归档 | `readiness` 聚合输出；更新归档 `group-submission-position-engine.md`；清理热修复 worktree | `verify.ps1` 全绿；设置页无 Mock、无占位死链、正式封板 |
+| **S3** | 设置页 · 封板归档 | `readiness` 只读聚合契约与前后端校验对齐；更新归档 `group-submission-position-engine.md`；设置页正式封板 | **已完成（`codex/group-submission-settings`，`verify.ps1` 全绿）**；xUnit + Vitest + UI 回归全通过；旧热修复 worktree 待确认后清理 |
 | **B1** | 内核 · 预检与取数 | `prepareRun` 打通 `IDataProvider` + 定位 + 权限 + 原值指纹 + 有头页隔离 | 演练副本集成测试通过，覆盖空值、同值、异值、缺数、跨月与表头变更 |
 | **B2** | 内核 · 写入与授权 | `executeRun`、`authorizeConflict`、`ISubmissionConflictChannel`、`group-submission-runs.json` | 演练副本写入读回一致；0 值不落空；写中脱帧不重放；并发改值转 `conflict_stale` |
 | **C1–C2** | 首页 · 工作台与历史 | 重构 `SubmissionWorkbench.tsx` 与 `SubmissionHistory.tsx` | 前端测试 + Electron Development 演练副本全流程验收通过 |

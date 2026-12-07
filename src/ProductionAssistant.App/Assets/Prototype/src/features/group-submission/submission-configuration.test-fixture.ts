@@ -1,4 +1,16 @@
-import type { SubmissionConfiguration } from './business-configuration.types'
+import type { SubmissionConfiguration, SubmissionReadiness } from './business-configuration.types'
+
+export function readinessFixture(overrides?: Partial<SubmissionReadiness>): SubmissionReadiness {
+  return {
+    totalBusinesses: 0,
+    runnableBusinesses: 0,
+    needsRebindCount: 0,
+    needsPositionCount: 0,
+    verificationErrorCount: 0,
+    issues: [],
+    ...overrides,
+  }
+}
 
 export function configurationFixture(): SubmissionConfiguration {
   return {
@@ -17,5 +29,6 @@ export function configurationFixture(): SubmissionConfiguration {
     hasBusiness: false,
     nextRunAt: null,
     dataOptions: [],
+    readiness: readinessFixture(),
   }
 }

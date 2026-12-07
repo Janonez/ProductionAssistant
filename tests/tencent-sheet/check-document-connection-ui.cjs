@@ -33,7 +33,7 @@ function installFixture(checkedAt) {
       };
       return;
     }
-    if(request.operation==='groupSubmission.getConfiguration')data={revision:0,businesses:[],rules:{automatic:false,time:'09:00',weekdays:[1,2,3,4,5,6,0],missingData:'wait',retryMinutes:10,retryUntil:'18:00'},hasBusiness:false,nextRunAt:null,dataOptions:[]};
+    if(request.operation==='groupSubmission.getConfiguration')data={revision:0,businesses:[],rules:{automatic:false,time:'09:00',weekdays:[1,2,3,4,5,6,0],missingData:'wait',retryMinutes:10,retryUntil:'18:00'},hasBusiness:false,nextRunAt:null,dataOptions:[],readiness:{totalBusinesses:0,runnableBusinesses:0,needsRebindCount:0,needsPositionCount:0,verificationErrorCount:0,issues:[{scope:'business',code:'NoBusinesses',message:'尚未添加填报业务，请先添加业务并录制填报位置。'}]}};
     if(request.operation==='tencentSheet.save'){config.documentUrl=request.payload.config.documentUrl;data={id:'ui-fixture',config,configRevision:2};}
     if(request.operation==='tencentSheet.create'){config.documentUrl=request.payload.documentUrl;data={id:'ui-fixture'};}
     if(request.operation==='tencentSheet.sessionClear'){

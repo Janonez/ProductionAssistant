@@ -488,6 +488,128 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         Assert.Null(TencentSheetTaskScheduler.NextGroupSubmissionRun(rules with { Automatic = false }, true, monday, zone));
     }
 
+    [Fact]
+    public void Computes_readiness_across_all_states_without_persisting_readiness_to_disk()
+    {
+        var unconfiguredCatalog = new GroupSubmissionCatalogContext([], CatalogStatus: "unconfigured");
+        var unconfiguredView = Store.Read(null, unconfiguredCatalog);
+        Assert.Equal(0, unconfiguredView.Readiness.TotalBusinesses);
+        Assert.Equal(0, unconfiguredView.Readiness.RunnableBusinesses);
+        Assert.Equal(0, unconfiguredView.Readiness.NeedsRebindCount);
+        Assert.Equal(0, unconfiguredView.Readiness.NeedsPositionCount);
+        Assert.Equal(0, unconfiguredView.Readiness.VerificationErrorCount);
+        Assert.Equal(
+            new[] { "DocumentUnconfigured", "CatalogUnavailable", "NoBusinesses" },
+            unconfiguredView.Readiness.Issues.Select(i => i.Code));
+        Assert.Equal(
+            new[] { "connection", "catalog", "business" },
+            unconfiguredView.Readiness.Issues.Select(i => i.Scope));
+        Assert.All(unconfiguredView.Readiness.Issues, i => Assert.Null(i.BusinessId));
+
+        var okVerification = new GroupSubmissionPositionVerification(
+            Status: "ok",
+            Sheet: "下料、焊接（26年12月）",
+            FirstDate: "2026-12-01",
+            LastDate: "2026-12-31",
+            FirstAddress: "F9",
+            LastAddress: "AJ9",
+            SpacingText: "逐列相邻",
+            MatchedDays: 31,
+            TotalDaysInMonth: 31,
+            MissingDates: [],
+            CrossMonthVerified: true,
+            Permission: new("writable"),
+            Error: null,
+            CheckedAt: "2026-12-07T05:00:00Z");
+
+        var errorVerification = new GroupSubmissionPositionVerification(
+            Status: "error",
+            Sheet: "日报",
+            Error: new("RowNotFound", "表中找不到对应业务行"),
+            CheckedAt: "2026-12-07T05:00:00Z");
+
+        var missingSource = new GroupSubmissionSource("table/missing", "数据表 · 已删指标", "table", "missing");
+        var readyCatalog = new GroupSubmissionCatalogContext([Source, SecondSource, missingSource], CatalogStatus: "ready");
+
+        var saved = Store.Save(Json(new
+        {
+            revision = 0,
+            documentRevision = Document.Revision,
+            businesses = new object[]
+            {
+                new GroupSubmissionBusiness("b-ok", "已核对业务", Source, IdentityPosition() with { Verification = okVerification }),
+                new GroupSubmissionBusiness("b-legacy", "未核对历史业务", SecondSource, FixedPosition()),
+                new GroupSubmissionBusiness("b-unconf", "待录制业务", Source, new("unconfigured")),
+                new GroupSubmissionBusiness("b-ver-err", "核对异常业务", SecondSource, IdentityPosition() with { Verification = errorVerification }),
+                new GroupSubmissionBusiness("b-rebind", "待重绑业务", missingSource, IdentityPosition() with { Verification = okVerification }),
+            }
+        }), Document, readyCatalog);
+
+        Assert.NotNull(saved.Configuration);
+        var mixedCatalog = new GroupSubmissionCatalogContext([Source, SecondSource], CatalogStatus: "ready");
+        var mixedView = Store.Read(Document, mixedCatalog);
+        Assert.Equal(5, mixedView.Readiness.TotalBusinesses);
+        Assert.Equal(2, mixedView.Readiness.RunnableBusinesses);
+        Assert.Equal(1, mixedView.Readiness.NeedsRebindCount);
+        Assert.Equal(1, mixedView.Readiness.NeedsPositionCount);
+        Assert.Equal(1, mixedView.Readiness.VerificationErrorCount);
+        Assert.True(mixedView.HasBusiness);
+
+        var issuesByCode = mixedView.Readiness.Issues.ToDictionary(i => (i.Code, i.BusinessId));
+        Assert.Equal(3, issuesByCode.Count);
+        Assert.Equal("position", issuesByCode[("PositionUnconfigured", "b-unconf")].Scope);
+        Assert.Equal("position", issuesByCode[("PositionVerificationError", "b-ver-err")].Scope);
+        Assert.Contains("表中找不到对应业务行", issuesByCode[("PositionVerificationError", "b-ver-err")].Message);
+        Assert.Equal("business", issuesByCode[("DataSourceNeedsRebind", "b-rebind")].Scope);
+
+        // Catalog error surfaces CatalogUnavailable and prevents runnable count without fabricating needsRebind.
+        var erroredCatalog = new GroupSubmissionCatalogContext([], CatalogStatus: "error", CatalogError: "Teable 鉴权失败");
+        var erroredView = Store.Read(Document, erroredCatalog);
+        Assert.Equal(5, erroredView.Readiness.TotalBusinesses);
+        Assert.Equal(0, erroredView.Readiness.RunnableBusinesses);
+        Assert.Equal(0, erroredView.Readiness.NeedsRebindCount);
+        Assert.Equal(1, erroredView.Readiness.NeedsPositionCount);
+        Assert.Equal(1, erroredView.Readiness.VerificationErrorCount);
+        var catalogIssue = Assert.Single(erroredView.Readiness.Issues, i => i.Code == "CatalogUnavailable");
+        Assert.Equal("catalog", catalogIssue.Scope);
+        Assert.Equal("Teable 鉴权失败", catalogIssue.Message);
+
+        // Document revision bump marks configured positions invalid and clears verification errors.
+        var invalidatedView = Store.Read(Document with { Revision = Document.Revision + 1 }, mixedCatalog);
+        Assert.Equal(5, invalidatedView.Readiness.TotalBusinesses);
+        Assert.Equal(0, invalidatedView.Readiness.RunnableBusinesses);
+        Assert.Equal(1, invalidatedView.Readiness.NeedsRebindCount);
+        Assert.Equal(5, invalidatedView.Readiness.NeedsPositionCount);
+        Assert.Equal(0, invalidatedView.Readiness.VerificationErrorCount);
+        Assert.Contains(invalidatedView.Readiness.Issues, i => i.Code == "PositionUnconfigured" && i.BusinessId == "b-unconf");
+        Assert.Equal(4, invalidatedView.Readiness.Issues.Count(i => i.Code == "PositionInvalid"));
+        Assert.Contains(invalidatedView.Readiness.Issues, i => i.Code == "DataSourceNeedsRebind" && i.BusinessId == "b-rebind");
+        Assert.Contains(invalidatedView.Readiness.Issues, i => i.Code == "PositionInvalid" && i.BusinessId == "b-rebind");
+
+        // All-ready state returns zero problem counts and empty issues on both Save and Read.
+        var fixAll = Store.Save(Json(new
+        {
+            revision = 1,
+            documentRevision = Document.Revision,
+            deleteBusinessIds = new[] { "b-unconf", "b-ver-err", "b-rebind" }
+        }), Document, mixedCatalog);
+        Assert.NotNull(fixAll.Configuration);
+        Assert.Equal(2, fixAll.Configuration.Readiness.TotalBusinesses);
+        Assert.Equal(2, fixAll.Configuration.Readiness.RunnableBusinesses);
+        Assert.Equal(0, fixAll.Configuration.Readiness.NeedsRebindCount);
+        Assert.Equal(0, fixAll.Configuration.Readiness.NeedsPositionCount);
+        Assert.Equal(0, fixAll.Configuration.Readiness.VerificationErrorCount);
+        Assert.Empty(fixAll.Configuration.Readiness.Issues);
+
+        var reloadedReady = Store.Read(Document, mixedCatalog);
+        Assert.Equal(2, reloadedReady.Readiness.RunnableBusinesses);
+        Assert.Empty(reloadedReady.Readiness.Issues);
+
+        // Readiness must remain computed at runtime and never be persisted to disk JSON.
+        using var diskJson = JsonDocument.Parse(File.ReadAllText(FilePath));
+        Assert.False(diskJson.RootElement.TryGetProperty("readiness", out _));
+    }
+
     private static JsonElement Json<T>(T value) => JsonSerializer.SerializeToElement(value, JsonOptions);
     private static JsonElement BusinessPayload(int revision, GroupSubmissionBusiness business) => Json(new { revision, documentRevision = Document.Revision, business });
 

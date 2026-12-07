@@ -116,6 +116,29 @@ export type ExecutionRules = {
   retryUntil: string
   conflictPolicy: 'ask' | 'skip'
 }
+export type SubmissionReadinessScope = 'connection' | 'catalog' | 'business' | 'position'
+export type SubmissionReadinessIssueCode =
+  | 'DocumentUnconfigured'
+  | 'CatalogUnavailable'
+  | 'NoBusinesses'
+  | 'DataSourceNeedsRebind'
+  | 'PositionUnconfigured'
+  | 'PositionInvalid'
+  | 'PositionVerificationError'
+export type SubmissionReadinessIssue = {
+  scope: SubmissionReadinessScope
+  code: SubmissionReadinessIssueCode
+  businessId?: string
+  message: string
+}
+export type SubmissionReadiness = {
+  totalBusinesses: number
+  runnableBusinesses: number
+  needsRebindCount: number
+  needsPositionCount: number
+  verificationErrorCount: number
+  issues: SubmissionReadinessIssue[]
+}
 export type SubmissionConfiguration = {
   revision: number
   businesses: BusinessListItem[]
@@ -123,6 +146,7 @@ export type SubmissionConfiguration = {
   hasBusiness: boolean
   nextRunAt: string | null
   dataOptions: BusinessDataOption[]
+  readiness: SubmissionReadiness
   catalogStatus?: 'ready' | 'unconfigured' | 'error'
   catalogError?: string | null
   connectionName?: string | null

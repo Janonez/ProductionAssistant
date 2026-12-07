@@ -133,6 +133,18 @@ public sealed record GroupSubmissionCatalogContext(
     IReadOnlySet<string>? VisibleTableIds = null,
     TeableQuerySettings? LegacyMapping = null,
     IReadOnlyList<GroupSubmissionCatalogTable>? CatalogTables = null);
+public sealed record GroupSubmissionReadinessIssue(
+    string Scope,
+    string Code,
+    string Message,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BusinessId = null);
+public sealed record GroupSubmissionReadiness(
+    int TotalBusinesses,
+    int RunnableBusinesses,
+    int NeedsRebindCount,
+    int NeedsPositionCount,
+    int VerificationErrorCount,
+    GroupSubmissionReadinessIssue[] Issues);
 public sealed record GroupSubmissionConfigurationView(
     long Revision,
     GroupSubmissionBusiness[] Businesses,
@@ -140,6 +152,7 @@ public sealed record GroupSubmissionConfigurationView(
     bool HasBusiness,
     DateTimeOffset? NextRunAt,
     IReadOnlyList<GroupSubmissionSource> DataOptions,
+    GroupSubmissionReadiness Readiness,
     string CatalogStatus = "ready",
     string? CatalogError = null,
     string? ConnectionName = null,
@@ -625,7 +638,8 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
                 DataSourceMessage = message
             };
         }).ToArray();
-        var hasBusiness = businesses.Any(item => item.Position.Status == "configured" && item.DataSourceStatus == "valid");
+        var readiness = BuildReadiness(document, catalog, businesses);
+        var hasBusiness = readiness.RunnableBusinesses > 0;
         var nextRunAt = TencentSheetTaskScheduler.NextGroupSubmissionRun(config.Rules, hasBusiness, DateTimeOffset.Now, TimeZoneInfo.Local);
         return new(
             config.Revision,
@@ -634,10 +648,91 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
             hasBusiness,
             nextRunAt,
             catalog.Sources,
+            readiness,
             catalog.CatalogStatus,
             catalog.CatalogError,
             catalog.ConnectionName,
             catalog.CatalogTables);
+    }
+
+    private static GroupSubmissionReadiness BuildReadiness(
+        GroupSubmissionDocument? document,
+        GroupSubmissionCatalogContext catalog,
+        GroupSubmissionBusiness[] businesses)
+    {
+        var issues = new List<GroupSubmissionReadinessIssue>();
+        if (document is null)
+            issues.Add(new("connection", "DocumentUnconfigured", "尚未绑定目标文档，请先在网页配置中连接腾讯文档。"));
+
+        if (catalog.CatalogStatus is "unconfigured" or "error")
+        {
+            var catalogMessage = !string.IsNullOrWhiteSpace(catalog.CatalogError)
+                ? catalog.CatalogError.Trim()
+                : catalog.CatalogStatus == "unconfigured"
+                    ? "尚未配置数据库连接，请先在全局设置中配置并刷新数据源。"
+                    : "数据源目录不可用，请检查数据库连接后刷新。";
+            issues.Add(new("catalog", "CatalogUnavailable", catalogMessage));
+        }
+
+        if (businesses.Length == 0)
+            issues.Add(new("business", "NoBusinesses", "尚未添加填报业务，请先添加业务并录制填报位置。"));
+
+        var runnableBusinesses = 0;
+        var needsRebindCount = 0;
+        var needsPositionCount = 0;
+        var verificationErrorCount = 0;
+
+        foreach (var item in businesses)
+        {
+            var isSourceValid = string.Equals(item.DataSourceStatus, "valid", StringComparison.Ordinal);
+            if (string.Equals(item.DataSourceStatus, "needs_rebind", StringComparison.Ordinal))
+            {
+                needsRebindCount++;
+                var sourceMessage = !string.IsNullOrWhiteSpace(item.DataSourceMessage)
+                    ? $"「{item.Name}」：{item.DataSourceMessage}"
+                    : $"「{item.Name}」的数据来源已失效，请重新绑定。";
+                issues.Add(new("business", "DataSourceNeedsRebind", sourceMessage, item.Id));
+            }
+
+            var positionStatus = item.Position.Status;
+            var hasVerificationError = false;
+            if (string.Equals(positionStatus, "unconfigured", StringComparison.Ordinal))
+            {
+                needsPositionCount++;
+                issues.Add(new("position", "PositionUnconfigured", $"「{item.Name}」尚未录制填报位置。", item.Id));
+            }
+            else if (string.Equals(positionStatus, "invalid", StringComparison.Ordinal))
+            {
+                needsPositionCount++;
+                issues.Add(new("position", "PositionInvalid", $"「{item.Name}」的填报位置已失效，请重新录制。", item.Id));
+            }
+            else if (string.Equals(positionStatus, "configured", StringComparison.Ordinal) &&
+                     string.Equals(item.Position.Verification?.Status, "error", StringComparison.Ordinal))
+            {
+                hasVerificationError = true;
+                verificationErrorCount++;
+                var errorSummary = item.Position.Verification?.Error?.Message;
+                var verificationMessage = !string.IsNullOrWhiteSpace(errorSummary)
+                    ? $"「{item.Name}」位置核对异常：{errorSummary}"
+                    : $"「{item.Name}」位置核对异常，请重新核对或录制。";
+                issues.Add(new("position", "PositionVerificationError", verificationMessage, item.Id));
+            }
+
+            if (isSourceValid &&
+                string.Equals(positionStatus, "configured", StringComparison.Ordinal) &&
+                !hasVerificationError)
+            {
+                runnableBusinesses++;
+            }
+        }
+
+        return new(
+            businesses.Length,
+            runnableBusinesses,
+            needsRebindCount,
+            needsPositionCount,
+            verificationErrorCount,
+            issues.ToArray());
     }
 
     private static GroupSubmissionPosition PresentPosition(GroupSubmissionBusiness item, GroupSubmissionDocument? document)
