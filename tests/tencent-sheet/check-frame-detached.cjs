@@ -302,6 +302,24 @@ async function assertNoLoginBrowserChecks(browser) {
 
     const page = await context.newPage();
     page.setDefaultTimeout(3000);
+    const waitForFrameHref = async (frameLocator, expectedHref, timeoutMs = 3000) => {
+      const deadline = Date.now() + timeoutMs;
+      let lastHref = null;
+      while (Date.now() < deadline) {
+        const remaining = Math.max(50, deadline - Date.now());
+        try {
+          const body = frameLocator.locator('body');
+          await body.waitFor({ state: 'attached', timeout: Math.min(250, remaining) });
+          const href = await body.evaluate(el => el.ownerDocument.location.href);
+          lastHref = href;
+          if (href === expectedHref) return;
+        } catch {
+          // Ignore transient frame detachment / navigation errors while waiting for commit.
+        }
+        await page.waitForTimeout(25);
+      }
+      throw Error(`Timed out waiting for frame href ${expectedHref} (last: ${lastHref})`);
+    };
     await page.goto('https://docs.qq.com/sheet/host');
     await page.locator('#sheet').contentFrame().locator('#ok').waitFor();
 
@@ -328,7 +346,7 @@ async function assertNoLoginBrowserChecks(browser) {
               next.src = 'https://open.work.weixin.qq.com/wwopen/sso/qrConnect';
               el.replaceWith(next);
             });
-            await rawLocator('#sheet').contentFrame().locator('body').waitFor();
+            await waitForFrameHref(rawLocator('#sheet').contentFrame(), 'https://open.work.weixin.qq.com/wwopen/sso/qrConnect');
           }
           return current;
         };
@@ -345,6 +363,7 @@ async function assertNoLoginBrowserChecks(browser) {
     await rawLocator('#sheet').evaluate(el => {
       el.src = '/sheet/embed';
     });
+    await waitForFrameHref(rawLocator('#sheet').contentFrame(), 'https://docs.qq.com/sheet/embed');
     await rawLocator('#sheet').contentFrame().locator('#ok').waitFor();
     let injectedHealthySwap = false;
     page.locator = (selector, ...args) => {
@@ -360,6 +379,7 @@ async function assertNoLoginBrowserChecks(browser) {
               next.src = '/sheet/rebuilt';
               el.replaceWith(next);
             });
+            await waitForFrameHref(rawLocator('#sheet').contentFrame(), 'https://docs.qq.com/sheet/rebuilt');
             await rawLocator('#sheet').contentFrame().locator('#ok').waitFor();
           }
           return current;
@@ -374,6 +394,7 @@ async function assertNoLoginBrowserChecks(browser) {
     await rawLocator('#sheet').evaluate(el => {
       el.src = '/sheet/embed';
     });
+    await waitForFrameHref(rawLocator('#sheet').contentFrame(), 'https://docs.qq.com/sheet/embed');
     await rawLocator('#sheet').contentFrame().locator('#ok').waitFor();
     // Same-origin /passport on docs.qq.com must NOT false-positive (PR #104 tightened rule)
     await rawLocator('#sheet').contentFrame().locator('body').evaluate(el => {
@@ -388,7 +409,7 @@ async function assertNoLoginBrowserChecks(browser) {
     await rawLocator('#sheet').contentFrame().locator('body').evaluate(el => {
       el.ownerDocument.defaultView.location.replace('https://open.work.weixin.qq.com/wwopen/sso/start');
     });
-    await rawLocator('#sheet').contentFrame().locator('body').waitFor();
+    await waitForFrameHref(rawLocator('#sheet').contentFrame(), 'https://open.work.weixin.qq.com/wwopen/sso/start');
     assert.equal(await rawLocator('#sheet').evaluate(el => el === window.__keptIframe), true);
     assert.equal(await rawLocator('#sheet').getAttribute('src'), '/sheet/embed');
     // Same-node history.replaceState within open.work.weixin.qq.com updates effective URL
@@ -411,7 +432,10 @@ async function assertNoLoginBrowserChecks(browser) {
       el.style.display = '';
       el.src = '/sheet/nested-login';
     });
-    await rawLocator('#sheet').contentFrame().locator('#inner').contentFrame().locator('body').waitFor();
+    await waitForFrameHref(
+      rawLocator('#sheet').contentFrame().locator('#inner').contentFrame(),
+      'https://open.work.weixin.qq.com/wwopen/sso/qrConnect'
+    );
     await assert.rejects(
       site.assertNoLogin(page),
       error => error.code === 'LoginRequired' && error.reasonCode === 'LoginDialogDetected'
@@ -436,6 +460,7 @@ async function assertNoLoginBrowserChecks(browser) {
     await rawLocator('#sheet').evaluate(el => {
       el.src = '/sheet/embed';
     });
+    await waitForFrameHref(rawLocator('#sheet').contentFrame(), 'https://docs.qq.com/sheet/embed');
     await rawLocator('#sheet').contentFrame().locator('#ok').waitFor();
     await page.evaluate(() => {
       const modal = document.createElement('div');
