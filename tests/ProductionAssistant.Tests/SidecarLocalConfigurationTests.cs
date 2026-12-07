@@ -19,7 +19,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         "tencentSheet.get", "tencentSheet.runs", "tencentSheet.sources", "tencentSheet.schema", "tencentSheet.views",
         // T1-A migrates local document configuration; document writes remain blocked below.
         "tencentSheet.create", "tencentSheet.save",
-        "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration",
+        "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration", "groupSubmission.getRuns", "groupSubmission.prepareRun", "groupSubmission.executeRun", "groupSubmission.authorizeConflict",
         "tencentSheet.getConnectionSummary", "tencentSheet.importConnectionSummaries",
         "notionFill.runs", "settings.open", "settings.saveConnection", "settings.refreshDataSources", "automation.list", "daily.list", "daily.get", "daily.runs", "report.getState",
         "settings.saveNotification", "settings.saveNotificationRules",
@@ -305,6 +305,9 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
             var fromSecondProcess = await second.SendAsync("tencentSheet.getConnectionSummary", new { id });
             AssertSuccess(fromSecondProcess);
             Assert.Equal("Connected", fromSecondProcess.GetProperty("data").GetProperty("state").GetString());
+            var initialRuns = await first.SendAsync("groupSubmission.getRuns", new { documentId = id, limit = 1 });
+            AssertSuccess(initialRuns);
+            Assert.Empty(initialRuns.GetProperty("data").GetProperty("runs").EnumerateArray());
             var initial = await first.SendAsync("groupSubmission.getConfiguration", request);
             AssertSuccess(initial);
             var data = initial.GetProperty("data");
@@ -334,7 +337,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
             var businessSave = await first.SendAsync("groupSubmission.saveConfiguration", new { documentId = id, documentRevision = 0, revision = 0, business });
             AssertSuccess(businessSave);
             Assert.True(businessSave.GetProperty("data").GetProperty("configuration").GetProperty("hasBusiness").GetBoolean());
-            var rules = new { automatic = true, time = "07:15", weekdays = new[] { 1, 3 }, missingData = "wait", retryMinutes = 12, retryUntil = "20:30" };
+            var rules = new { automatic = true, businessDateMode = "today", time = "07:15", weekdays = new[] { 1, 3 }, missingData = "wait", retryMinutes = 12, retryUntil = "20:30", conflictPolicy = "skip" };
             var rejected = await second.SendAsync("groupSubmission.saveConfiguration", new { documentId = id, revision = 0, rules });
             Assert.True(rejected.GetProperty("data").GetProperty("conflict").GetBoolean());
             var saved = await first.SendAsync("groupSubmission.saveConfiguration", new { documentId = id, revision = 1, rules });
@@ -354,6 +357,8 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         var restored = (await restarted.SendAsync("groupSubmission.getConfiguration", request)).GetProperty("data");
         Assert.Equal(2, restored.GetProperty("revision").GetInt32());
         Assert.Equal("07:15", restored.GetProperty("rules").GetProperty("time").GetString());
+        Assert.Equal("today", restored.GetProperty("rules").GetProperty("businessDateMode").GetString());
+        Assert.Equal("skip", restored.GetProperty("rules").GetProperty("conflictPolicy").GetString());
         Assert.Equal(12, restored.GetProperty("rules").GetProperty("retryMinutes").GetInt32());
         Assert.Equal("运行时长", Assert.Single(restored.GetProperty("businesses").EnumerateArray()).GetProperty("name").GetString());
         var original = (await restarted.SendAsync("tencentSheet.get", new { id })).GetProperty("data");

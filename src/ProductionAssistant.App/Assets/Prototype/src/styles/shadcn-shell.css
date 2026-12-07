@@ -3,6 +3,8 @@
 @source not "../../dist";
 @import 'tw-animate-css';
 @import './shadcn-theme.css';
+@import './hig-tokens.css';
+@import './liquid-glass.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -24,7 +26,7 @@
   color: var(--foreground);
   background: var(--background);
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.5;
 }
 .pa-shell-theme.dark { color-scheme: dark; }

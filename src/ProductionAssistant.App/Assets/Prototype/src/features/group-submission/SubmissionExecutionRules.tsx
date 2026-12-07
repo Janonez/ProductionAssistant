@@ -11,17 +11,52 @@ import { RadioGroup, RadioGroupItem } from '../../components/ui/radio-group'
 import { Switch } from '../../components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group'
 import type { ConfigurationSaveResult, ExecutionRules, SaveConfiguration, SubmissionConfiguration } from './business-configuration.types'
-import type { SubmissionJob, SubmissionRun } from './types'
+import type { SubmissionJob } from './types'
 
 const weekdays = [{ value: 1, label: '一' }, { value: 2, label: '二' }, { value: 3, label: '三' }, { value: 4, label: '四' }, { value: 5, label: '五' }, { value: 6, label: '六' }, { value: 0, label: '日' }]
 const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
 const rowClass = 'min-h-14 rounded-none border-0'
 const nextRunFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const overallStatusLabels: Record<string, string> = {
+  succeeded: '成功',
+  partial: '部分成功',
+  pending_auth: '待授权',
+  failed: '失败',
+}
+type GroupSubmissionRunItem = {
+  id?: string
+  time?: string
+  startedAt?: string
+  finishedAt?: string
+  status?: string
+  overallStatus?: string
+}
+type LastRunSummary = { time: string; status: string }
 type RuleDraft = Omit<ExecutionRules, 'retryMinutes'> & { retryMinutes: string }
-const toDraft = (rules: ExecutionRules): RuleDraft => ({ ...rules, retryMinutes: String(rules.retryMinutes) })
+const toDraft = (rules: ExecutionRules): RuleDraft => ({
+  ...rules,
+  businessDateMode: rules.businessDateMode ?? 'yesterday',
+  conflictPolicy: rules.conflictPolicy ?? 'ask',
+  retryMinutes: String(rules.retryMinutes),
+})
+
+function normalizeLastRun(runs: GroupSubmissionRunItem[]): LastRunSummary | undefined {
+  return runs
+    .map(run => {
+      const time = run.time ?? run.finishedAt ?? run.startedAt ?? ''
+      const status = run.status ?? (run.overallStatus ? overallStatusLabels[run.overallStatus] ?? run.overallStatus : '')
+      const parsedTime = Date.parse(time)
+      return time && status && Number.isFinite(parsedTime) ? { time, status, parsedTime } : null
+    })
+    .filter((item): item is LastRunSummary & { parsedTime: number } => item !== null)
+    .sort((a, b) => b.parsedTime - a.parsedTime)
+    .map(({ time, status }) => ({ time, status }))[0]
+}
 
 function validate(value: RuleDraft) {
   const errors: Record<string, string> = {}
+  if (value.businessDateMode !== 'yesterday' && value.businessDateMode !== 'today')
+    errors['rules.businessDateMode'] = '请选择有效的填报数据日期口径'
   if (!validTime(value.time)) errors['rules.time'] = '请输入有效时间，格式为 HH:mm'
   if (!value.weekdays.length) errors['rules.weekdays'] = '至少选择一个执行日'
   if (!/^\d+$/.test(value.retryMinutes) || Number(value.retryMinutes) <= 0 || Number(value.retryMinutes) > 2147483647)
@@ -29,6 +64,8 @@ function validate(value: RuleDraft) {
   if (!validTime(value.retryUntil)) errors['rules.retryUntil'] = '请输入有效时间，格式为 HH:mm'
   else if (value.missingData === 'wait' && validTime(value.time) && value.retryUntil <= value.time)
     errors['rules.retryUntil'] = '最晚时间必须晚于执行时间'
+  if (value.conflictPolicy !== 'ask' && value.conflictPolicy !== 'skip')
+    errors['rules.conflictPolicy'] = '请选择目标格已有不同内容时的处理方式'
   return errors
 }
 
@@ -44,7 +81,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<ConfigurationSaveResult>()
   const [retryManually, setRetryManually] = useState(false)
-  const [lastRun, setLastRun] = useState<SubmissionRun>(), [historyState, setHistoryState] = useState('loading')
+  const [lastRun, setLastRun] = useState<LastRunSummary>(), [historyState, setHistoryState] = useState('loading')
   const contentId = useId()
   const stored = toDraft(configuration.rules)
   const rules = { ...stored, ...draft }
@@ -58,15 +95,15 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
     setLastRun(undefined)
     if (!job?.id) { setHistoryState('loaded'); return }
     setHistoryState('loading')
-    local.read<{ runs: SubmissionRun[] }>('tencentSheet.runs', { id: job.id }).then(result => {
+    local.read<{ runs: GroupSubmissionRunItem[] }>('groupSubmission.getRuns', { documentId: job.id, limit: 1 }).then(result => {
       if (!Array.isArray(result?.runs)) throw new Error('执行记录响应无效')
       if (active) {
-        setLastRun(result.runs.filter(run => run.time && run.status && Number.isFinite(Date.parse(run.time))).sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0])
+        setLastRun(normalizeLastRun(result.runs))
         setHistoryState('loaded')
       }
     }).catch(() => { if (active) setHistoryState('error') })
     return () => { active = false }
-  }, [job?.id])
+  }, [job?.id, local])
 
   useEffect(() => {
     if (!draft || saving || failure || retryManually || hasErrors) return
@@ -109,7 +146,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
       <Collapsible open={expanded}>
         <ItemGroup><Item size="sm" role="listitem" className={rowClass}>
           <ItemContent className="min-w-0"><FieldLabel htmlFor="submission-auto">自动填报</FieldLabel>
-            <ItemDescription className="line-clamp-none text-xs">下次执行：{nextRun} · 上次：{historyState === 'loading' ? '读取中…' : historyState === 'error' ? '读取失败' : lastRun ? `${lastRun.time} ${lastRun.status}` : '尚未执行'}{!expanded && ` · 计划时间：${stored.time}`}</ItemDescription>
+            <ItemDescription className="line-clamp-none text-xs">下次执行：{nextRun} · 上次：{historyState === 'loading' ? '读取中…' : historyState === 'error' ? '读取失败' : lastRun ? `${lastRun.time} ${lastRun.status}` : '尚未执行'}{!expanded && ` · 计划时间：${stored.time}`}{stored.automatic && !draft && !failure && !retryManually && ' · 规则已保存，待接入定时调度后生效'}</ItemDescription>
           </ItemContent>
           <ItemActions className="ml-auto"><Switch id="submission-auto" checked={rules.automatic} aria-controls={contentId} aria-expanded={expanded} onCheckedChange={automatic => change({ automatic })} /></ItemActions>
           <FieldError className="basis-full">{errors['rules.automatic']}</FieldError>
@@ -121,6 +158,20 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
             {!configuration.hasBusiness && <Alert><AlertDescription>没有可填报的业务，自动填报不会填任何内容</AlertDescription></Alert>}
           </div>}
           <ItemGroup>
+            <Item size="sm" role="listitem" className={rowClass + ' items-start'}>
+              <ItemContent className="min-w-0">
+                <span id="submission-date-mode-label" className="font-medium">填报数据日期</span>
+                <ItemDescription className="line-clamp-none text-xs">决定每次默认按昨日还是当日统计数据填报</ItemDescription>
+              </ItemContent>
+              <Field className="min-w-0 flex-1 basis-72 gap-2">
+                <RadioGroup value={rules.businessDateMode} aria-labelledby="submission-date-mode-label" onValueChange={value => change({ businessDateMode: value as ExecutionRules['businessDateMode'] })}>
+                  <div className="flex items-center gap-2"><RadioGroupItem id="submission-date-yesterday" value="yesterday" /><FieldLabel htmlFor="submission-date-yesterday">昨日</FieldLabel></div>
+                  <div className="flex items-center gap-2"><RadioGroupItem id="submission-date-today" value="today" /><FieldLabel htmlFor="submission-date-today">当日</FieldLabel></div>
+                </RadioGroup>
+                <FieldError id="submission-date-mode-error">{errors['rules.businessDateMode']}</FieldError>
+              </Field>
+            </Item>
+            <ItemSeparator />
             <Item size="sm" role="listitem" className={rowClass}>
               <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!timeError}>
                 <FieldLabel htmlFor="submission-time">执行时间</FieldLabel>
@@ -136,7 +187,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
             </Item>
             <ItemSeparator />
             <Item size="sm" role="listitem" className={rowClass + ' items-start'}>
-              <ItemContent className="min-w-0"><span id="submission-missing-data-label" className="font-medium">昨日数据没录完时</span></ItemContent>
+              <ItemContent className="min-w-0"><span id="submission-missing-data-label" className="font-medium">{rules.businessDateMode === 'today' ? '当日数据没录完时' : '昨日数据没录完时'}</span></ItemContent>
               <Field className="min-w-0 flex-1 basis-72 gap-3">
                 <RadioGroup value={rules.missingData} aria-labelledby="submission-missing-data-label" onValueChange={value => {
                   const missingData = value as ExecutionRules['missingData']
@@ -152,10 +203,24 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                   </div>}
                   <div className="flex items-center gap-2"><RadioGroupItem id="submission-skip" value="skip" /><FieldLabel htmlFor="submission-skip">直接跳过并通知我</FieldLabel></div>
                 </RadioGroup>
-                {rules.missingData === 'skip' && <p className="text-xs text-muted-foreground">通知功能待接入</p>}
+                {rules.missingData === 'skip' && <p className="text-xs text-muted-foreground">将记录异常并在软件内提醒；外部推送渠道后续接入</p>}
                 <FieldError id="submission-missing-data-error">{errors['rules.missingData']}</FieldError>
                 <FieldError id="submission-interval-error">{intervalError}</FieldError>
                 <FieldError id="submission-retry-error">{untilError}</FieldError>
+              </Field>
+            </Item>
+            <ItemSeparator />
+            <Item size="sm" role="listitem" className={rowClass + ' items-start'}>
+              <ItemContent className="min-w-0">
+                <span id="submission-conflict-policy-label" className="font-medium">目标格已有不同内容时</span>
+                <ItemDescription className="line-clamp-none text-xs">检测到目标单元格已有与本次不同的数据时如何处理</ItemDescription>
+              </ItemContent>
+              <Field className="min-w-0 flex-1 basis-72 gap-2">
+                <RadioGroup value={rules.conflictPolicy} aria-labelledby="submission-conflict-policy-label" onValueChange={value => change({ conflictPolicy: value as ExecutionRules['conflictPolicy'] })}>
+                  <div className="flex items-center gap-2"><RadioGroupItem id="submission-conflict-ask" value="ask" /><FieldLabel htmlFor="submission-conflict-ask">先问再写</FieldLabel></div>
+                  <div className="flex items-center gap-2"><RadioGroupItem id="submission-conflict-skip" value="skip" /><FieldLabel htmlFor="submission-conflict-skip">直接跳过</FieldLabel></div>
+                </RadioGroup>
+                <FieldError id="submission-conflict-policy-error">{errors['rules.conflictPolicy']}</FieldError>
               </Field>
             </Item>
           </ItemGroup>

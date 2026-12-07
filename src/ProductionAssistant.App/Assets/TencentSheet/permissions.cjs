@@ -1,9 +1,10 @@
 'use strict';
 
+const frameGuard=require('./frame-guard.cjs');
 // Confirmed in the current Tencent sheet bundle (enum module 973864), not permission levels.
 const rangeTypes=Object.freeze({Named:1,Filter:2,Protected:3,Chart:4,Private:5,Pivot:6,Linked:7,ArrayFormula:8,Notify:9,Subscribed:10});
 const documentLifetimeMs=15000,rangeLifetimeMs=15000;
-const identity=value=>{try{const u=new URL(value);return u.origin+u.pathname.replace(/\/$/,'');}catch{return null;}};
+const identity=frameGuard.documentIdentity;
 function documentPermission(primary,secondary,expired) {
   const normalized=secondary===true||secondary===1?true:secondary===false||secondary===0?false:null;
   if(typeof primary!=='boolean'||normalized===null)return {value:'unknown',reason:'permission-initializing'};
@@ -133,13 +134,28 @@ class TencentPermissions {
     for(const [event,fn] of Object.entries(this.listeners))this.context.on(event,fn);
   }
   reset(){this.observations=[];this.sequence++;}
+  async evaluateDocumentFrames(page,documentUrl,targets) {
+    const frames=frameGuard.resolveDocumentFrames(page,documentUrl);
+    const candidates=[];
+    let sawTransient=false;
+    for(const candidate of frames) {
+      try {
+        const value=await candidate.evaluate(readPermissionPage,{targets,types:rangeTypes});
+        if(value&&(value.sheet||value.denied))candidates.push([candidate,value]);
+      } catch(error) {
+        if(page?.isClosed?.())throw error;
+        if(frameGuard.isTransientFrameError(error)){sawTransient=true;continue;}
+        throw error;
+      }
+    }
+    return {candidates,sawTransient};
+  }
   async current(check,page,config) {
     if(!check||check.observationSequence!==this.sequence||!this.sameScope(check,this.scope())||Date.parse(check.expiresAt)<=this.now()||page?.isClosed()||identity(page?.url())!==identity(config.documentUrl))return false;
     try {
-      const frames=page.frames?.()||[page],values=[];
-      for(const frame of frames)if(identity(frame.url())===identity(config.documentUrl))values.push(await frame.evaluate(readPermissionPage,{targets:[],types:rangeTypes}));
-      if(values.length!==1)return false;
-      const raw=values[0],last=this.lastModel;
+      const {candidates}=await this.evaluateDocumentFrames(page,config.documentUrl,[]);
+      if(candidates.length!==1)return false;
+      const raw=candidates[0][1],last=this.lastModel;
       return !!last&&raw.realm===last.realm&&raw.revision===last.revision&&raw.fingerprint===last.fingerprint&&
         documentPermission(raw.primary,raw.secondary,raw.expired).value===check.document.value;
     }catch{return false;}
@@ -171,43 +187,69 @@ class TencentPermissions {
     const targets=normalizeTargets(config.permissionTargets);let scope=this.scope();
     let raw,permission={value:'unknown',reason:'page-initializing'},frame,stable,stableSince=this.now();
     const until=Date.now()+Math.min(6000,Math.max(50,(config.timeout||15)*1000));
-    do {
-      if(this.stopped||scope.generation!==this.browser.generation||page.isClosed()||page!==this.browser.page)return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionPageChanged',permissionCheck:this.empty(targets,'page-changed',scope)};
-      if(!this.sameScope(scope,this.scope())){scope=this.scope();raw=null;stable=undefined;stableSince=this.now();}
-      if(identity(page.url())!==identity(config.documentUrl)){await new Promise(resolve=>setTimeout(resolve,100));continue;}
-      try {
-        const frames=typeof page.frames==='function'?page.frames().filter(f=>identity(f.url())===identity(config.documentUrl)):[page];
-        const candidates=[];for(const candidate of frames){const value=await candidate.evaluate(readPermissionPage,{targets,types:rangeTypes});if(value.sheet||value.denied)candidates.push([candidate,value]);}
-        if(candidates.length!==1){raw=null;}else {[frame,raw]=candidates[0];}
-        if(raw) {
-          permission=documentPermission(raw.primary,raw.secondary,raw.expired);
-          const fingerprint=JSON.stringify([raw.realm,raw.revision,raw.fingerprint,raw.primary,raw.secondary,raw.expired]);
-          if(fingerprint!==stable){stable=fingerprint;stableSince=this.now();}
-          if(raw.denied||permission.value==='read-only'||(permission.value==='editable'&&raw.modelReady&&this.now()-stableSince>=250))break;
-        }
-      }catch(error){if(page.isClosed())break;raw=null;}
-      await new Promise(resolve=>setTimeout(resolve,100));
-    }while(Date.now()<until);
-    let observedAt=new Date(this.now()).toISOString();const documentIdentity=identity(config.documentUrl);
-    if(!raw||!this.sameScope(scope,this.scope())||identity(page.url())!==documentIdentity)return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionInitializationTimeout',permissionCheck:this.empty(targets,'initialization-timeout',scope)};
-    // Drain already-observed response readers within the same bounded check budget.
-    await Promise.race([Promise.all([...this.pending]),new Promise(resolve=>{const timer=setTimeout(resolve,200);timer.unref?.();})]);
-    await this.browser.authentication?.waitForObservation?.(1200);
-    const latestAuth=await this.browser.authentication?.verify?.()||this.browser.authentication?.snapshot()||authentication;
-    if(!this.sameScope(scope,this.scope())||page.isClosed()||identity(page.url())!==documentIdentity)return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionPageChanged',permissionCheck:this.empty(targets,'page-changed',scope)};
-    // Loading the model and receiving the account's range snapshot are independent phases.
-    const needsRanges=raw.targets.some(t=>t.matches?.length),rangeUntil=Math.min(until,Date.now()+1800);
-    while(needsRanges&&!this.observations.some(o=>this.sameScope(o,scope)&&o.documentIdentity===documentIdentity)&&Date.now()<rangeUntil) {
-      if(!this.sameScope(scope,this.scope())||page.isClosed())break;
-      await new Promise(resolve=>setTimeout(resolve,50));
-    }
-    try {
-      const latest=await frame.evaluate(readPermissionPage,{targets,types:rangeTypes});
-      if(!this.sameScope(scope,this.scope())||latest.realm!==raw.realm||latest.fingerprint!==raw.fingerprint)
-        return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionPageChanged',permissionCheck:this.empty(targets,'model-changed',scope)};
-      raw=latest;permission=documentPermission(raw.primary,raw.secondary,raw.expired);
+    const documentIdentity=identity(config.documentUrl);
+    let observedAt=new Date(this.now()).toISOString(),latestAuth,recovered=false;
+    for(let frameAttempt=0;frameAttempt<3&&!recovered;frameAttempt++) {
+      raw=null;frame=undefined;stable=undefined;stableSince=this.now();
+      do {
+        if(this.stopped||scope.generation!==this.browser.generation||page?.isClosed?.()||page!==this.browser.page)return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionPageChanged',permissionCheck:this.empty(targets,'page-changed',scope)};
+        if(!this.sameScope(scope,this.scope())){scope=this.scope();raw=null;stable=undefined;stableSince=this.now();}
+        if(identity(page.url())!==documentIdentity){await new Promise(resolve=>setTimeout(resolve,100));continue;}
+        try {
+          const {candidates,sawTransient}=await this.evaluateDocumentFrames(page,config.documentUrl,targets);
+          if(candidates.length!==1){raw=null;if(sawTransient){stable=undefined;stableSince=this.now();}}else {[frame,raw]=candidates[0];}
+          if(raw) {
+            permission=documentPermission(raw.primary,raw.secondary,raw.expired);
+            const fingerprint=JSON.stringify([raw.realm,raw.revision,raw.fingerprint,raw.primary,raw.secondary,raw.expired]);
+            if(fingerprint!==stable){stable=fingerprint;stableSince=this.now();}
+            if(raw.denied||permission.value==='read-only'||(permission.value==='editable'&&raw.modelReady&&this.now()-stableSince>=250))break;
+          }
+        }catch(error){if(page?.isClosed?.())break;if(!frameGuard.isTransientFrameError(error))raw=null;else {raw=null;stable=undefined;stableSince=this.now();}}
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }while(Date.now()<until);
       observedAt=new Date(this.now()).toISOString();
-    }catch{return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionPageChanged',permissionCheck:this.empty(targets,'page-changed',scope)};}
+      if(!raw||!this.sameScope(scope,this.scope())||identity(page.url())!==documentIdentity)return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionInitializationTimeout',permissionCheck:this.empty(targets,'initialization-timeout',scope)};
+      // Drain already-observed response readers within the same bounded check budget.
+      await Promise.race([Promise.all([...this.pending]),new Promise(resolve=>{const timer=setTimeout(resolve,200);timer.unref?.();})]);
+      await this.browser.authentication?.waitForObservation?.(1200);
+      latestAuth=await this.browser.authentication?.verify?.()||this.browser.authentication?.snapshot()||authentication;
+      if(!this.sameScope(scope,this.scope())||page?.isClosed?.()||identity(page.url())!==documentIdentity)return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionPageChanged',permissionCheck:this.empty(targets,'page-changed',scope)};
+      // Loading the model and receiving the account's range snapshot are independent phases.
+      const needsRanges=raw.targets.some(t=>t.matches?.length),rangeUntil=Math.min(until,Date.now()+1800);
+      while(needsRanges&&!this.observations.some(o=>this.sameScope(o,scope)&&o.documentIdentity===documentIdentity)&&Date.now()<rangeUntil) {
+        if(!this.sameScope(scope,this.scope())||page?.isClosed?.())break;
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+      try {
+        const latest=await frame.evaluate(readPermissionPage,{targets,types:rangeTypes});
+        if(!this.sameScope(scope,this.scope())||latest.realm!==raw.realm||latest.fingerprint!==raw.fingerprint)
+          return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionPageChanged',permissionCheck:this.empty(targets,'model-changed',scope)};
+        raw=latest;permission=documentPermission(raw.primary,raw.secondary,raw.expired);
+        observedAt=new Date(this.now()).toISOString();
+        recovered=true;
+      }catch(error) {
+        const canRecover=!this.stopped&&scope.generation===this.browser.generation&&!page?.isClosed?.()&&page===this.browser.page&&Date.now()<until&&frameGuard.isTransientFrameError(error);
+        if(canRecover) {
+          try {
+            const {candidates}=await this.evaluateDocumentFrames(page,config.documentUrl,targets);
+            if(candidates.length===1&&this.sameScope(scope,this.scope())&&candidates[0][1].realm===raw.realm&&candidates[0][1].fingerprint===raw.fingerprint) {
+              [frame,raw]=candidates[0];
+              permission=documentPermission(raw.primary,raw.secondary,raw.expired);
+              observedAt=new Date(this.now()).toISOString();
+              recovered=true;
+              continue;
+            }
+          }catch {}
+          if(frameAttempt<2&&Date.now()<until) {
+            scope=this.scope();
+            await new Promise(resolve=>setTimeout(resolve,50));
+            continue;
+          }
+        }
+        return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionPageChanged',permissionCheck:this.empty(targets,'page-changed',scope)};
+      }
+    }
+    if(!recovered)return {documentAccess:'unknown',editPermission:'unknown',code:'PermissionPageChanged',permissionCheck:this.empty(targets,'page-changed',scope)};
     const observation=this.observations.find(o=>this.sameScope(o,scope)&&o.documentIdentity===documentIdentity&&this.now()-Date.parse(o.observedAt)<=rangeLifetimeMs);
     const privileges=new Map((observation?.records||[]).map(row=>[row.rangeId,row]));
     // Event/model changes after the first sample cannot reuse earlier range responses.

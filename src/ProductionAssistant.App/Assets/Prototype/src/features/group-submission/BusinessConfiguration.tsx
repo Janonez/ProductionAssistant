@@ -1,5 +1,5 @@
-import { Fragment, useRef, useState } from 'react'
-import { MapPin, MoreHorizontal, Plus } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { MoreHorizontal, Plus, RotateCcw } from 'lucide-react'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog'
 import { Badge } from '../../components/ui/badge'
@@ -8,14 +8,19 @@ import { Card } from '../../components/ui/card'
 import { Checkbox } from '../../components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../components/ui/dropdown-menu'
 import { Item, ItemActions, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from '../../components/ui/item'
+import { Spinner } from '../../components/ui/spinner'
 import { BusinessConfigDialog } from './BusinessConfigDialog'
-import { PositionPreviewDialog, PositionRecorderDialog } from './BusinessPositionField'
+import { permissionDisplay, PositionRecorderDialog, renderPermissionBadge } from './BusinessPositionField'
 import {
   formatPositionBadge,
   formatSourceBrief,
+  formatVerifiedPositionLine,
+  toPositionVerification,
   type BusinessDataOption,
   type BusinessListItem,
+  type BusinessPositionUpdate,
   type ConfigurationSaveResult,
+  type ConfiguredPosition,
   type RecordingStepInput,
   type SaveConfiguration,
   type SubmissionCatalogTable,
@@ -52,7 +57,9 @@ export function BusinessConfiguration({
 }) {
   const [editor, setEditor] = useState<{ business?: BusinessListItem } | null>(null)
   const [recorderSteps, setRecorderSteps] = useState<RecordingStepInput[] | null>(null)
-  const [previewOpen, setPreviewOpen] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState('')
+  const [saveConflict, setSaveConflict] = useState(false)
   const [removal, setRemoval] = useState<BusinessListItem | null>(null)
   const [removalError, setRemovalError] = useState<ConfigurationSaveResult>()
   const [removing, setRemoving] = useState(false)
@@ -63,6 +70,13 @@ export function BusinessConfiguration({
   const [batchRemoving, setBatchRemoving] = useState(false)
   const [refreshingCatalog, setRefreshingCatalog] = useState(false)
   const newButton = useRef<HTMLButtonElement>(null), returnFocus = useRef<HTMLElement | null>(null), openingDialog = useRef(false)
+  const verifySeq = useRef(0)
+  const hasRemotePreview = useRef(false)
+  const mounted = useRef(true)
+  const adapterRef = useRef(adapter)
+  const prevAdapter = useRef(adapter)
+  const prevCanPick = useRef(canPick)
+  adapterRef.current = adapter
 
   const configuredCount = items.filter(item => item.position.status === 'configured').length
   const needsRecording = items.filter(item => item.position.status !== 'configured')
@@ -70,6 +84,51 @@ export function BusinessConfiguration({
   const selectedItems = items.filter(item => selectedSet.has(item.id))
   const allSelected = items.length > 0 && selectedItems.length === items.length
   const someSelected = selectedItems.length > 0 && selectedItems.length < items.length
+
+  function clearErrorAndRemote() {
+    verifySeq.current += 1
+    setChecking(false)
+    setCheckError('')
+    setSaveConflict(false)
+    if (hasRemotePreview.current) {
+      hasRemotePreview.current = false
+      void adapterRef.current.clearPreview().catch(() => {})
+    }
+  }
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (hasRemotePreview.current) {
+        hasRemotePreview.current = false
+        void adapterRef.current.clearPreview().catch(() => {})
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (prevAdapter.current !== adapter) {
+      const prior = prevAdapter.current
+      prevAdapter.current = adapter
+      verifySeq.current += 1
+      setChecking(false)
+      setCheckError('')
+      setSaveConflict(false)
+      if (hasRemotePreview.current) {
+        hasRemotePreview.current = false
+        void prior.clearPreview().catch(() => {})
+      }
+    }
+  }, [adapter])
+
+  useEffect(() => {
+    const droppedConnection = prevCanPick.current && !canPick
+    prevCanPick.current = canPick
+    if ((droppedConnection || configuredCount === 0) && (checkError || checking || hasRemotePreview.current)) {
+      clearErrorAndRemote()
+    }
+  }, [canPick, configuredCount, checkError, checking])
 
   function toggleSelect(id: string, checked: boolean) {
     setSelectedIds(current => {
@@ -88,6 +147,8 @@ export function BusinessConfiguration({
     if (result.configuration) {
       setBatchRemovalOpen(false)
       setSelectedIds([])
+      setCheckError('')
+      setSaveConflict(false)
       if (result.configuration.businesses.length === 0) {
         setManaging(false)
       }
@@ -112,7 +173,11 @@ export function BusinessConfiguration({
     setRemoving(true)
     setRemovalError(undefined)
     const result = await save({ deleteBusinessId: removal.id })
-    if (result.configuration) setRemoval(null)
+    if (result.configuration) {
+      setRemoval(null)
+      setCheckError('')
+      setSaveConflict(false)
+    }
     else setRemovalError(result)
     setRemoving(false)
   }
@@ -131,14 +196,54 @@ export function BusinessConfiguration({
   function openRecorder(targets: readonly { id: string; name: string }[], target?: HTMLElement) {
     if (!canPick || targets.length === 0) return
     if (target) returnFocus.current = target
-    setPreviewOpen(false)
+    hasRemotePreview.current = false
+    setCheckError('')
+    setSaveConflict(false)
     setRecorderSteps(targets.map(item => ({ businessId: item.id, name: item.name })))
   }
 
-  function openPreview(target: HTMLElement) {
-    if (!canPick || configuredCount === 0) return
-    returnFocus.current = target
-    setPreviewOpen(true)
+  async function runVerification() {
+    if (!canPick || configuredCount === 0 || checking) return
+    const configuredItems = items.filter(
+      (item): item is BusinessListItem & { position: ConfiguredPosition } => item.position.status === 'configured',
+    )
+    if (configuredItems.length === 0) return
+    const previewInputs = configuredItems.map(item => ({
+      businessId: item.id,
+      name: item.name,
+      position: item.position,
+    }))
+    const seq = ++verifySeq.current
+    setChecking(true)
+    setCheckError('')
+    setSaveConflict(false)
+    try {
+      const data = await adapter.previewPositions(previewInputs, { highlight: true })
+      if (!mounted.current || seq !== verifySeq.current) return
+      hasRemotePreview.current = true
+      const byId = new Map(data.items.map(entry => [entry.businessId, entry]))
+      const checkedAt = new Date().toISOString()
+      const updates: BusinessPositionUpdate[] = configuredItems.map(item => ({
+        id: item.id,
+        position: {
+          ...item.position,
+          verification: toPositionVerification(byId.get(item.id), data.sheet, checkedAt),
+        },
+      }))
+      const saved = await save({ businessPositions: updates })
+      if (!mounted.current || seq !== verifySeq.current) return
+      if (!saved.configuration) {
+        setSaveConflict(Boolean(saved.conflict))
+        setCheckError(saved.error || '核对结果保存失败，请重试。')
+      }
+    } catch (err) {
+      if (!mounted.current || seq !== verifySeq.current) return
+      setCheckError(err instanceof Error ? err.message : '核对位置失败，请重试。')
+    } finally {
+      if (mounted.current && seq === verifySeq.current) {
+        setChecking(false)
+      }
+    }
   }
 
   return <section aria-labelledby="business-configuration-title" className="min-w-0 space-y-3">
@@ -156,7 +261,9 @@ export function BusinessConfiguration({
               <Button size="sm" disabled={!canPick} onClick={event => openRecorder(needsRecording, event.currentTarget)}>录制填写位置</Button>
             )}
             {configuredCount > 0 && (
-              <Button size="sm" variant="outline" disabled={!canPick} onClick={event => openPreview(event.currentTarget)}>预览位置</Button>
+              <Button size="sm" variant="outline" disabled={!canPick || checking} onClick={() => void runVerification()}>
+                {checking ? <><Spinner />核对中…</> : '核对位置'}
+              </Button>
             )}
             {items.length > 0 && (
               <Button size="sm" variant="outline" onClick={() => { setSelectedIds([]); setManaging(true) }}>批量管理</Button>
@@ -188,6 +295,34 @@ export function BusinessConfiguration({
             {openSettings && (
               <Button type="button" size="sm" variant="outline" onClick={openSettings}>前往连接设置</Button>
             )}
+          </span>
+        </AlertDescription>
+      </Alert>
+    )}
+
+    {checkError && (
+      <Alert variant="destructive">
+        <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+          <span>{checkError}</span>
+          <span className="flex items-center gap-2">
+            {saveConflict && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  if (await refresh()) {
+                    setCheckError('')
+                    setSaveConflict(false)
+                  }
+                }}
+              >
+                刷新配置
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="outline" disabled={!canPick || checking} onClick={() => void runVerification()}>
+              重试
+            </Button>
           </span>
         </AlertDescription>
       </Alert>
@@ -240,13 +375,17 @@ export function BusinessConfiguration({
             const posBadge = formatPositionBadge(item.position)
             const sourceBrief = formatSourceBrief(item.dataSource)
             const sourceNeedsRebind = item.dataSourceStatus === 'needs_rebind'
-            const needsRecord = item.position.status !== 'configured'
+            const configuredPosition = item.position.status === 'configured' ? item.position : null
+            const needsRecord = configuredPosition === null
+            const verification = configuredPosition?.verification ?? undefined
+            const permDisplay = verification?.status === 'ok' ? permissionDisplay(verification.permission) : null
+            const needsReRecordAction = Boolean(
+              configuredPosition && (
+                verification?.status === 'error' ||
+                (verification?.status === 'ok' && (verification.missingDates?.length ?? 0) > 0)
+              ),
+            )
             const isSelected = selectedSet.has(item.id)
-            const badgeClassName = posBadge.tone === 'destructive'
-              ? 'max-w-48 truncate border-destructive/25 bg-destructive/10 text-destructive'
-              : posBadge.tone === 'muted'
-                ? 'max-w-48 truncate text-muted-foreground'
-                : 'max-w-48 truncate font-normal'
             return <Fragment key={item.id}>
               {index > 0 && <ItemSeparator />}
               <Item size="sm" role="listitem" className="min-h-14 rounded-none border-0">
@@ -260,16 +399,48 @@ export function BusinessConfiguration({
                 <ItemContent className="min-w-0">
                   <ItemTitle className="flex-wrap items-center gap-2">
                     <span className="min-w-0 truncate">{item.name}</span>
-                    <Badge variant={posBadge.variant} title={posBadge.title} className={badgeClassName}>
-                      {(posBadge.tone === 'located' || posBadge.tone === 'fixed') && (
-                        <MapPin className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      )}
-                      <span className="truncate">{posBadge.label}</span>
-                    </Badge>
+                    {item.position.status === 'unconfigured' && (
+                      <Badge variant="outline" className="text-muted-foreground">待录制位置</Badge>
+                    )}
+                    {item.position.status === 'invalid' && (
+                      <Badge variant="secondary" className="border-destructive/25 bg-destructive/10 text-destructive">需重新录制</Badge>
+                    )}
+                    {configuredPosition && !verification && (
+                      <Badge variant="outline" className="text-muted-foreground">待核对</Badge>
+                    )}
+                    {configuredPosition && verification?.status === 'error' && (
+                      <Badge variant="destructive">定位异常</Badge>
+                    )}
+                    {configuredPosition && verification?.status === 'ok' && (
+                      renderPermissionBadge(verification.permission) ?? <Badge variant="outline">已核对</Badge>
+                    )}
+                    {configuredPosition && verification?.status === 'ok' && verification.crossMonthVerified && (
+                      <Badge variant="outline">跨月已验证</Badge>
+                    )}
                     {sourceNeedsRebind && <Badge variant="destructive">待重绑</Badge>}
+                    {sourceBrief && (
+                      <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{sourceBrief}</span>
+                    )}
                   </ItemTitle>
-                  {sourceBrief && (
-                    <div className="truncate text-xs text-muted-foreground">{sourceBrief}</div>
+                  {configuredPosition && (
+                    verification?.status === 'ok' ? (
+                      <div data-slot="position-line" className="text-xs text-muted-foreground">
+                        <span>{formatVerifiedPositionLine(verification, configuredPosition.mode)}</span>
+                        {permDisplay?.message && (
+                          <span data-slot="position-permission-note" className={permDisplay.blocked ? 'text-destructive' : ''}>
+                            {' · '}{permDisplay.message}
+                          </span>
+                        )}
+                      </div>
+                    ) : verification?.status === 'error' ? (
+                      <div data-slot="position-line" className="text-xs text-destructive">
+                        {verification.error?.message || '定位异常，请重新录制'}
+                      </div>
+                    ) : (
+                      <div data-slot="position-line" title={posBadge.title} className="truncate text-xs text-muted-foreground">
+                        {posBadge.label}
+                      </div>
+                    )
                   )}
                 </ItemContent>
                 {!managing && (
@@ -290,6 +461,11 @@ export function BusinessConfiguration({
                     {needsRecord && (
                       <Button type="button" size="sm" variant="outline" disabled={!canPick} onClick={event => openRecorder([item], event.currentTarget)}>
                         录制
+                      </Button>
+                    )}
+                    {!needsRecord && needsReRecordAction && (
+                      <Button type="button" size="sm" variant="outline" disabled={!canPick} onClick={event => openRecorder([item], event.currentTarget)}>
+                        <RotateCcw aria-hidden="true" />重新录制
                       </Button>
                     )}
                     <DropdownMenu modal={false}>
@@ -360,16 +536,6 @@ export function BusinessConfiguration({
         onSavePositions={businessPositions => save({ businessPositions })}
         onRefreshConfig={refresh}
         onClose={() => setRecorderSteps(null)}
-        onCloseAutoFocus={restoreFocus}
-      />
-    )}
-
-    {previewOpen && (
-      <PositionPreviewDialog
-        items={items}
-        adapter={adapter}
-        onReRecord={business => openRecorder([business])}
-        onClose={() => setPreviewOpen(false)}
         onCloseAutoFocus={restoreFocus}
       />
     )}

@@ -9,7 +9,7 @@ const vm = require('node:vm');
 
 // Execute the real main entry and IPC handler with inert Electron/Sidecar objects.
 // This checks wiring and security, not native Windows painting.
-async function fixture(environment = 'Development') {
+async function fixture(environment = 'Development', { emitOnThemeSource = true } = {}) {
   const ipcMain = new EventEmitter();
   const loaded = [], overlays = [], menuVisibility = [];
   let menu;
@@ -35,7 +35,7 @@ async function fixture(environment = 'Development') {
   Object.defineProperties(nativeTheme, {
     themeSource: {
       get: () => themeSource,
-      set(value) { themeSource = value; nativeTheme.emit('updated'); },
+      set(value) { themeSource = value; if (emitOnThemeSource) nativeTheme.emit('updated'); },
     },
     shouldUseDarkColors: { get: () => themeSource === 'dark' || themeSource === 'system' && systemDark },
   });
@@ -148,8 +148,8 @@ test('window enables official native controls overlay with immediate display and
   const { options } = await fixture();
   for (const key of ['frame', 'show']) assert.equal(options[key], undefined);
   assert.equal(options.titleBarStyle, 'hidden');
-  assert.deepEqual(JSON.parse(JSON.stringify(options.titleBarOverlay)), { color: '#ffffff', symbolColor: '#020618', height: 32 });
-  assert.equal(options.backgroundColor, '#ffffff');
+  assert.deepEqual(JSON.parse(JSON.stringify(options.titleBarOverlay)), { color: '#00000000', symbolColor: '#1D1D1F', height: 32 });
+  assert.equal(options.backgroundColor, '#F4F5F8');
   assert.equal(options.autoHideMenuBar, true);
   assert.equal(options.webPreferences.contextIsolation, true);
   assert.equal(options.webPreferences.sandbox, true);
@@ -161,19 +161,31 @@ test('overlay uses the same palette for explicit dark and system dark and follow
   const f = await fixture();
   f.send({ type: 'app.theme', theme: 'dark' });
   const dark = f.overlays.at(-1);
-  assert.deepEqual(dark, { color: '#020618', symbolColor: '#f8fafc' });
+  assert.deepEqual(dark, { color: '#00000000', symbolColor: '#F5F5F7' });
   f.setSystemDark(true);
   f.send({ type: 'app.theme', theme: 'system' });
   assert.equal(f.nativeTheme.themeSource, 'system');
   assert.deepEqual(f.overlays.at(-1), dark);
   f.setSystemDark(false);
-  assert.deepEqual(f.overlays.at(-1), { color: '#ffffff', symbolColor: '#020618' });
+  assert.deepEqual(f.overlays.at(-1), { color: '#00000000', symbolColor: '#1D1D1F' });
   f.send({ type: 'app.theme', theme: 'light' });
   f.setSystemDark(true);
-  assert.deepEqual(f.overlays.at(-1), { color: '#ffffff', symbolColor: '#020618' });
+  assert.deepEqual(f.overlays.at(-1), { color: '#00000000', symbolColor: '#1D1D1F' });
   const count = f.overlays.length;
   f.window.destroyed = true;
   f.setSystemDark(false);
+  assert.equal(f.overlays.length, count);
+});
+
+test('app.theme updates titleBarOverlay immediately even when nativeTheme does not emit updated, and guards destroyed windows', async () => {
+  const f = await fixture('Development', { emitOnThemeSource: false });
+  f.send({ type: 'app.theme', theme: 'dark' });
+  assert.deepEqual(f.overlays.at(-1), { color: '#00000000', symbolColor: '#F5F5F7' });
+  f.send({ type: 'app.theme', theme: 'light' });
+  assert.deepEqual(f.overlays.at(-1), { color: '#00000000', symbolColor: '#1D1D1F' });
+  const count = f.overlays.length;
+  f.window.destroyed = true;
+  f.send({ type: 'app.theme', theme: 'dark' });
   assert.equal(f.overlays.length, count);
 });
 

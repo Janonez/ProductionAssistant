@@ -20,6 +20,8 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         var initial = Store.Read(Document, [Source]);
         Assert.Equal(0, initial.Revision);
         Assert.Equal("09:00", initial.Rules.Time);
+        Assert.Equal("yesterday", initial.Rules.BusinessDateMode);
+        Assert.Equal("ask", initial.Rules.ConflictPolicy);
         Assert.Empty(initial.Businesses);
         Assert.False(File.Exists(FilePath));
         var saved = Store.Save(Json(new { revision = 0, rules = initial.Rules with { Automatic = true } }), Document, [Source]);
@@ -33,13 +35,87 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
     public void Validates_each_rule_field_and_preserves_the_revision_on_failure()
     {
         var rules = GroupSubmissionRules.Defaults();
-        var invalid = Store.Save(Json(new { revision = 0, rules = rules with { Time = "24:00", Weekdays = [], RetryMinutes = 0, RetryUntil = "9:00" } }), Document, [Source]);
+        var invalid = Store.Save(Json(new
+        {
+            revision = 0,
+            rules = rules with { Time = "24:00", Weekdays = [], RetryMinutes = 0, RetryUntil = "9:00", BusinessDateMode = "tomorrow", ConflictPolicy = "overwrite" }
+        }), Document, [Source]);
         Assert.Null(invalid.Configuration);
-        Assert.Equal(new[] { "rules.retryMinutes", "rules.retryUntil", "rules.time", "rules.weekdays" }, invalid.FieldErrors!.Keys.Order());
+        Assert.Equal(
+            new[] { "rules.businessDateMode", "rules.conflictPolicy", "rules.retryMinutes", "rules.retryUntil", "rules.time", "rules.weekdays" },
+            invalid.FieldErrors!.Keys.Order());
         var invalidDeadline = Store.Save(Json(new { revision = 0, rules = rules with { Weekdays = [1, 1], RetryUntil = rules.Time } }), Document, [Source]);
         Assert.Contains("rules.retryUntil", invalidDeadline.FieldErrors!.Keys);
         Assert.Contains("rules.weekdays", invalidDeadline.FieldErrors.Keys);
         Assert.Equal(0, Store.Read(Document, [Source]).Revision);
+    }
+
+    [Fact]
+    public void Backfills_legacy_rules_missing_new_fields_and_roundtrips_new_modes()
+    {
+        Directory.CreateDirectory(_directory);
+        var legacyJson = JsonSerializer.Serialize(new
+        {
+            revision = 2,
+            businesses = Array.Empty<object>(),
+            rules = new
+            {
+                automatic = true,
+                time = "08:30",
+                weekdays = new[] { 1, 2, 3, 4, 5 },
+                missingData = "skip",
+                retryMinutes = 15,
+                retryUntil = "18:30"
+            }
+        }, JsonOptions);
+        File.WriteAllText(FilePath, legacyJson);
+
+        var diagnostics = new List<string>();
+        var store = new GroupSubmissionConfigurationStore(FilePath, diagnostics.Add);
+        var view = store.Read(Document, [Source]);
+        Assert.Empty(diagnostics);
+        Assert.Empty(Directory.GetFiles(_directory, "*.bak"));
+        Assert.Equal(2, view.Revision);
+        Assert.Equal("yesterday", view.Rules.BusinessDateMode);
+        Assert.Equal("ask", view.Rules.ConflictPolicy);
+
+        var updated = store.Save(Json(new
+        {
+            revision = 2,
+            rules = view.Rules with { BusinessDateMode = "today", ConflictPolicy = "skip" }
+        }), Document, [Source]);
+        Assert.NotNull(updated.Configuration);
+        Assert.Equal("today", updated.Configuration.Rules.BusinessDateMode);
+        Assert.Equal("skip", updated.Configuration.Rules.ConflictPolicy);
+
+        var reloaded = store.Read(Document, [Source]);
+        Assert.Equal(3, reloaded.Revision);
+        Assert.Equal("today", reloaded.Rules.BusinessDateMode);
+        Assert.Equal("skip", reloaded.Rules.ConflictPolicy);
+    }
+
+    [Fact]
+    public void Reads_group_submission_runs_from_empty_missing_and_filtered_store()
+    {
+        var runsPath = Path.Combine(_directory, GroupSubmissionRunsStore.FileName);
+        Assert.Empty(GroupSubmissionRunsStore.Read(runsPath, "doc-1", 20));
+
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(runsPath, JsonSerializer.Serialize(new object[]
+        {
+            new { runId = "r1", documentId = "doc-1", startedAt = "2026-12-01T09:00:00+08:00", overallStatus = "succeeded" },
+            new { runId = "r2", documentId = "doc-2", startedAt = "2026-12-03T09:00:00+08:00", overallStatus = "failed" },
+            new { runId = "r3", documentId = "doc-1", startedAt = "2026-12-04T09:00:00+08:00", overallStatus = "pending_auth" },
+            new { runId = "r4", documentId = "doc-1", startedAt = "2026-12-02T09:00:00+08:00", overallStatus = "partial" },
+        }, JsonOptions));
+
+        var doc1Runs = GroupSubmissionRunsStore.Read(runsPath, "doc-1", 2);
+        Assert.Equal(2, doc1Runs.Length);
+        Assert.Equal("r3", doc1Runs[0].GetProperty("runId").GetString());
+        Assert.Equal("r4", doc1Runs[1].GetProperty("runId").GetString());
+
+        var allRuns = GroupSubmissionRunsStore.Read(runsPath, null, 200);
+        Assert.Equal(4, allRuns.Length);
     }
 
     [Fact]
@@ -103,7 +179,7 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         {
             revision = 0,
             documentRevision = Document.Revision,
-            businesses = new[]
+            businesses = new object[]
             {
                 new GroupSubmissionBusiness("b1", "下料量", Source, new("unconfigured")),
                 new GroupSubmissionBusiness("b2", "焊接量", SecondSource, new("unconfigured")),
@@ -119,7 +195,7 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         {
             revision = 1,
             documentRevision = Document.Revision,
-            businesses = new[]
+            businesses = new object[]
             {
                 new GroupSubmissionBusiness("b3", "合法业务", Source, new("unconfigured")),
                 new GroupSubmissionBusiness("b4", "下料量", SecondSource, new("unconfigured")),
@@ -162,6 +238,155 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
     }
 
     [Fact]
+    public void Persists_position_verification_supports_legacy_missing_verification_and_rejects_invalid_fields()
+    {
+        Directory.CreateDirectory(_directory);
+        var legacyJson = JsonSerializer.Serialize(new
+        {
+            revision = 1,
+            rules = GroupSubmissionRules.Defaults(),
+            businesses = new object[]
+            {
+                new
+                {
+                    id = "b1",
+                    name = "下料量",
+                    dataSource = Source,
+                    documentId = Document.Id,
+                    documentRevision = Document.Revision,
+                    position = new
+                    {
+                        status = "configured",
+                        mode = "identity",
+                        summary = "下料 · 滨海公司 · 吨",
+                        identity = IdentityPosition().Identity,
+                    }
+                },
+                new
+                {
+                    id = "b2",
+                    name = "焊接量",
+                    dataSource = SecondSource,
+                    documentId = Document.Id,
+                    documentRevision = Document.Revision,
+                    position = FixedPosition(),
+                }
+            }
+        }, JsonOptions);
+        File.WriteAllText(FilePath, legacyJson);
+
+        var diagnostics = new List<string>();
+        var store = new GroupSubmissionConfigurationStore(FilePath, diagnostics.Add);
+        var initial = store.Read(Document, [Source, SecondSource]);
+        Assert.Empty(diagnostics);
+        Assert.Empty(Directory.GetFiles(_directory, "*.bak"));
+        Assert.Null(initial.Businesses[0].Position.Verification);
+        Assert.Null(initial.Businesses[1].Position.Verification);
+
+        var okVerification = new GroupSubmissionPositionVerification(
+            Status: "ok",
+            Sheet: "  下料、焊接（26年12月） ",
+            FirstDate: "2026-12-01",
+            LastDate: "2026-12-31",
+            FirstAddress: " f9 ",
+            LastAddress: " aj9 ",
+            SpacingText: " 逐列相邻 ",
+            MatchedDays: 31,
+            TotalDaysInMonth: 31,
+            MissingDates: [],
+            CrossMonthVerified: true,
+            Permission: new("writable"),
+            Error: null,
+            CheckedAt: "2026-12-07T05:00:00Z");
+
+        var errorVerification = new GroupSubmissionPositionVerification(
+            Status: "error",
+            Sheet: "日报",
+            Error: new("RowNotFound", "未找到对应行标题"),
+            CheckedAt: "2026-12-07T05:00:00Z");
+
+        var saved = store.Save(Json(new
+        {
+            revision = 1,
+            documentRevision = Document.Revision,
+            businessPositions = new[]
+            {
+                new GroupSubmissionPositionUpdate("b1", IdentityPosition() with { Verification = okVerification }),
+                new GroupSubmissionPositionUpdate("b2", FixedPosition() with { Verification = errorVerification }),
+            }
+        }), Document, [Source, SecondSource]);
+
+        Assert.NotNull(saved.Configuration);
+        var reloaded = store.Read(Document, [Source, SecondSource]);
+        var b1 = Assert.Single(reloaded.Businesses, b => b.Id == "b1");
+        Assert.NotNull(b1.Position.Verification);
+        Assert.Equal("ok", b1.Position.Verification!.Status);
+        Assert.Equal("下料、焊接（26年12月）", b1.Position.Verification.Sheet);
+        Assert.Equal("F9", b1.Position.Verification.FirstAddress);
+        Assert.Equal("AJ9", b1.Position.Verification.LastAddress);
+        Assert.Equal("逐列相邻", b1.Position.Verification.SpacingText);
+        Assert.Equal(31, b1.Position.Verification.MatchedDays);
+        Assert.Equal(31, b1.Position.Verification.TotalDaysInMonth);
+        Assert.True(b1.Position.Verification.CrossMonthVerified);
+        Assert.Equal("writable", b1.Position.Verification.Permission?.Status);
+        Assert.Null(b1.Position.Verification.Error);
+
+        var b2 = Assert.Single(reloaded.Businesses, b => b.Id == "b2");
+        Assert.NotNull(b2.Position.Verification);
+        Assert.Equal("error", b2.Position.Verification!.Status);
+        Assert.Equal("RowNotFound", b2.Position.Verification.Error?.Code);
+        Assert.Equal("未找到对应行标题", b2.Position.Verification.Error?.Message);
+        Assert.Null(b2.Position.Verification.FirstAddress);
+
+        // Editing a business keeps persisted verification cleanly.
+        var edited = store.Save(Json(new
+        {
+            revision = 2,
+            documentRevision = Document.Revision,
+            business = b1 with { Name = "下料量（重命名）" }
+        }), Document, [Source, SecondSource]);
+        Assert.NotNull(edited.Configuration);
+        Assert.Equal("writable", Assert.Single(edited.Configuration.Businesses, b => b.Id == "b1").Position.Verification?.Permission?.Status);
+
+        // Document revision change invalidates position and drops stale verification.
+        var invalidatedView = store.Read(Document with { Revision = Document.Revision + 1 }, [Source, SecondSource]);
+        Assert.All(invalidatedView.Businesses, b =>
+        {
+            Assert.Equal("invalid", b.Position.Status);
+            Assert.Null(b.Position.Verification);
+        });
+
+        // Invalid verification payloads are rejected without incrementing revision.
+        var badCases = new[]
+        {
+            okVerification with { Status = "bogus" },
+            okVerification with { Error = new("RowNotFound", "bad") },
+            errorVerification with { Error = null },
+            okVerification with { Permission = new("admin") },
+            okVerification with { FirstDate = "2026/12/01" },
+            okVerification with { FirstAddress = "99Z" },
+            okVerification with { MatchedDays = -1 },
+            okVerification with { MatchedDays = 31, TotalDaysInMonth = 30 },
+            okVerification with { CheckedAt = "not-a-timestamp" },
+        };
+        foreach (var badVer in badCases)
+        {
+            var rejected = store.Save(Json(new
+            {
+                revision = 3,
+                documentRevision = Document.Revision,
+                businessPositions = new[]
+                {
+                    new GroupSubmissionPositionUpdate("b1", IdentityPosition() with { Verification = badVer }),
+                }
+            }), Document, [Source, SecondSource]);
+            Assert.Null(rejected.Configuration);
+            Assert.Contains("businessPositions[0].position", rejected.FieldErrors!.Keys);
+        }
+        Assert.Equal(3, store.Read(Document, [Source, SecondSource]).Revision);
+    }
+
+    [Fact]
     public void Legacy_sample_positions_on_disk_are_marked_invalid_without_failing_validation()
     {
         Directory.CreateDirectory(_directory);
@@ -169,7 +394,7 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         {
             revision = 3,
             rules = GroupSubmissionRules.Defaults(),
-            businesses = new[]
+            businesses = new object[]
             {
                 new
                 {
@@ -261,6 +486,128 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         Assert.Equal(expected.AddDays(7), TencentSheetTaskScheduler.NextGroupSubmissionRun(rules, true, expected.AddDays(2).AddMinutes(1), zone));
         Assert.Null(TencentSheetTaskScheduler.NextGroupSubmissionRun(rules, false, monday, zone));
         Assert.Null(TencentSheetTaskScheduler.NextGroupSubmissionRun(rules with { Automatic = false }, true, monday, zone));
+    }
+
+    [Fact]
+    public void Computes_readiness_across_all_states_without_persisting_readiness_to_disk()
+    {
+        var unconfiguredCatalog = new GroupSubmissionCatalogContext([], CatalogStatus: "unconfigured");
+        var unconfiguredView = Store.Read(null, unconfiguredCatalog);
+        Assert.Equal(0, unconfiguredView.Readiness.TotalBusinesses);
+        Assert.Equal(0, unconfiguredView.Readiness.RunnableBusinesses);
+        Assert.Equal(0, unconfiguredView.Readiness.NeedsRebindCount);
+        Assert.Equal(0, unconfiguredView.Readiness.NeedsPositionCount);
+        Assert.Equal(0, unconfiguredView.Readiness.VerificationErrorCount);
+        Assert.Equal(
+            new[] { "DocumentUnconfigured", "CatalogUnavailable", "NoBusinesses" },
+            unconfiguredView.Readiness.Issues.Select(i => i.Code));
+        Assert.Equal(
+            new[] { "connection", "catalog", "business" },
+            unconfiguredView.Readiness.Issues.Select(i => i.Scope));
+        Assert.All(unconfiguredView.Readiness.Issues, i => Assert.Null(i.BusinessId));
+
+        var okVerification = new GroupSubmissionPositionVerification(
+            Status: "ok",
+            Sheet: "下料、焊接（26年12月）",
+            FirstDate: "2026-12-01",
+            LastDate: "2026-12-31",
+            FirstAddress: "F9",
+            LastAddress: "AJ9",
+            SpacingText: "逐列相邻",
+            MatchedDays: 31,
+            TotalDaysInMonth: 31,
+            MissingDates: [],
+            CrossMonthVerified: true,
+            Permission: new("writable"),
+            Error: null,
+            CheckedAt: "2026-12-07T05:00:00Z");
+
+        var errorVerification = new GroupSubmissionPositionVerification(
+            Status: "error",
+            Sheet: "日报",
+            Error: new("RowNotFound", "表中找不到对应业务行"),
+            CheckedAt: "2026-12-07T05:00:00Z");
+
+        var missingSource = new GroupSubmissionSource("table/missing", "数据表 · 已删指标", "table", "missing");
+        var readyCatalog = new GroupSubmissionCatalogContext([Source, SecondSource, missingSource], CatalogStatus: "ready");
+
+        var saved = Store.Save(Json(new
+        {
+            revision = 0,
+            documentRevision = Document.Revision,
+            businesses = new object[]
+            {
+                new GroupSubmissionBusiness("b-ok", "已核对业务", Source, IdentityPosition() with { Verification = okVerification }),
+                new GroupSubmissionBusiness("b-legacy", "未核对历史业务", SecondSource, FixedPosition()),
+                new GroupSubmissionBusiness("b-unconf", "待录制业务", Source, new("unconfigured")),
+                new GroupSubmissionBusiness("b-ver-err", "核对异常业务", SecondSource, IdentityPosition() with { Verification = errorVerification }),
+                new GroupSubmissionBusiness("b-rebind", "待重绑业务", missingSource, IdentityPosition() with { Verification = okVerification }),
+            }
+        }), Document, readyCatalog);
+
+        Assert.NotNull(saved.Configuration);
+        var mixedCatalog = new GroupSubmissionCatalogContext([Source, SecondSource], CatalogStatus: "ready");
+        var mixedView = Store.Read(Document, mixedCatalog);
+        Assert.Equal(5, mixedView.Readiness.TotalBusinesses);
+        Assert.Equal(2, mixedView.Readiness.RunnableBusinesses);
+        Assert.Equal(1, mixedView.Readiness.NeedsRebindCount);
+        Assert.Equal(1, mixedView.Readiness.NeedsPositionCount);
+        Assert.Equal(1, mixedView.Readiness.VerificationErrorCount);
+        Assert.True(mixedView.HasBusiness);
+
+        var issuesByCode = mixedView.Readiness.Issues.ToDictionary(i => (i.Code, i.BusinessId));
+        Assert.Equal(3, issuesByCode.Count);
+        Assert.Equal("position", issuesByCode[("PositionUnconfigured", "b-unconf")].Scope);
+        Assert.Equal("position", issuesByCode[("PositionVerificationError", "b-ver-err")].Scope);
+        Assert.Contains("表中找不到对应业务行", issuesByCode[("PositionVerificationError", "b-ver-err")].Message);
+        Assert.Equal("business", issuesByCode[("DataSourceNeedsRebind", "b-rebind")].Scope);
+
+        // Catalog error surfaces CatalogUnavailable and prevents runnable count without fabricating needsRebind.
+        var erroredCatalog = new GroupSubmissionCatalogContext([], CatalogStatus: "error", CatalogError: "Teable 鉴权失败");
+        var erroredView = Store.Read(Document, erroredCatalog);
+        Assert.Equal(5, erroredView.Readiness.TotalBusinesses);
+        Assert.Equal(0, erroredView.Readiness.RunnableBusinesses);
+        Assert.Equal(0, erroredView.Readiness.NeedsRebindCount);
+        Assert.Equal(1, erroredView.Readiness.NeedsPositionCount);
+        Assert.Equal(1, erroredView.Readiness.VerificationErrorCount);
+        var catalogIssue = Assert.Single(erroredView.Readiness.Issues, i => i.Code == "CatalogUnavailable");
+        Assert.Equal("catalog", catalogIssue.Scope);
+        Assert.Equal("Teable 鉴权失败", catalogIssue.Message);
+
+        // Document revision bump marks configured positions invalid and clears verification errors.
+        var invalidatedView = Store.Read(Document with { Revision = Document.Revision + 1 }, mixedCatalog);
+        Assert.Equal(5, invalidatedView.Readiness.TotalBusinesses);
+        Assert.Equal(0, invalidatedView.Readiness.RunnableBusinesses);
+        Assert.Equal(1, invalidatedView.Readiness.NeedsRebindCount);
+        Assert.Equal(5, invalidatedView.Readiness.NeedsPositionCount);
+        Assert.Equal(0, invalidatedView.Readiness.VerificationErrorCount);
+        Assert.Contains(invalidatedView.Readiness.Issues, i => i.Code == "PositionUnconfigured" && i.BusinessId == "b-unconf");
+        Assert.Equal(4, invalidatedView.Readiness.Issues.Count(i => i.Code == "PositionInvalid"));
+        Assert.Contains(invalidatedView.Readiness.Issues, i => i.Code == "DataSourceNeedsRebind" && i.BusinessId == "b-rebind");
+        Assert.Contains(invalidatedView.Readiness.Issues, i => i.Code == "PositionInvalid" && i.BusinessId == "b-rebind");
+
+        // All-ready state returns zero problem counts and empty issues on both Save and Read.
+        var fixAll = Store.Save(Json(new
+        {
+            revision = 1,
+            documentRevision = Document.Revision,
+            deleteBusinessIds = new[] { "b-unconf", "b-ver-err", "b-rebind" }
+        }), Document, mixedCatalog);
+        Assert.NotNull(fixAll.Configuration);
+        Assert.Equal(2, fixAll.Configuration.Readiness.TotalBusinesses);
+        Assert.Equal(2, fixAll.Configuration.Readiness.RunnableBusinesses);
+        Assert.Equal(0, fixAll.Configuration.Readiness.NeedsRebindCount);
+        Assert.Equal(0, fixAll.Configuration.Readiness.NeedsPositionCount);
+        Assert.Equal(0, fixAll.Configuration.Readiness.VerificationErrorCount);
+        Assert.Empty(fixAll.Configuration.Readiness.Issues);
+
+        var reloadedReady = Store.Read(Document, mixedCatalog);
+        Assert.Equal(2, reloadedReady.Readiness.RunnableBusinesses);
+        Assert.Empty(reloadedReady.Readiness.Issues);
+
+        // Readiness must remain computed at runtime and never be persisted to disk JSON.
+        using var diskJson = JsonDocument.Parse(File.ReadAllText(FilePath));
+        Assert.False(diskJson.RootElement.TryGetProperty("readiness", out _));
     }
 
     private static JsonElement Json<T>(T value) => JsonSerializer.SerializeToElement(value, JsonOptions);

@@ -34,6 +34,7 @@ async function main(){
       let summary={configRevision:0,state:'NotConnected'};
       const config={documentUrl:'https://docs.qq.com/sheet/fixture',fields:[],rules:{}};
       let groupConfiguration = { revision: 0, businesses: [], hasBusiness: false, nextRunAt: null,
+        readiness: { totalBusinesses: 0, runnableBusinesses: 0, needsRebindCount: 0, needsPositionCount: 0, verificationErrorCount: 0, issues: [{ scope: 'business', code: 'NoBusinesses', message: '尚未添加填报业务，请先添加业务并录制填报位置。' }] },
         rules: { automatic: false, time: '08:45', weekdays: [1, 2, 3, 4, 5, 6, 0], missingData: 'wait', retryMinutes: 10, retryUntil: '18:00' },
         dataOptions: [{ value: 'table/runtime', label: '设备 · 运行时长', sourceId: 'table', fieldId: 'runtime' },
           { value: 'table/stock', label: '设备 · 入库量', sourceId: 'table', fieldId: 'stock' }] };
@@ -69,7 +70,12 @@ async function main(){
               groupConfiguration.businesses = groupConfiguration.businesses.filter(item => !removed.has(item.id));
             }
             if(rules) groupConfiguration.rules = rules;
-            groupConfiguration.hasBusiness = groupConfiguration.businesses.some(item => item.position?.status === 'configured');
+            const totalBusinesses = groupConfiguration.businesses.length;
+            const runnableBusinesses = groupConfiguration.businesses.filter(item => item.position?.status === 'configured' && item.position?.verification?.status !== 'error').length;
+            const needsPositionCount = groupConfiguration.businesses.filter(item => item.position?.status === 'unconfigured' || item.position?.status === 'invalid').length;
+            const verificationErrorCount = groupConfiguration.businesses.filter(item => item.position?.status === 'configured' && item.position?.verification?.status === 'error').length;
+            groupConfiguration.readiness = { totalBusinesses, runnableBusinesses, needsRebindCount: 0, needsPositionCount, verificationErrorCount, issues: [] };
+            groupConfiguration.hasBusiness = runnableBusinesses > 0;
             groupConfiguration.nextRunAt = groupConfiguration.hasBusiness && groupConfiguration.rules.automatic ? '2026-11-25T'+groupConfiguration.rules.time+':00' : null;
             groupConfiguration.revision++;
             data = { configuration: structuredClone(groupConfiguration) };

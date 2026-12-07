@@ -13,7 +13,9 @@ const {
   inferFixedPosition,
   locateFixedPosition,
   choosePreviewDate,
+  mapTargetPermission,
 } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/position-recorder.cjs');
+const { TencentPermissions } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/permissions.cjs');
 const { ERROR_CODES } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/position-engine.cjs');
 const { dispatch } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/runner.cjs');
 
@@ -413,7 +415,55 @@ function runPureTests() {
     { date: '2026-12-02', reason: 'nearest-available' }
   );
 
-  console.log('PASS pure helpers: Beijing dates, sheet matching, fixed step inference/location, and preview date selection');
+  // Permission mapping checks (5 variants)
+  assert.deepEqual(
+    mapTargetPermission(
+      { documentAccess: 'allowed', editPermission: 'editable' },
+      { protection: 'unprotected', eligibility: 'eligible', reason: 'verified-prerequisites' }
+    ),
+    { status: 'writable' }
+  );
+  assert.deepEqual(
+    mapTargetPermission(
+      { documentAccess: 'allowed', editPermission: 'read-only' },
+      { protection: 'unprotected', eligibility: 'denied', reason: 'document-read-only' }
+    ),
+    { status: 'readonly', reason: 'document-read-only', message: '当前文档仅支持查看，无法写入' }
+  );
+  assert.deepEqual(
+    mapTargetPermission(
+      { documentAccess: 'denied', editPermission: 'unknown' },
+      { protection: 'unknown', eligibility: 'denied', reason: 'document-access-denied' }
+    ),
+    { status: 'readonly', reason: 'document-access-denied', message: '当前账号无文档访问权限' }
+  );
+  assert.deepEqual(
+    mapTargetPermission(
+      { documentAccess: 'allowed', editPermission: 'editable' },
+      { protection: 'protected', eligibility: 'denied', reason: 'protected-read-only' }
+    ),
+    { status: 'protected', reason: 'protected-read-only', message: '目标格位于受保护区域，当前账号无写入权限' }
+  );
+  assert.deepEqual(
+    mapTargetPermission(
+      { documentAccess: 'allowed', editPermission: 'editable' },
+      { protection: 'protected', eligibility: 'unknown', reason: 'range-privilege-missing' }
+    ),
+    { status: 'protected', reason: 'range-privilege-unverified', message: '目标格位于受保护区域，写权限待刷新核验（不自动刷新当前页面）' }
+  );
+  assert.deepEqual(
+    mapTargetPermission(
+      { documentAccess: 'allowed', editPermission: 'read-only' },
+      { protection: 'unknown', eligibility: 'unknown', reason: 'authentication-unconfirmed' }
+    ),
+    { status: 'unknown', reason: 'authentication-unconfirmed', message: '写权限未确认，填报前将重新核验' }
+  );
+  assert.deepEqual(
+    mapTargetPermission(null, null),
+    { status: 'unknown', reason: 'permission-unavailable', message: '写权限未确认，填报前将重新核验' }
+  );
+
+  console.log('PASS pure helpers: Beijing dates, sheet matching, fixed step inference/location, preview date selection, and permission mapping');
 }
 
 async function runBrowserAndStateMachineTests() {
@@ -632,12 +682,16 @@ async function runBrowserAndStateMachineTests() {
     assert.equal(finished.preview.dateReason, 'next-month');
     assert.equal(finished.preview.sheet, '下料、焊接（27年1月）');
     assert.equal(finished.activeSheetName, '下料、焊接（27年1月）');
-    assert.equal(await page.locator('[data-pa-highlight-business]').count(), 4);
-    const boxTexts = await page.locator('[data-pa-highlight-business]').allInnerTexts();
-    assert.ok(boxTexts.some(t => t.includes('下料量')));
-    assert.ok(boxTexts.some(t => t.includes('板材入库量')));
-    assert.equal(await page.locator('[data-pa-highlight-business="cut"]').getAttribute('data-pa-highlight-address'), 'F3');
-    assert.equal(await page.locator('[data-pa-highlight-business="plate_in"]').getAttribute('data-pa-highlight-address'), 'G8');
+    assert.equal(await page.locator('[data-pa-highlight-business]').count(), 0, 'cell overlay boxes are removed');
+    assert.equal(await page.locator('[data-pa-highlight-range]').count(), 0, 'range overlay boxes are removed');
+    assert.equal(await page.locator('[data-pa-position-highlights="1"]').count(), 0, 'highlightLayer is removed');
+    assert.equal(await page.locator('[data-pa-position-highlights="chips"]').isVisible(), true, 'top-right check card is visible');
+    assert.equal(await page.locator('[data-pa-highlight-chip]').count(), 4);
+    const chipTexts = await page.locator('[data-pa-highlight-chip]').allInnerTexts();
+    assert.ok(chipTexts.some(t => t.includes('下料量')));
+    assert.ok(chipTexts.some(t => t.includes('板材入库量')));
+    assert.equal(await page.locator('[data-pa-highlight-chip="cut"]').getAttribute('data-pa-highlight-address'), 'F3');
+    assert.equal(await page.locator('[data-pa-highlight-chip="plate_in"]').getAttribute('data-pa-highlight-address'), 'G8');
     assert.equal(finished.preview.items[0].matchedDays, 5);
     assert.equal(finished.preview.items[0].totalDaysInMonth, 31);
     assert.equal(finished.preview.items[0].firstDate, '2027-01-01');
@@ -651,8 +705,6 @@ async function runBrowserAndStateMachineTests() {
     assert.equal(finished.preview.items[3].lastAddress, 'O8');
     assert.equal(finished.preview.items[3].spacingText, '每隔 1 列');
     assert.ok(finished.preview.items[0].color);
-    assert.equal(await page.locator('[data-pa-highlight-range="cut"]').count(), 5);
-    assert.equal(await page.locator('[data-pa-highlight-range="plate_in"]').count(), 5);
     await full.cancel('user', fullStart.sessionId);
 
     // 6. Software action('skip') and fallback to fixed mode (DateAxisNotFound & RowAmbiguous)
@@ -720,9 +772,11 @@ async function runBrowserAndStateMachineTests() {
     });
     assert.equal(prevRes.date, '2026-12-04');
     assert.equal(prevRes.items[0].address, 'I3');
-    assert.equal(await page.locator('[data-pa-highlight-business="cut"]').count(), 1);
-    await full.preview(config, { clear: true });
     assert.equal(await page.locator('[data-pa-highlight-business]').count(), 0);
+    assert.equal(await page.locator('[data-pa-highlight-chip="cut"]').count(), 1);
+    assert.equal(await page.locator('[data-pa-position-highlights="chips"]').isVisible(), true);
+    await full.preview(config, { clear: true });
+    assert.equal(await page.locator('[data-pa-highlight-chip]').count(), 0);
     assert.equal(await page.locator('[data-pa-position-recorder="banner"]').count(), 0);
 
     // 8. Login dialog interruption during recording -> error LoginRequired + cleanup
@@ -763,9 +817,328 @@ async function runBrowserAndStateMachineTests() {
   }
 }
 
+async function runPermissionPreviewTests() {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--no-proxy-server'] });
+  const targetUrl = 'https://docs.qq.com/sheet/synthetic-perm-preview';
+  const baseHtml = buildSyntheticSheetHtml();
+
+  function withPermissionModel(html, { readOnly = false, denied = false, protectedRanges = [], emitRangePrivilege = false } = {}) {
+    const patch = `<script>
+      (function () {
+        class PermRange {
+          constructor(sheetId, sr, er, sc, ec) {
+            this.sheetId = sheetId;
+            this.startRowIndex = sr;
+            this.endRowIndex = er;
+            this.startColIndex = sc;
+            this.endColIndex = ec;
+          }
+          clone() {
+            return new PermRange(this.sheetId, this.startRowIndex, this.endRowIndex, this.startColIndex, this.endColIndex);
+          }
+          isInvalid() {
+            return this.startRowIndex < 0 || this.startColIndex < 0 || this.endRowIndex < this.startRowIndex || this.endColIndex < this.startColIndex;
+          }
+          contains(other) {
+            return this.sheetId === other.sheetId && !this.isInvalid() && !other.isInvalid() &&
+              this.startRowIndex <= other.startRowIndex && other.endRowIndex <= this.endRowIndex &&
+              this.startColIndex <= other.startColIndex && other.endColIndex <= this.endColIndex;
+          }
+          isAll() { return this.isRow() && this.isCol(); }
+          isRow() { return this.startColIndex === 0 && this.endColIndex === 2147483647; }
+          isCol() { return this.startRowIndex === 0 && this.endRowIndex === 2147483647; }
+        }
+        const app = window.SpreadsheetApp;
+        const sheets = app.workbook.worksheetManager.getSheetList();
+        for (const s of sheets) {
+          s.getSheetProtection = () => undefined;
+        }
+        const ranges = ${JSON.stringify(protectedRanges)}.map(r => {
+          const range = new PermRange(r.sheetId, r.sr, r.er, r.sc, r.ec);
+          return { getId: () => r.id, getType: () => 3, getRange: () => range };
+        });
+        const events = new Map();
+        const eventBus = {
+          listen: (name, fn) => { const list = events.get(name) || []; list.push(fn); events.set(name, list); },
+          remove: (name, fn) => events.set(name, (events.get(name) || []).filter(f => f !== fn)),
+        };
+        window.basicClientVars = { authInfo: { attribute: { canEdit: ${!readOnly} } } };
+        window.clientVars = { privilegeAttribute: { can_edit: ${readOnly ? 0 : 1} }, privilegeExpire: false, dataIniting: false };
+        app.event = { init: eventBus, rangeAuthEvent: eventBus };
+        app.sheetStatus = { getRangeCanEdit: () => true };
+        app.view.getSelectionRanges = () => [new PermRange(app.workbook.activeSheet.getSheetId(), 0, 0, 0, 0)];
+        app.workbook.workbookRangeManager = {
+          getAllWorkbookRanges: () => ranges,
+          getWorkbookRangesByType: type => ranges.filter(r => r.getType() === type),
+          getWorkbookRangeById: id => ranges.find(r => r.getId() === id),
+          getWorkbookRangeBySheetId: (id, type) => ranges.filter(r => r.getType() === type && r.getRange().sheetId === id),
+        };
+        if (${Boolean(denied)}) {
+          const alert = document.createElement('div');
+          alert.setAttribute('role', 'alert');
+          alert.textContent = '没有访问权限';
+          document.body.prepend(alert);
+        }
+        if (${Boolean(emitRangePrivilege)}) {
+          setTimeout(() => fetch('/service/rpc', { method: 'POST', body: 'service=get_user_range_privilege' }), 60);
+        }
+      })();
+    </script>`;
+    return html.replace('</body>', `${patch}</body>`);
+  }
+
+  try {
+    let scenario = { readOnly: false, denied: false, protectedRanges: [], emitRangePrivilege: false };
+    let postMutationCount = 0;
+    const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+    await context.route('**/*', async route => {
+      const req = route.request();
+      const u = new URL(req.url());
+      if (u.href === targetUrl) {
+        await route.fulfill({ contentType: 'text/html; charset=utf-8', body: withPermissionModel(baseHtml, scenario) });
+        return;
+      }
+      if (u.pathname === '/service/rpc') {
+        await route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            retcode: 0,
+            data: {
+              isOwner: false,
+              rangeCheckResList: [
+                { rangeId: 'prot-cut', rangePolicy: 1, rangePrivilege: 1, rangeOtherPrivilegeType: 1 },
+                { rangeId: 'prot-cut-jan', rangePolicy: 1, rangePrivilege: 1, rangeOtherPrivilegeType: 1 },
+              ],
+            },
+          }),
+        });
+        return;
+      }
+      if (req.method() !== 'GET') postMutationCount++;
+      await route.abort();
+    });
+
+    const page = await context.newPage();
+    let reloadCount = 0;
+    const origReload = page.reload.bind(page);
+    page.reload = async (...args) => {
+      reloadCount++;
+      return origReload(...args);
+    };
+
+    const baseOffset = Date.parse('2026-12-03T10:00:00+08:00') - Date.now();
+    const anchoredNow = () => Date.now() + baseOffset;
+    let simClockOffset = 0;
+    const permClock = () => Date.now() + simClockOffset;
+    const authState = { authentication: 'authenticated', authenticationSource: 'server', authenticationStale: false };
+
+    const fakeBrowser = {
+      context,
+      page,
+      headless: false,
+      generation: 1,
+      pageGeneration: 1,
+      documentUrl: targetUrl,
+      authentication: {
+        scopeVersion: 1,
+        principalScope: 'synthetic-scope',
+        snapshot: () => authState,
+        verify: async () => authState,
+        waitForObservation: async () => {},
+      },
+      open: async () => ({}),
+      backgroundPage: async () => page,
+      checkGeneration(val) {
+        if (val !== this.generation) throw Object.assign(Error('closed'), { code: 'SessionClosed' });
+      },
+    };
+    const permissions = new TencentPermissions(fakeBrowser, { now: permClock });
+    fakeBrowser.permissions = permissions;
+
+    const recorder = new PositionRecorder(fakeBrowser, {
+      autoAdvanceMs: 80,
+      tickIntervalMs: 30,
+      now: anchoredNow,
+    });
+    const config = { documentUrl: targetUrl, timeout: 5 };
+
+    const cutIdentity = {
+      status: 'configured',
+      mode: 'identity',
+      identity: {
+        version: 1,
+        sheet: { template: '下料、焊接（{yy}年{M}月）', sample: '下料、焊接（26年12月）' },
+        axis: 'columns',
+        date: { format: '{yyyy}年{M}月{d}日', span: 1, offset: 0 },
+        crossLabels: [],
+        pathLabels: ['下料', '滨海公司', '吨'],
+        evidence: { date: '2026-12-01', address: 'F3', sheet: '下料、焊接（26年12月）' },
+      },
+    };
+    const fixedPos = {
+      status: 'configured',
+      mode: 'fixed',
+      sheet: '无日期表',
+      first: { date: '2026-12-01', cell: 'B2' },
+      second: { date: '2026-12-02', cell: 'C2' },
+      direction: 'right',
+      step: 1,
+      preview: [{ date: '2026-12-03', cell: 'D2' }],
+    };
+
+    // 1. Writable (identity & fixed, unprotected, NO getUserRangePrivilege cache) + zero selection mutation
+    await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => window.setActiveCell(0, 0));
+    const writablePreview = await recorder.preview(config, {
+      items: [
+        { businessId: 'cut', name: '下料量', position: cutIdentity },
+        { businessId: 'fix', name: '固定业务', position: fixedPos },
+      ],
+      date: '2026-12-03',
+      highlight: true,
+    });
+    assert.deepEqual(writablePreview.items[0].permission, { status: 'writable' });
+    assert.deepEqual(writablePreview.items[1].permission, { status: 'writable' });
+    assert.equal(await page.locator('[data-pa-highlight-business]').count(), 0);
+    assert.equal(await page.locator('[data-pa-position-highlights="chips"]').isVisible(), true);
+    assert.equal(await page.locator('[data-pa-highlight-chip="cut"] [data-pa-permission-status="writable"]').textContent(), '可写入');
+    assert.equal(await page.locator('[data-pa-highlight-chip="fix"] [data-pa-permission-status="writable"]').textContent(), '可写入');
+    const selAfterWritable = await page.evaluate(() => ({
+      active: window.SpreadsheetApp.view.getActiveCell(),
+      ranges: window.SpreadsheetApp.view.getSelectionRanges(),
+    }));
+    assert.deepEqual(selAfterWritable.active, { rowIndex: 0, colIndex: 0 });
+    assert.equal(selAfterWritable.ranges[0].startRowIndex, 0);
+    assert.equal(selAfterWritable.ranges[0].startColIndex, 0);
+    await recorder.clearPreview();
+
+    // 2. Protected (protected-read-only) vs unprotected sibling, then expired 15s cache -> range-privilege-unverified with ZERO page.reload()
+    scenario = {
+      readOnly: false,
+      denied: false,
+      protectedRanges: [
+        { id: 'prot-cut', sheetId: 'sheet-dec', sr: 2, er: 2, sc: 5, ec: 10 },
+        { id: 'prot-cut-jan', sheetId: 'sheet-jan', sr: 2, er: 2, sc: 5, ec: 10 },
+      ],
+      emitRangePrivilege: true,
+    };
+    await origReload({ waitUntil: 'domcontentloaded' });
+    fakeBrowser.pageGeneration++;
+    permissions.reset();
+    const weldIdentity = {
+      status: 'configured',
+      mode: 'identity',
+      identity: {
+        ...cutIdentity.identity,
+        pathLabels: ['焊接', '滨海公司', '吨'],
+        evidence: { date: '2026-12-01', address: 'F4', sheet: '下料、焊接（26年12月）' },
+      },
+    };
+    const protPreview = await recorder.preview(config, {
+      items: [
+        { businessId: 'cut', name: '下料量', position: cutIdentity },
+        { businessId: 'weld', name: '焊接量', position: weldIdentity },
+      ],
+      date: '2026-12-03',
+      highlight: true,
+    });
+    assert.deepEqual(protPreview.items[0].permission, {
+      status: 'protected',
+      reason: 'protected-read-only',
+      message: '目标格位于受保护区域，当前账号无写入权限',
+    });
+    assert.deepEqual(protPreview.items[1].permission, { status: 'writable' });
+    assert.equal(await page.locator('[data-pa-highlight-chip="cut"] [data-pa-permission-status="protected"]').textContent(), '区域受保护');
+    assert.equal(await page.locator('[data-pa-highlight-chip="weld"] [data-pa-permission-status="writable"]').textContent(), '可写入');
+
+    // Advance virtual clock beyond 15s rangeLifetimeMs -> protected turns into range-privilege-unverified, unprotected stays writable, reloadCount === 0
+    simClockOffset += 16000;
+    const expiredProtPreview = await recorder.preview(config, {
+      items: [
+        { businessId: 'cut', name: '下料量', position: cutIdentity },
+        { businessId: 'weld', name: '焊接量', position: weldIdentity },
+      ],
+      date: '2026-12-03',
+      highlight: true,
+    });
+    assert.deepEqual(expiredProtPreview.items[0].permission, {
+      status: 'protected',
+      reason: 'range-privilege-unverified',
+      message: '目标格位于受保护区域，写权限待刷新核验（不自动刷新当前页面）',
+    });
+    assert.deepEqual(expiredProtPreview.items[1].permission, { status: 'writable' });
+    assert.equal(await page.locator('[data-pa-highlight-chip="cut"] [data-pa-permission-status="protected"]').textContent(), '受保护·待核验');
+    assert.equal(reloadCount, 0, 'preview must NEVER force page.reload()');
+    await recorder.clearPreview();
+
+    // 3. finishRecording() exposes permission on session.preview.items
+    const recStart = await recorder.start(config, { steps: [{ businessId: 'cut', name: '下料量' }], referenceDate: '2026-12-03', autoAdvanceMs: 80 });
+    await page.click('td[data-row="2"][data-col="5"]');
+    await new Promise(r => setTimeout(r, 220));
+    const recDone = await recorder.status({ sessionId: recStart.sessionId });
+    assert.equal(recDone.state, 'finished');
+    assert.equal(recDone.preview.items[0].permission.status, 'protected');
+    await recorder.cancel('user', recStart.sessionId);
+
+    // 4. Read-only document
+    scenario = { readOnly: true, denied: false, protectedRanges: [], emitRangePrivilege: false };
+    await origReload({ waitUntil: 'domcontentloaded' });
+    fakeBrowser.pageGeneration++;
+    permissions.reset();
+    const roPreview = await recorder.preview(config, {
+      items: [{ businessId: 'cut', name: '下料量', position: cutIdentity }],
+      date: '2026-12-03',
+      highlight: true,
+    });
+    assert.deepEqual(roPreview.items[0].permission, {
+      status: 'readonly',
+      reason: 'document-read-only',
+      message: '当前文档仅支持查看，无法写入',
+    });
+    assert.equal(await page.locator('[data-pa-highlight-chip="cut"] [data-pa-permission-status="readonly"]').textContent(), '文档只读');
+
+    // 5. Graceful degradation to unknown when permissions.inspect throws or browser.permissions is missing
+    fakeBrowser.permissions = { inspect: async () => { throw Error('simulated inspect crash'); } };
+    const failedPermPreview = await recorder.preview(config, {
+      items: [{ businessId: 'cut', name: '下料量', position: cutIdentity }],
+      date: '2026-12-03',
+      highlight: false,
+    });
+    assert.deepEqual(failedPermPreview.items[0].permission, {
+      status: 'unknown',
+      reason: 'permission-check-failed',
+      message: '写权限未确认，填报前将重新核验',
+    });
+
+    delete fakeBrowser.permissions;
+    const missingPermPreview = await recorder.preview(config, {
+      items: [{ businessId: 'cut', name: '下料量', position: cutIdentity }],
+      date: '2026-12-03',
+      highlight: true,
+    });
+    assert.deepEqual(missingPermPreview.items[0].permission, {
+      status: 'unknown',
+      reason: 'permission-unavailable',
+      message: '写权限未确认，填报前将重新核验',
+    });
+    assert.equal(await page.locator('[data-pa-highlight-chip="cut"] [data-pa-permission-status="unknown"]').textContent(), '权限待确认');
+    await recorder.clearPreview();
+    assert.equal(await page.locator('[data-pa-highlight-chip]').count(), 0);
+
+    assert.equal(reloadCount, 0, 'zero page.reload() calls throughout permission preview');
+    assert.equal(postMutationCount, 0, 'zero non-GET document mutation requests');
+    permissions.dispose();
+    await context.close();
+    console.log('PASS permission preview integration: writable without 15s cache, protected-read-only, expired cache -> range-privilege-unverified without reload, readonly, finishRecording, and unknown fallback');
+  } finally {
+    await browser.close();
+  }
+}
+
 async function main() {
   runPureTests();
   await runBrowserAndStateMachineTests();
+  await runPermissionPreviewTests();
 }
 
 if (require.main === module) {
@@ -775,4 +1148,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { runPureTests, runBrowserAndStateMachineTests };
+module.exports = { runPureTests, runBrowserAndStateMachineTests, runPermissionPreviewTests };

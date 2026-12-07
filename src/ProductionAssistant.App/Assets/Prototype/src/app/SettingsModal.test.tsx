@@ -289,11 +289,11 @@ describe('settings Dialog behavior and data contracts', () => {
     expect(modal().textContent).toContain('Windows 当前用户加密')
     expect(invoke).toHaveBeenCalledTimes(1)
   })
-  it('restores persisted dark theme on the real Dialog portal without global dark', async () => {
+  it('restores persisted dark theme on both the Dialog portal and document root', async () => {
     localStorage.setItem(storageKey, 'dark')
     await open()
     expect(modal().closest('.pa-shell-theme')?.classList.contains('dark')).toBe(true)
-    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
     expect(document.body.classList.contains('dark')).toBe(false)
   })
   it('updates the open portal when system theme changes', async () => {

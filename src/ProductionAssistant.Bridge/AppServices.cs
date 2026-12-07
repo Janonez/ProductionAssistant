@@ -42,6 +42,62 @@ internal static class AppServices
     internal static DailyReportTaskHandler DailyReportTasks { get; } = new();
     internal static NotionFillTaskHandler NotionFillTasks { get; } = new();
     internal static TencentSheetTaskHandler TencentSheetTasks { get; } = new(TencentNotion);
+    internal static GroupSubmissionPlanStore GroupSubmissionPlans { get; } = new();
+    internal static GroupSubmissionPreflightService CreateGroupSubmissionPreflightService(
+        DataProviderRegistry? providers = null,
+        DataConnectionStore? connections = null,
+        Func<string, DataConnectionProfile?>? profileResolver = null,
+        Func<System.Text.Json.Nodes.JsonObject, CancellationToken, Task<System.Text.Json.JsonElement>>? workerCall = null,
+        GroupSubmissionPlanStore? planStore = null,
+        Func<DateTimeOffset>? nowProvider = null)
+    {
+        var resolvedConnections = connections ?? CreateDataConnectionStore();
+        return new GroupSubmissionPreflightService(
+            providers ?? DataProviders,
+            profileResolver ?? (id => resolvedConnections.TryGetRuntimeProfile(id, out var profile) ? profile : null),
+            workerCall ?? ((req, ct) => TencentSheetTasks.Service.CallAsync(req, ct)),
+            planStore ?? GroupSubmissionPlans,
+            nowProvider);
+    }
+    internal static GroupSubmissionRunsStore CreateGroupSubmissionRunsStore(
+        string? path = null,
+        Action<string>? diagnostic = null) =>
+        new(
+            path ?? Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionRunsStore.FileName),
+            diagnostic);
+    internal static GroupSubmissionExecutionService CreateGroupSubmissionExecutionService(
+        Func<System.Text.Json.Nodes.JsonObject, CancellationToken, Task<System.Text.Json.JsonElement>>? workerCall = null,
+        GroupSubmissionPlanStore? planStore = null,
+        GroupSubmissionRunsStore? runsStore = null,
+        Func<long>? currentConfigRevisionResolver = null,
+        Func<string, int?>? currentDocumentRevisionResolver = null,
+        Func<DateTimeOffset>? utcNowProvider = null,
+        Action<string>? diagnostic = null)
+    {
+        var resolvedRunsStore = runsStore ?? CreateGroupSubmissionRunsStore(diagnostic: diagnostic);
+        var resolvedConfigResolver = currentConfigRevisionResolver ?? (() =>
+        {
+            var configStore = new GroupSubmissionConfigurationStore(
+                Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionConfigurationStore.FileName),
+                diagnostic ?? (_ => { }));
+            return configStore.Read(document: null, sources: []).Revision;
+        });
+        var resolvedDocResolver = currentDocumentRevisionResolver ?? (documentId =>
+        {
+            var job = TencentSheetTaskHandler.Load()
+                .OfType<System.Text.Json.Nodes.JsonObject>()
+                .FirstOrDefault(item => string.Equals((string?)item["id"], documentId, StringComparison.Ordinal));
+            return job is null ? null : (int?)job["configRevision"] ?? 0;
+        });
+
+        return new GroupSubmissionExecutionService(
+            workerCall ?? ((req, ct) => TencentSheetTasks.Service.CallAsync(req, ct)),
+            planStore ?? GroupSubmissionPlans,
+            resolvedRunsStore,
+            resolvedConfigResolver,
+            resolvedDocResolver,
+            utcNowProvider);
+    }
     internal static TencentSessionService TencentSessions { get; } = new(TencentSheetTasks.Service);
     internal static AutomationTaskHandlerRegistry AutomationTaskHandlers { get; } = new([DailyReportTasks, NotionFillTasks, TencentSheetTasks]);
     internal static AutomationTaskRunner AutomationTasks { get; } = new(AutomationTaskHandlers);

@@ -505,6 +505,7 @@ it('shows catalog error alert and auto-refreshes when global settings close', as
   invoke.mockImplementation(async (operation: string) => {
     if (operation === 'groupSubmission.getConfiguration') return structuredClone(currentConfig)
     if (operation === 'tencentSheet.getConnectionSummary') return { state: 'NotConnected', configRevision: 0 }
+    if (operation === 'groupSubmission.getRuns') return { runs: [] }
     if (operation === 'tencentSheet.runs') return { runs: [] }
     return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown' }
   })

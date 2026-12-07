@@ -12,7 +12,7 @@
 body { min-width: 0; line-height: 1.5; }
 button, input, select, textarea { font-size: var(--font-control); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
-  outline: 3px solid #c2703d45;
+  outline: 2px solid var(--hig-accent);
   outline-offset: 2px;
 }
 

@@ -6,10 +6,28 @@ using ProductionAssistant.Data;
 
 namespace ProductionAssistant.Services;
 
-public sealed record GroupSubmissionRules([property: JsonRequired] bool Automatic, string Time, int[] Weekdays,
-    string MissingData, int RetryMinutes, string RetryUntil)
+public sealed record GroupSubmissionRules(
+    [property: JsonRequired] bool Automatic,
+    string Time,
+    int[] Weekdays,
+    string MissingData,
+    int RetryMinutes,
+    string RetryUntil,
+    string BusinessDateMode = GroupSubmissionRules.DefaultBusinessDateMode,
+    string ConflictPolicy = GroupSubmissionRules.DefaultConflictPolicy)
 {
-    public static GroupSubmissionRules Defaults() => new(false, "09:00", [1, 2, 3, 4, 5, 6, 0], "wait", 10, "18:00");
+    public const string DefaultBusinessDateMode = "yesterday";
+    public const string DefaultConflictPolicy = "ask";
+
+    public static GroupSubmissionRules Defaults() => new(
+        false,
+        "09:00",
+        [1, 2, 3, 4, 5, 6, 0],
+        "wait",
+        10,
+        "18:00",
+        DefaultBusinessDateMode,
+        DefaultConflictPolicy);
 }
 
 public sealed record GroupSubmissionSource(
@@ -58,6 +76,28 @@ public sealed record GroupSubmissionCellIdentity(
     string[] CrossLabels,
     string[] PathLabels,
     GroupSubmissionIdentityEvidence Evidence);
+public sealed record GroupSubmissionPositionPermission(
+    string Status,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Message = null);
+public sealed record GroupSubmissionPositionError(
+    string Code,
+    string Message);
+public sealed record GroupSubmissionPositionVerification(
+    string Status,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sheet = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FirstDate = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastDate = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FirstAddress = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastAddress = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SpacingText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MatchedDays = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalDaysInMonth = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? MissingDates = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CrossMonthVerified = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GroupSubmissionPositionPermission? Permission = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GroupSubmissionPositionError? Error = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CheckedAt = null);
 public sealed record GroupSubmissionPosition(
     string Status,
     string? Mode = null,
@@ -69,7 +109,8 @@ public sealed record GroupSubmissionPosition(
     string? Direction = null,
     int? Step = null,
     GroupSubmissionPositionSample[]? Preview = null,
-    string? Range = null);
+    string? Range = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GroupSubmissionPositionVerification? Verification = null);
 public sealed record GroupSubmissionPositionUpdate(string Id, GroupSubmissionPosition Position);
 public sealed record GroupSubmissionBusiness(
     string Id,
@@ -92,6 +133,18 @@ public sealed record GroupSubmissionCatalogContext(
     IReadOnlySet<string>? VisibleTableIds = null,
     TeableQuerySettings? LegacyMapping = null,
     IReadOnlyList<GroupSubmissionCatalogTable>? CatalogTables = null);
+public sealed record GroupSubmissionReadinessIssue(
+    string Scope,
+    string Code,
+    string Message,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BusinessId = null);
+public sealed record GroupSubmissionReadiness(
+    int TotalBusinesses,
+    int RunnableBusinesses,
+    int NeedsRebindCount,
+    int NeedsPositionCount,
+    int VerificationErrorCount,
+    GroupSubmissionReadinessIssue[] Issues);
 public sealed record GroupSubmissionConfigurationView(
     long Revision,
     GroupSubmissionBusiness[] Businesses,
@@ -99,6 +152,7 @@ public sealed record GroupSubmissionConfigurationView(
     bool HasBusiness,
     DateTimeOffset? NextRunAt,
     IReadOnlyList<GroupSubmissionSource> DataOptions,
+    GroupSubmissionReadiness Readiness,
     string CatalogStatus = "ready",
     string? CatalogError = null,
     string? ConnectionName = null,
@@ -584,7 +638,8 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
                 DataSourceMessage = message
             };
         }).ToArray();
-        var hasBusiness = businesses.Any(item => item.Position.Status == "configured" && item.DataSourceStatus == "valid");
+        var readiness = BuildReadiness(document, catalog, businesses);
+        var hasBusiness = readiness.RunnableBusinesses > 0;
         var nextRunAt = TencentSheetTaskScheduler.NextGroupSubmissionRun(config.Rules, hasBusiness, DateTimeOffset.Now, TimeZoneInfo.Local);
         return new(
             config.Revision,
@@ -593,10 +648,91 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
             hasBusiness,
             nextRunAt,
             catalog.Sources,
+            readiness,
             catalog.CatalogStatus,
             catalog.CatalogError,
             catalog.ConnectionName,
             catalog.CatalogTables);
+    }
+
+    private static GroupSubmissionReadiness BuildReadiness(
+        GroupSubmissionDocument? document,
+        GroupSubmissionCatalogContext catalog,
+        GroupSubmissionBusiness[] businesses)
+    {
+        var issues = new List<GroupSubmissionReadinessIssue>();
+        if (document is null)
+            issues.Add(new("connection", "DocumentUnconfigured", "尚未绑定目标文档，请先在网页配置中连接腾讯文档。"));
+
+        if (catalog.CatalogStatus is "unconfigured" or "error")
+        {
+            var catalogMessage = !string.IsNullOrWhiteSpace(catalog.CatalogError)
+                ? catalog.CatalogError.Trim()
+                : catalog.CatalogStatus == "unconfigured"
+                    ? "尚未配置数据库连接，请先在全局设置中配置并刷新数据源。"
+                    : "数据源目录不可用，请检查数据库连接后刷新。";
+            issues.Add(new("catalog", "CatalogUnavailable", catalogMessage));
+        }
+
+        if (businesses.Length == 0)
+            issues.Add(new("business", "NoBusinesses", "尚未添加填报业务，请先添加业务并录制填报位置。"));
+
+        var runnableBusinesses = 0;
+        var needsRebindCount = 0;
+        var needsPositionCount = 0;
+        var verificationErrorCount = 0;
+
+        foreach (var item in businesses)
+        {
+            var isSourceValid = string.Equals(item.DataSourceStatus, "valid", StringComparison.Ordinal);
+            if (string.Equals(item.DataSourceStatus, "needs_rebind", StringComparison.Ordinal))
+            {
+                needsRebindCount++;
+                var sourceMessage = !string.IsNullOrWhiteSpace(item.DataSourceMessage)
+                    ? $"「{item.Name}」：{item.DataSourceMessage}"
+                    : $"「{item.Name}」的数据来源已失效，请重新绑定。";
+                issues.Add(new("business", "DataSourceNeedsRebind", sourceMessage, item.Id));
+            }
+
+            var positionStatus = item.Position.Status;
+            var hasVerificationError = false;
+            if (string.Equals(positionStatus, "unconfigured", StringComparison.Ordinal))
+            {
+                needsPositionCount++;
+                issues.Add(new("position", "PositionUnconfigured", $"「{item.Name}」尚未录制填报位置。", item.Id));
+            }
+            else if (string.Equals(positionStatus, "invalid", StringComparison.Ordinal))
+            {
+                needsPositionCount++;
+                issues.Add(new("position", "PositionInvalid", $"「{item.Name}」的填报位置已失效，请重新录制。", item.Id));
+            }
+            else if (string.Equals(positionStatus, "configured", StringComparison.Ordinal) &&
+                     string.Equals(item.Position.Verification?.Status, "error", StringComparison.Ordinal))
+            {
+                hasVerificationError = true;
+                verificationErrorCount++;
+                var errorSummary = item.Position.Verification?.Error?.Message;
+                var verificationMessage = !string.IsNullOrWhiteSpace(errorSummary)
+                    ? $"「{item.Name}」位置核对异常：{errorSummary}"
+                    : $"「{item.Name}」位置核对异常，请重新核对或录制。";
+                issues.Add(new("position", "PositionVerificationError", verificationMessage, item.Id));
+            }
+
+            if (isSourceValid &&
+                string.Equals(positionStatus, "configured", StringComparison.Ordinal) &&
+                !hasVerificationError)
+            {
+                runnableBusinesses++;
+            }
+        }
+
+        return new(
+            businesses.Length,
+            runnableBusinesses,
+            needsRebindCount,
+            needsPositionCount,
+            verificationErrorCount,
+            issues.ToArray());
     }
 
     private static GroupSubmissionPosition PresentPosition(GroupSubmissionBusiness item, GroupSubmissionDocument? document)
@@ -609,7 +745,7 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
         if (normalized is null)
             return new("invalid");
         if (document is null || item.DocumentId != document.Id || item.DocumentRevision != document.Revision)
-            return normalized with { Status = "invalid" };
+            return normalized with { Status = "invalid", Verification = null };
         return normalized;
     }
 
@@ -639,13 +775,18 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
     {
         var validTime = TimeOnly.TryParseExact(value.Time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time);
         var validUntil = TimeOnly.TryParseExact(value.RetryUntil, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var until);
+        if (value.BusinessDateMode is not ("yesterday" or "today"))
+            errors["rules.businessDateMode"] = "请选择有效的填报数据日期口径。";
         if (!validTime) errors["rules.time"] = "请输入有效时间，格式为 HH:mm。";
         if (value.Weekdays is not { Length: > 0 } || value.Weekdays.Any(day => day is < 0 or > 6) || value.Weekdays.Distinct().Count() != value.Weekdays.Length)
             errors["rules.weekdays"] = "至少选择一个执行日，执行日不能重复。";
-        if (value.MissingData is not ("wait" or "skip")) errors["rules.missingData"] = "请选择昨日数据没录完时的处理方式。";
+        var missingLabel = value.BusinessDateMode == "today" ? "当日" : "昨日";
+        if (value.MissingData is not ("wait" or "skip")) errors["rules.missingData"] = $"请选择{missingLabel}数据没录完时的处理方式。";
         if (value.RetryMinutes <= 0) errors["rules.retryMinutes"] = "重试间隔必须为正整数。";
         if (!validUntil) errors["rules.retryUntil"] = "请输入有效时间，格式为 HH:mm。";
         else if (value.MissingData == "wait" && validTime && until <= time) errors["rules.retryUntil"] = "最晚时间必须晚于执行时间。";
+        if (value.ConflictPolicy is not ("ask" or "skip"))
+            errors["rules.conflictPolicy"] = "请选择目标格已有不同内容时的处理方式。";
     }
 
     private static GroupSubmissionPosition? NormalizeSavePosition(GroupSubmissionPosition? position, bool allowUnconfigured, bool allowInvalid)
@@ -660,6 +801,7 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
     private static GroupSubmissionPosition? NormalizeConfiguredPosition(GroupSubmissionPosition? position)
     {
         if (position is not { Status: "configured" }) return null;
+        if (!TryNormalizeVerification(position.Verification, out var verification)) return null;
 
         if (position.Mode == "identity")
         {
@@ -701,7 +843,7 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
                 ? FormatIdentitySummary(cleanPath, cleanCross)
                 : position.Summary.Trim();
 
-            return new("configured", Mode: "identity", Identity: cleanIdentity, Summary: summary);
+            return new("configured", Mode: "identity", Identity: cleanIdentity, Summary: summary, Verification: verification);
         }
 
         if (position.Mode == "fixed")
@@ -744,10 +886,141 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
                 Direction: position.Direction,
                 Step: step,
                 Preview: preview,
-                Range: position.Range);
+                Range: position.Range,
+                Verification: verification);
         }
 
         return null;
+    }
+
+    private static bool TryNormalizeVerification(
+        GroupSubmissionPositionVerification? raw,
+        out GroupSubmissionPositionVerification? normalized)
+    {
+        normalized = null;
+        if (raw is null) return true;
+
+        string? checkedAt = null;
+        if (!string.IsNullOrWhiteSpace(raw.CheckedAt))
+        {
+            var trimmedCheckedAt = raw.CheckedAt.Trim();
+            if (trimmedCheckedAt.Length > 64 ||
+                !DateTimeOffset.TryParse(trimmedCheckedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
+                return false;
+            checkedAt = trimmedCheckedAt;
+        }
+
+        string? sheet = null;
+        if (!string.IsNullOrWhiteSpace(raw.Sheet))
+        {
+            sheet = raw.Sheet.Trim();
+            if (sheet.Length > 256) return false;
+        }
+
+        if (raw.Status == "error")
+        {
+            if (raw.Error is null ||
+                string.IsNullOrWhiteSpace(raw.Error.Code) ||
+                string.IsNullOrWhiteSpace(raw.Error.Message))
+                return false;
+            var code = raw.Error.Code.Trim();
+            var message = raw.Error.Message.Trim();
+            if (code.Length > 128 || message.Length > 512) return false;
+            normalized = new("error", Sheet: sheet, Error: new(code, message), CheckedAt: checkedAt);
+            return true;
+        }
+
+        if (raw.Status != "ok" || raw.Error is not null)
+            return false;
+
+        if (!TryNormalizeIsoDate(raw.FirstDate, out var firstDate) ||
+            !TryNormalizeIsoDate(raw.LastDate, out var lastDate) ||
+            !TryNormalizeCellAddress(raw.FirstAddress, out var firstAddress) ||
+            !TryNormalizeCellAddress(raw.LastAddress, out var lastAddress))
+            return false;
+
+        string? spacingText = null;
+        if (!string.IsNullOrWhiteSpace(raw.SpacingText))
+        {
+            spacingText = raw.SpacingText.Trim();
+            if (spacingText.Length > 128) return false;
+        }
+
+        if (raw.MatchedDays is < 0 or > 366) return false;
+        if (raw.TotalDaysInMonth is < 1 or > 31) return false;
+        if (raw.MatchedDays is { } matched && raw.TotalDaysInMonth is { } total && matched > total) return false;
+
+        string[]? missingDates = null;
+        if (raw.MissingDates is not null)
+        {
+            if (raw.MissingDates.Length > 31) return false;
+            var list = new string[raw.MissingDates.Length];
+            for (var i = 0; i < raw.MissingDates.Length; i++)
+            {
+                if (!TryNormalizeIsoDate(raw.MissingDates[i], out var cleanDate) || cleanDate is null)
+                    return false;
+                list[i] = cleanDate;
+            }
+            missingDates = list;
+        }
+
+        GroupSubmissionPositionPermission? permission = null;
+        if (raw.Permission is not null)
+        {
+            if (raw.Permission.Status is not ("writable" or "protected" or "readonly" or "unknown"))
+                return false;
+            string? reason = null;
+            if (!string.IsNullOrWhiteSpace(raw.Permission.Reason))
+            {
+                reason = raw.Permission.Reason.Trim();
+                if (reason.Length > 128) return false;
+            }
+            string? permMessage = null;
+            if (!string.IsNullOrWhiteSpace(raw.Permission.Message))
+            {
+                permMessage = raw.Permission.Message.Trim();
+                if (permMessage.Length > 512) return false;
+            }
+            permission = new(raw.Permission.Status, reason, permMessage);
+        }
+
+        normalized = new(
+            Status: "ok",
+            Sheet: sheet,
+            FirstDate: firstDate,
+            LastDate: lastDate,
+            FirstAddress: firstAddress,
+            LastAddress: lastAddress,
+            SpacingText: spacingText,
+            MatchedDays: raw.MatchedDays,
+            TotalDaysInMonth: raw.TotalDaysInMonth,
+            MissingDates: missingDates,
+            CrossMonthVerified: raw.CrossMonthVerified,
+            Permission: permission,
+            Error: null,
+            CheckedAt: checkedAt);
+        return true;
+    }
+
+    private static bool TryNormalizeIsoDate(string? raw, out string? normalized)
+    {
+        normalized = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        var trimmed = raw.Trim();
+        if (!DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            return false;
+        normalized = trimmed;
+        return true;
+    }
+
+    private static bool TryNormalizeCellAddress(string? raw, out string? normalized)
+    {
+        normalized = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        var upper = raw.Trim().ToUpperInvariant();
+        if (ParseCell(upper) is null) return false;
+        normalized = upper;
+        return true;
     }
 
     private static string FormatIdentitySummary(string[] pathLabels, string[] crossLabels)

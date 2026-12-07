@@ -15,6 +15,7 @@ it('renders settings on the first click and confines config reads and failures t
     if (operation === 'automation.list') return new Promise(resolve => { list = resolve })
     if (operation === 'tencentSheet.get') return new Promise((resolve, reject) => { loadConfig = resolve; rejectConfig = reject })
     if (operation === 'tencentSheet.runs') return Promise.resolve({ runs: [] })
+    if (operation === 'groupSubmission.getRuns') return Promise.resolve({ runs: [] })
     if (operation === 'groupSubmission.getConfiguration') return Promise.resolve(configurationFixture())
     throw new Error(operation)
   })

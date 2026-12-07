@@ -7,6 +7,7 @@ import { ROUTES, resolveRouteLayout } from '../routes/routeTable'
 import { AppLayout } from '../components/layout/AppLayout'
 import { LocalServiceBoundary } from '../components/layout/LocalServiceBoundary'
 import { ThemeProvider } from '../components/layout/ThemeProvider'
+import { LiquidGlassOptics } from '../components/hig'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../components/ui/dialog'
 import ProductionMessagePage from '../features/production-message/ProductionMessagePage'
 import { AutomationPage } from '../features/daily-report/AutomationPage'
@@ -44,7 +45,7 @@ export function App() {
     window.dispatchEvent(new Event('production-settings-updated'))
   }, [])
 
-  return <ThemeProvider><LocalDataProvider>
+  return <ThemeProvider><LiquidGlassOptics /><LocalDataProvider>
     <AppLayout route={route} taskType={taskType} layout={resolveRouteLayout(route, taskType)} navigate={goTo} openSettings={() => setSettingsOpen(true)}>
       <LocalDataBootstrap enabled={taskType !== null} />{pages.map(page => {
         const active = page.key === pageKey

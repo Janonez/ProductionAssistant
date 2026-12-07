@@ -3,13 +3,47 @@ const {chromium}=require('playwright');
 const {TencentAuthentication}=require('./authentication.cjs');
 const {TencentPermissions}=require('./permissions.cjs');
 
+const parseIntParam=value=>{if(value===null||value===undefined||value==='')return null;const n=Number(value);return Number.isInteger(n)&&n>=0?n:null;};
+const parseSignedIntParam=value=>{if(value===null||value===undefined||value==='')return null;const n=Number(value);return Number.isInteger(n)?n:null;};
+const parseSheetChunkMeta=request=>{try{const u=new URL(request.url());if(u.hostname!=='docs.qq.com')return null;const isOpenDoc=u.pathname.includes('/dop-api/opendoc'),isGetSheet=u.pathname.includes('/dop-api/get/sheet');if(!isOpenDoc&&!isGetSheet)return null;let postParams=null;try{const post=typeof request.postData==='function'?request.postData():null;if(post)postParams=new URLSearchParams(post);}catch{}const readParam=(...keys)=>{for(const key of keys){const v=u.searchParams.get(key)??postParams?.get(key);if(v!==null&&v!==undefined&&v!=='')return v;}return null;};const sheetId=isOpenDoc?readParam('tab','subId','sub_id','sheetId','sheet_id'):readParam('subId','sub_id','sheetId','sheet_id','tab');const blockStartRow=parseIntParam(readParam('block_start_row')),blockEndRow=parseIntParam(readParam('block_end_row')),blockStartCol=parseIntParam(readParam('block_start_col')),blockEndCol=parseIntParam(readParam('block_end_col')),endRowParam=parseSignedIntParam(readParam('endrow'));return {isOpenDoc,sheetId,blockStartRow,blockEndRow,blockStartCol,blockEndCol,isFullSheet:!isOpenDoc&&blockStartCol===null&&blockEndCol===null&&blockStartRow===null&&blockEndRow===null&&endRowParam===-1};}catch{return null;}};
+
 // One owner for the dedicated profile; clients borrow its page and never reopen it on errors.
 class TencentDocsBrowser {
-  constructor(profile,{headless=false,viewport,args=[]}={}) {this.profile=profile;this.options={headless,viewport,args};this.context=null;this.page=null;this.documentUrl=null;this.generation=0;this.pageGeneration=0;this.authentication=null;this.permissions=null;}
+  constructor(profile,{headless=false,viewport,args=[]}={}) {this.profile=profile;this.options={headless,viewport,args};this.context=null;this.page=null;this.documentUrl=null;this.generation=0;this.pageGeneration=0;this.authentication=null;this.permissions=null;this.sheetChunks=null;this.cloudSaves=null;}
   adoptPage(page) {
     if(this.page===page)return;
     this.unwatchPage?.();this.page=page;++this.pageGeneration;this.permissions?.reset();
-    const invalidate=()=>{++this.pageGeneration;this.permissions?.reset();};
+    const inFlight=new Set(),inFlightBySheet=new Map(),coveredRectsBySheet=new Map(),fullSheetBySheet=new Set(),unattributedOpenDocRects=[],chunkRequests=new WeakMap();
+    let lastActivityAt=0,hasAnyRecord=false;
+    const addRect=(list,rect)=>{if(!list.some(r=>r.startRow===rect.startRow&&r.endRow===rect.endRow&&r.startCol===rect.startCol&&r.endCol===rect.endCol))list.push(rect);};
+    const chunkTracker={
+      reset(){inFlight.clear();inFlightBySheet.clear();coveredRectsBySheet.clear();fullSheetBySheet.clear();unattributedOpenDocRects.length=0;lastActivityAt=0;hasAnyRecord=false;},
+      snapshot(sheetId){
+        const sid=typeof sheetId==='string'&&sheetId?sheetId:null;
+        const rects=sid?coveredRectsBySheet.get(sid):null;
+        const fullSheetLoaded=sid?fullSheetBySheet.has(sid):false;
+        return {
+          inFlightCount:inFlight.size,
+          sheetInFlightCount:sid?(inFlightBySheet.get(sid)?.size??0):0,
+          hasSheetRecord:Boolean(fullSheetLoaded||(rects&&rects.length>0)),
+          hasAnyRecord,
+          fullSheetLoaded,
+          coveredRects:rects?rects.map(r=>({...r})):[],
+          unattributedOpenDocRects:unattributedOpenDocRects.map(r=>({...r})),
+          lastActivityAt,
+        };
+      },
+    };
+    this.sheetChunks=chunkTracker;
+    const inFlightSaves=new Set(),saveRequests=new WeakMap();
+    let completedSaveCount=0,failedSaveCount=0,lastCompletedAt=0,lastFailedAt=0;
+    const isSaveRequest=request=>{try{if(request.method?.()!=='POST')return false;const framePage=request.frame?.()?.page?.();if(framePage&&framePage!==page)return false;const pathname=new URL(request.url()).pathname;return pathname.includes('/websocket/save');}catch{return false;}};
+    const saveTracker={
+      reset(){inFlightSaves.clear();completedSaveCount=0;failedSaveCount=0;lastCompletedAt=0;lastFailedAt=0;},
+      snapshot:()=>({inFlightSaveCount:inFlightSaves.size,completedSaveCount,failedSaveCount,lastCompletedAt,lastFailedAt,pageGeneration:this.pageGeneration}),
+    };
+    this.cloudSaves=saveTracker;
+    const invalidate=()=>{++this.pageGeneration;this.permissions?.reset();chunkTracker.reset();saveTracker.reset();};
     const relevant=new WeakSet(),navigating=new WeakSet(),locations=new WeakMap();
     const frameIdentity=frame=>{try{const u=new URL(frame.url());return u.origin+u.pathname;}catch{return null;}};
     const documentFrame=frame=>{try{const u=new URL(frame.url()),target=new URL(this.documentUrl||page.url());return frame===page.mainFrame?.()||(u.origin===target.origin&&u.pathname===target.pathname);}catch{return frame===page.mainFrame?.();}};
@@ -22,8 +56,19 @@ class TencentDocsBrowser {
     // Ignore unrelated login/telemetry subframes; invalidate the actual document realm only.
     page.on?.('framenavigated',frameChanged);page.on?.('framedetached',frameDetached);page.on?.('close',invalidate);
     const navigation=request=>{try{const frame=request.frame();if(request.isNavigationRequest()&&frame.page()===page&&documentFrame(frame)){navigating.add(frame);invalidate();}}catch{}};
-    this.context?.on('request',navigation);
-    this.unwatchPage=()=>{page.off?.('framenavigated',frameChanged);page.off?.('framedetached',frameDetached);page.off?.('close',invalidate);this.context?.off('request',navigation);};
+    const onChunkRequest=request=>{try{if(request.frame?.()?.page?.()!==page)return;const meta=parseSheetChunkMeta(request);if(!meta)return;const entry={...meta,status:null,pageGeneration:this.pageGeneration};chunkRequests.set(request,entry);inFlight.add(request);if(meta.sheetId){let set=inFlightBySheet.get(meta.sheetId);if(!set){set=new Set();inFlightBySheet.set(meta.sheetId,set);}set.add(request);}lastActivityAt=Date.now();}catch{}};
+    const onChunkResponse=response=>{try{const req=response.request?.();const entry=req?chunkRequests.get(req):null;if(!entry)return;entry.status=typeof response.status==='function'?response.status():null;}catch{}};
+    const releaseChunk=request=>{const entry=chunkRequests.get(request);if(!entry)return null;chunkRequests.delete(request);inFlight.delete(request);if(entry.sheetId)inFlightBySheet.get(entry.sheetId)?.delete(request);lastActivityAt=Date.now();return entry;};
+    const onChunkFinished=request=>{try{const entry=releaseChunk(request);if(!entry||entry.status!==200||entry.pageGeneration!==this.pageGeneration)return;if(entry.isFullSheet&&entry.sheetId){fullSheetBySheet.add(entry.sheetId);hasAnyRecord=true;return;}if(Number.isInteger(entry.blockStartCol)&&Number.isInteger(entry.blockEndCol)){const rect={startRow:entry.blockStartRow??0,endRow:entry.blockEndRow??Number.MAX_SAFE_INTEGER,startCol:entry.blockStartCol,endCol:entry.blockEndCol};if(entry.sheetId){let list=coveredRectsBySheet.get(entry.sheetId);if(!list){list=[];coveredRectsBySheet.set(entry.sheetId,list);}addRect(list,rect);hasAnyRecord=true;}else if(entry.isOpenDoc){addRect(unattributedOpenDocRects,rect);hasAnyRecord=true;}}}catch{}};
+    const onChunkFailed=request=>{try{releaseChunk(request);}catch{}};
+    const onSaveRequest=request=>{try{if(!isSaveRequest(request))return;const entry={status:null,pageGeneration:this.pageGeneration};saveRequests.set(request,entry);inFlightSaves.add(request);}catch{}};
+    const onSaveResponse=response=>{try{const req=response.request?.();const entry=req?saveRequests.get(req):null;if(!entry)return;entry.status=typeof response.status==='function'?response.status():null;}catch{}};
+    const releaseSave=request=>{const entry=saveRequests.get(request);if(!entry)return null;saveRequests.delete(request);inFlightSaves.delete(request);return entry;};
+    const onSaveFinished=request=>{try{const entry=releaseSave(request);if(!entry||entry.pageGeneration!==this.pageGeneration)return;if(entry.status===200){++completedSaveCount;lastCompletedAt=Date.now();}else{++failedSaveCount;lastFailedAt=Date.now();}}catch{}};
+    const onSaveFailed=request=>{try{const entry=releaseSave(request);if(!entry||entry.pageGeneration!==this.pageGeneration)return;++failedSaveCount;lastFailedAt=Date.now();}catch{}};
+    this.context?.on?.('request',navigation);this.context?.on?.('request',onChunkRequest);this.context?.on?.('response',onChunkResponse);this.context?.on?.('requestfinished',onChunkFinished);this.context?.on?.('requestfailed',onChunkFailed);
+    this.context?.on?.('request',onSaveRequest);this.context?.on?.('response',onSaveResponse);this.context?.on?.('requestfinished',onSaveFinished);this.context?.on?.('requestfailed',onSaveFailed);
+    this.unwatchPage=()=>{page.off?.('framenavigated',frameChanged);page.off?.('framedetached',frameDetached);page.off?.('close',invalidate);this.context?.off?.('request',navigation);this.context?.off?.('request',onChunkRequest);this.context?.off?.('response',onChunkResponse);this.context?.off?.('requestfinished',onChunkFinished);this.context?.off?.('requestfailed',onChunkFailed);this.context?.off?.('request',onSaveRequest);this.context?.off?.('response',onSaveResponse);this.context?.off?.('requestfinished',onSaveFinished);this.context?.off?.('requestfailed',onSaveFailed);};
   }
   checkGeneration(value) {
     if(value!==this.generation)throw Object.assign(Error('浏览器会话已结束。'),{code:'SessionClosed'});
@@ -54,7 +99,7 @@ class TencentDocsBrowser {
       this.context=context;
       this.authentication=new TencentAuthentication(context);
       this.permissions=new TencentPermissions(this);
-      context.on('close',()=>{if(this.context===context){this.unwatchPage?.();this.permissions?.dispose();this.permissions=null;this.authentication?.dispose();this.authentication=null;this.context=null;this.page=null;this.documentUrl=null;++this.generation;++this.pageGeneration;}});
+      context.on('close',()=>{if(this.context===context){this.unwatchPage?.();this.sheetChunks=null;this.cloudSaves=null;this.permissions?.dispose();this.permissions=null;this.authentication?.dispose();this.authentication=null;this.context=null;this.page=null;this.documentUrl=null;++this.generation;++this.pageGeneration;}});
     }
     return this.context;
   }
@@ -106,7 +151,7 @@ class TencentDocsBrowser {
   }
   async close(){
     ++this.generation;
-    ++this.pageGeneration;this.permissions?.dispose();
+    ++this.pageGeneration;this.sheetChunks=null;this.cloudSaves=null;this.permissions?.dispose();
     this.authentication?.dispose();
     if(this.closing)return this.closing;
     const context=this.context,launching=this.launching;

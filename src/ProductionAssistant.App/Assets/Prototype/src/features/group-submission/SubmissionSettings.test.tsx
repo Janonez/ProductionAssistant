@@ -2,7 +2,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SubmissionSettings } from './SubmissionSettings'
-import { configurationFixture } from './submission-configuration.test-fixture'
+import { configurationFixture, readinessFixture } from './submission-configuration.test-fixture'
+import { validateResponse } from './useSubmissionConfiguration'
 import type { ConfigurationSaveResult, ExecutionRules, SubmissionConfiguration } from './business-configuration.types'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -32,6 +33,7 @@ beforeEach(async () => {
     if (operation === 'groupSubmission.getConfiguration') return structuredClone(stored)
     if (operation === 'groupSubmission.saveConfiguration') return save(payload)
     if (operation === 'tencentSheet.getConnectionSummary') return { state: 'NotConnected', configRevision: 7 }
+    if (operation === 'groupSubmission.getRuns') return { runs: [] }
     if (operation === 'tencentSheet.runs') return { runs: [] }
     return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown' }
   })
@@ -51,6 +53,8 @@ it('uses the backend default and keeps the existing section layout', () => {
   expect(button('连接').disabled).toBe(false)
   expect(container.textContent).toContain('计划时间：08:45')
   expect(invoke).toHaveBeenCalledWith('groupSubmission.getConfiguration', { documentId: job.id })
+  expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: job.id, limit: 1 })
+  expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.runs')).toBe(false)
 })
 
 it('debounces edits, sends the configuration revision and shows the acknowledged plan', async () => {
@@ -122,4 +126,50 @@ it('saves edits made during an in-flight request against the newly acknowledged 
   await advance()
   expect(save.mock.calls[1][0]).toMatchObject({ revision: 1, rules: { time: '12:15', automatic: true } })
   expect(container.textContent).toContain('已保存')
+})
+
+it('validates readiness payloads and surfaces a load error when readiness is missing or malformed', async () => {
+  const validConfig: SubmissionConfiguration = {
+    ...configurationFixture(),
+    readiness: readinessFixture({
+      totalBusinesses: 2,
+      runnableBusinesses: 1,
+      needsRebindCount: 0,
+      needsPositionCount: 0,
+      verificationErrorCount: 1,
+      issues: [
+        { scope: 'catalog', code: 'CatalogUnavailable', message: '数据源不可用' },
+        { scope: 'position', code: 'PositionVerificationError', businessId: 'b-1', message: '核对失败' },
+      ],
+    }),
+  }
+  expect(validateResponse(validConfig)).toBe(validConfig)
+
+  const invalidCases: unknown[] = [
+    { ...configurationFixture(), readiness: undefined },
+    { ...configurationFixture(), readiness: readinessFixture({ totalBusinesses: -1 }) },
+    { ...configurationFixture(), readiness: readinessFixture({ totalBusinesses: 1, runnableBusinesses: 2 }) },
+    { ...configurationFixture(), readiness: readinessFixture({ issues: [{ scope: 'unknown' as never, code: 'NoBusinesses', message: 'bad' }] }) },
+    { ...configurationFixture(), readiness: readinessFixture({ issues: [{ scope: 'business', code: 'UnknownCode' as never, message: 'bad' }] }) },
+    { ...configurationFixture(), readiness: readinessFixture({ issues: [{ scope: 'business', code: 'NoBusinesses', message: '  ' }] }) },
+    { ...configurationFixture(), readiness: readinessFixture({ issues: [{ scope: 'business', code: 'NoBusinesses', businessId: 123 as never, message: 'bad' }] }) },
+  ]
+  for (const invalid of invalidCases) {
+    expect(() => validateResponse(invalid as SubmissionConfiguration)).toThrow('集团填报配置响应无效')
+  }
+
+  stored = validConfig
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await mount()
+  expect([...container.querySelectorAll('h2')].map(element => element.textContent)).toEqual(['网页配置', '业务配置', '执行规则'])
+  expect(container.querySelectorAll('[data-slot=card]')).toHaveLength(1)
+
+  const malformed = { ...configurationFixture() } as Partial<SubmissionConfiguration>
+  delete malformed.readiness
+  stored = malformed as SubmissionConfiguration
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await mount()
+  expect(container.querySelector('[role=alert]')?.textContent).toContain('集团填报配置响应无效')
 })

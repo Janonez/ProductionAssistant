@@ -37,7 +37,7 @@ public static class PrototypeBridgeProtocol
         "automation.setEnabled",
         "automation.delete",
         "tencentSheet.create", "tencentSheet.get", "tencentSheet.save",
-        "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration",
+        "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration", "groupSubmission.getRuns", "groupSubmission.prepareRun", "groupSubmission.executeRun", "groupSubmission.authorizeConflict",
         "tencentSheet.getConnectionSummary", "tencentSheet.importConnectionSummaries",
         "tencentSheet.sessionStatus", "tencentSheet.sessionOpen", "tencentSheet.sessionVerify", "tencentSheet.sessionClose",
         "tencentSheet.sessionClear", "tencentSheet.sessionLoginBegin", "tencentSheet.sessionLoginStatus", "tencentSheet.sessionLoginRefresh", "tencentSheet.sessionLoginCancel",

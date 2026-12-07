@@ -3,6 +3,6 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({ test: {
   environment: 'jsdom',
   setupFiles: ['./test-setup.ts'],
-  // Preserve this raw source import for layout contracts; other CSS stays stubbed.
-  css: { include: [/operation-sidebar\.css\?raw(?:&|$)/] },
+  // Preserve raw source CSS imports for layout/token contracts; normal CSS imports stay stubbed.
+  css: { include: [/\.css\?raw(?:&|$)/] },
 } })

@@ -35,6 +35,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => query.removeEventListener('change', changed)
   }, [])
   const resolvedTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
+  useEffect(() => {
+    const root = document.documentElement
+    const isDark = resolvedTheme === 'dark'
+    root.classList.toggle('dark', isDark)
+    root.style.colorScheme = isDark ? 'dark' : 'light'
+    return () => {
+      root.classList.remove('dark')
+      root.style.colorScheme = ''
+    }
+  }, [resolvedTheme])
   return <ThemeContext value={{ theme, resolvedTheme, setTheme }}>{children}</ThemeContext>
 }
 export const useTheme = () => useContext(ThemeContext)

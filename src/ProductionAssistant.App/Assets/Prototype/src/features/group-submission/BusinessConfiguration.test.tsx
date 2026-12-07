@@ -133,7 +133,7 @@ it('disables adding before connection and blocks recording before login while al
   await mount([configured], false, options, true)
   expect(container.textContent).toContain('请先完成网页配置并登录')
   expect(button('添加业务', container).disabled).toBe(false)
-  expect(button('预览位置', container).disabled).toBe(true)
+  expect(button('核对位置', container).disabled).toBe(true)
 })
 
 it('supports batch-selecting data sources, marks added items, validates names, and saves without recording', async () => {
@@ -423,7 +423,6 @@ it('supports batch add and immediately records positions with polling, skip, sin
   await click(button('确认保存', dialog()))
   await act(async () => { await vi.advanceTimersByTimeAsync(10) })
 
-  expect(clearSpy).toHaveBeenCalled()
   expect(calls).toHaveBeenLastCalledWith({
     businessPositions: [
       expect.objectContaining({ id: firstSteps[0].businessId, position: expect.objectContaining({ mode: 'identity' }) }),
@@ -432,13 +431,24 @@ it('supports batch add and immediately records positions with polling, skip, sin
   })
   expect(dialog()).toBeNull()
   expect(container.textContent).toContain('2/2 已定位')
-  expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)
-  expect(listItems()[0].textContent).not.toMatch(/起|每天|步长|日期轴|按日期找列|F9/)
-  expect(listItems()[0].querySelector('[data-slot=badge]')?.textContent).toBe('下料、焊接 · 第9行')
-  expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toContain('固定间隔')
+  // Confirm save writes position.verification directly and shows unified 2-line layout with NO second shell
+  expect(clearSpy).toHaveBeenCalled()
+  expect(button('收起核对', container)).toBeUndefined()
+  expect(container.querySelector('[data-slot=preview-permission-summary]')).toBeNull()
+  expect(container.querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(0)
+  expect(container.querySelectorAll('[data-slot=position-verification-detail]')).toHaveLength(0)
+  expect(listItems()[0].textContent).toContain('已核对')
+  expect(listItems()[0].textContent).toContain('跨月已验证')
+  expect(listItems()[0].textContent).not.toContain('下料、焊接 · 第9行')
+  expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toContain(
+    '下料、焊接（27年1月） · F9 → AJ9 · 逐列相邻 · 1月1日 – 1月31日（31/31 天）',
+  )
+  expect(listItems()[1].querySelector('[data-slot=position-line]')?.textContent).toContain(
+    '下料、焊接（27年1月） · F19 → BN19 · 每隔 1 列 · 1月1日 – 1月31日（31/31 天） · 表格结构变化后需重录',
+  )
 })
 
-it('shows minimalist states for configured, fixed, unconfigured and invalid items and supports standalone preview', async () => {
+it('shows unified 2-line states and persists position.verification when clicking 核对位置 (survives remount)', async () => {
   const clearSpy = vi.fn(async () => ({ cleared: true }))
   adapter = createPositionTestAdapter({ onClear: clearSpy })
   await mount([
@@ -450,25 +460,61 @@ it('shows minimalist states for configured, fixed, unconfigured and invalid item
 
   expect(container.textContent).toContain('2/4 已定位')
   expect(button('录制填写位置', container)).not.toBeUndefined()
+  expect(button('收起核对', container)).toBeUndefined()
   expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)
-  expect(listItems()[0].querySelector('[data-slot=badge]')?.textContent).toBe('下料、焊接 · 第9行')
-  expect(listItems()[1].querySelector('[data-slot=badge]')?.textContent).toContain('固定间隔')
-  expect(listItems()[2].querySelector('[data-slot=badge]')?.textContent).toBe('待录制位置')
-  expect(listItems()[3].querySelector('[data-slot=badge]')?.textContent).toBe('需重新录制')
+  // Configured without verification shows 待核对 badge + static position-line summary
+  expect([...listItems()[0].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['待核对'])
+  expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toBe('下料、焊接 · 第9行')
   expect(listItems()[0].textContent).toContain('生产表 · 下料量')
+  expect([...listItems()[1].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['待核对'])
+  expect(listItems()[1].querySelector('[data-slot=position-line]')?.textContent).toContain('固定间隔')
+  // Unconfigured & invalid omit duplicate position-line
+  expect([...listItems()[2].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['待录制位置'])
+  expect(listItems()[2].querySelector('[data-slot=position-line]')).toBeNull()
+  expect([...listItems()[3].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['需重新录制'])
+  expect(listItems()[3].querySelector('[data-slot=position-line]')).toBeNull()
 
-  // When at least one business is configured, header exposes "预览位置"
+  // Clicking "核对位置" verifies AND persists verification via save({ businessPositions })
   await mount([configured, { id: 'fixed-1', name: '固定业务', dataSource: options[1], position: createFixedFixture() }])
-  await click(button('预览位置', container))
+  await click(button('核对位置', container))
   await settle()
-  expect(dialog().querySelector('[data-slot=dialog-title]')?.textContent).toBe('预览填报位置')
-  expect(dialog().textContent).toContain('F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）')
-  expect(dialog().textContent).toContain('F10 → AJ10 · 逐列相邻 · 12月1日 – 12月31日（31/31 天） · 表格结构变化后需重录')
-  expect(dialog().textContent).not.toMatch(/按日期找列|步长/)
-  expect(dialog().querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(2)
-  await click(button('关闭', dialog()))
-  await settle()
-  expect(clearSpy).toHaveBeenCalled()
+  expect(dialog()).toBeNull()
+  expect(button('收起核对', container)).toBeUndefined()
+  expect(container.querySelector('[data-slot=preview-permission-summary]')).toBeNull()
+  expect(container.querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(0)
+  expect(calls).toHaveBeenLastCalledWith({
+    businessPositions: [
+      expect.objectContaining({
+        id: 'existing',
+        position: expect.objectContaining({
+          verification: expect.objectContaining({ status: 'ok', firstAddress: 'F9', lastAddress: 'AJ9', matchedDays: 31 }),
+        }),
+      }),
+      expect.objectContaining({
+        id: 'fixed-1',
+        position: expect.objectContaining({
+          verification: expect.objectContaining({ status: 'ok', firstAddress: 'F10', lastAddress: 'AJ10', matchedDays: 31 }),
+        }),
+      }),
+    ],
+  })
+  expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toBe(
+    '下料、焊接（26年12月） · F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）',
+  )
+  expect(listItems()[1].querySelector('[data-slot=position-line]')?.textContent).toBe(
+    '下料、焊接（26年12月） · F10 → AJ10 · 逐列相邻 · 12月1日 – 12月31日（31/31 天） · 表格结构变化后需重录',
+  )
+
+  // Remounting directly from saved items immediately displays verified range without clicking "核对位置" again
+  const savedCall = calls.mock.calls.at(-1)?.[0] as { businessPositions: { id: string; position: BusinessListItem['position'] }[] }
+  await mount([
+    { ...configured, position: savedCall.businessPositions[0].position },
+    { id: 'fixed-1', name: '固定业务', dataSource: options[1], position: savedCall.businessPositions[1].position },
+  ])
+  expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toBe(
+    '下料、焊接（26年12月） · F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）',
+  )
+  expect([...listItems()[0].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['已核对'])
 })
 
 it('supports batch management mode for recording positions and atomically deleting multiple businesses', async () => {
@@ -549,4 +595,164 @@ it('edits business name/source in a single-step dialog and requires confirmation
   await settle()
   expect(listItems()).toHaveLength(0)
   expect(document.activeElement).toBe(button('添加业务', container))
+})
+
+it('persists permission statuses and per-row errors via 核对位置 without dual badges, supports SnapshotIncomplete retry, and keeps confirm save enabled', async () => {
+  const clearSpy = vi.fn(async () => ({ cleared: true }))
+  const items: BusinessListItem[] = [
+    { id: 'b-write', name: '可写业务', dataSource: options[0], position: createIdentityFixture('可写业务', 'F9') },
+    { id: 'b-ro', name: '只读业务', dataSource: options[1], position: createIdentityFixture('只读业务', 'F10') },
+    { id: 'b-prot-ro', name: '受保护无权', dataSource: options[2], position: createIdentityFixture('受保护无权', 'F11') },
+    { id: 'b-prot-unv', name: '受保护待核验', dataSource: options[0], position: createIdentityFixture('受保护待核验', 'F12') },
+    { id: 'b-unk', name: '未知权限', dataSource: options[1], position: createIdentityFixture('未知权限', 'F13') },
+    { id: 'b-err', name: '错行业务', dataSource: options[2], position: createIdentityFixture('错行业务', 'F14') },
+  ]
+
+  let failOnce = true
+  adapter = {
+    ...createPositionTestAdapter({ onClear: clearSpy }),
+    async previewPositions() {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('表格尚未加载完整（缺少第 BM–BO 列），请稍后重试核对')
+      }
+      return {
+        date: '2026-12-03',
+        dateReason: 'today',
+        sheet: '下料、焊接（26年12月）',
+        items: [
+          { businessId: 'b-write', sheet: '下料、焊接（26年12月）', address: 'F9', color: '#C2703D', matchedDays: 31, totalDaysInMonth: 31, firstDate: '2026-12-01', lastDate: '2026-12-31', firstAddress: 'F9', lastAddress: 'AJ9', spacingText: '逐列相邻', missingDates: [], permission: { status: 'writable' } },
+          { businessId: 'b-ro', sheet: '下料、焊接（26年12月）', address: 'F10', color: '#2563EB', matchedDays: 30, totalDaysInMonth: 31, firstDate: '2026-12-01', lastDate: '2026-12-30', firstAddress: 'F10', lastAddress: 'AI10', spacingText: '逐列相邻', missingDates: ['2026-12-31'], permission: { status: 'readonly', reason: 'document-read-only', message: '当前文档仅支持查看，无法写入' } },
+          { businessId: 'b-prot-ro', sheet: '下料、焊接（26年12月）', address: 'F11', color: '#059669', matchedDays: 31, totalDaysInMonth: 31, firstDate: '2026-12-01', lastDate: '2026-12-31', firstAddress: 'F11', lastAddress: 'AJ11', spacingText: '逐列相邻', missingDates: [], permission: { status: 'protected', reason: 'protected-read-only', message: '目标格位于受保护区域，当前账号无写入权限' } },
+          { businessId: 'b-prot-unv', sheet: '下料、焊接（26年12月）', address: 'F12', color: '#7C3AED', matchedDays: 31, totalDaysInMonth: 31, firstDate: '2026-12-01', lastDate: '2026-12-31', firstAddress: 'F12', lastAddress: 'AJ12', spacingText: '逐列相邻', missingDates: [], permission: { status: 'protected', reason: 'range-privilege-unverified', message: '目标格位于受保护区域，写权限待刷新核验（不自动刷新当前页面）' } },
+          { businessId: 'b-unk', sheet: '下料、焊接（26年12月）', address: 'F13', color: '#D97706', matchedDays: 31, totalDaysInMonth: 31, firstDate: '2026-12-01', lastDate: '2026-12-31', firstAddress: 'F13', lastAddress: 'AJ13', spacingText: '逐列相邻', missingDates: [], permission: { status: 'unknown', reason: 'permission-unavailable', message: '写权限未确认，填报前将重新核验' } },
+          { businessId: 'b-err', error: { code: 'RowNotFound', message: '未找到对应行标题，请重新录制' } },
+        ],
+      }
+    },
+  }
+
+  await mount(items)
+  await click(button('核对位置', container))
+  await settle()
+
+  // First call fails with SnapshotIncomplete -> destructive Alert with retry button
+  expect(dialog()).toBeNull()
+  expect(container.textContent).toContain('表格尚未加载完整（缺少第 BM–BO 列），请稍后重试核对')
+  await click(button('重试', container))
+  await settle()
+
+  expect(button('收起核对', container)).toBeUndefined()
+  expect(container.querySelector('[data-slot=preview-permission-summary]')).toBeNull()
+
+  const rows = listItems()
+  expect(rows).toHaveLength(6)
+  // Row 0: single badge 可写入 (never paired with 下料、焊接 · 第9行), no permission note
+  expect([...rows[0].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['可写入'])
+  expect(rows[0].textContent).not.toContain('第9行')
+  expect(rows[0].querySelector('[data-slot=position-permission-note]')).toBeNull()
+  expect(button('重新录制', rows[0])).toBeUndefined()
+
+  // Row 1: 文档只读 + missingDates -> inline perm note on Row 2 + 重新录制 button
+  expect([...rows[1].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['文档只读'])
+  expect(rows[1].querySelector('[data-slot=position-line]')?.textContent).toContain('当前文档仅支持查看，无法写入')
+  expect(button('重新录制', rows[1])).not.toBeUndefined()
+
+  expect([...rows[2].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['区域受保护'])
+  expect(rows[2].querySelector('[data-slot=position-line]')?.textContent).toContain('目标格位于受保护区域，当前账号无写入权限')
+  expect([...rows[3].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['受保护 · 待核验'])
+  expect(rows[3].querySelector('[data-slot=position-line]')?.textContent).toContain('目标格位于受保护区域，写权限待刷新核验（不自动刷新当前页面）')
+  expect([...rows[4].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['写权限未确认'])
+  expect(rows[4].querySelector('[data-slot=position-line]')?.textContent).toContain('写权限未确认，填报前将重新核验')
+
+  // Row 5: per-row定位异常 error persisted & rendered directly on list row with 重新录制
+  expect([...rows[5].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['定位异常'])
+  expect(rows[5].querySelector('[data-slot=position-line]')?.textContent).toBe('未找到对应行标题，请重新录制')
+  expect(button('重新录制', rows[5])).not.toBeUndefined()
+
+  // Editing a business keeps persisted verification intact cleanly
+  await menu(0, '编辑')
+  const nameInput = dialog().querySelector<HTMLInputElement>('#business-name')!
+  await changeInput(nameInput, '可写业务-改')
+  await click(button('保存', dialog()))
+  await settle()
+  expect([...listItems()[0].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['可写入'])
+
+  // PositionRecorderDialog preview phase keeps "确认保存" enabled when readonly/protected items exist and persists verification on save.
+  const recItems: BusinessListItem[] = [
+    { id: 'r1', name: '只读项', dataSource: options[0], position: { status: 'unconfigured' } },
+    { id: 'r2', name: '受保护项', dataSource: options[1], position: { status: 'unconfigured' } },
+  ]
+  adapter = {
+    async startRecording(steps) {
+      return {
+        sessionId: 'perm-rec-1',
+        state: 'finished',
+        stepIndex: 1,
+        totalSteps: steps.length,
+        currentBusinessId: null,
+        stepMode: 'finished',
+        activeSheetName: '下料、焊接（26年12月）',
+        banner: { capturing: false, status: 'captured', stepText: '录制完成', echoText: '', showPrev: false, showSkip: false },
+        items: [
+          { businessId: 'r1', name: '只读项', skipped: false, position: createIdentityFixture('只读项', 'F9') },
+          { businessId: 'r2', name: '受保护项', skipped: false, position: createIdentityFixture('受保护项', 'F10') },
+        ],
+        preview: {
+          date: '2026-12-03',
+          dateReason: 'today',
+          sheet: '下料、焊接（26年12月）',
+          items: [
+            { businessId: 'r1', sheet: '下料、焊接（26年12月）', address: 'F9', color: '#C2703D', matchedDays: 31, totalDaysInMonth: 31, firstDate: '2026-12-01', lastDate: '2026-12-31', firstAddress: 'F9', lastAddress: 'AJ9', spacingText: '逐列相邻', missingDates: [], permission: { status: 'readonly', reason: 'document-read-only', message: '当前文档仅支持查看，无法写入' } },
+            { businessId: 'r2', sheet: '下料、焊接（26年12月）', address: 'F10', color: '#2563EB', matchedDays: 31, totalDaysInMonth: 31, firstDate: '2026-12-01', lastDate: '2026-12-31', firstAddress: 'F10', lastAddress: 'AJ10', spacingText: '逐列相邻', missingDates: [], permission: { status: 'protected', reason: 'protected-read-only', message: '目标格位于受保护区域，当前账号无写入权限' } },
+          ],
+        },
+        errorCode: null,
+        errorMessage: null,
+        eventSeq: 1,
+        events: [{ seq: 1, type: 'finished' }],
+      }
+    },
+    async pollRecording() { throw new Error('unexpected poll') },
+    async sendAction() { throw new Error('unexpected action') },
+    async cancelRecording() { return { cancelled: true } },
+    async previewPositions() { throw new Error('unexpected preview') },
+    clearPreview: clearSpy,
+  }
+
+  await mount(recItems)
+  await click(button('录制填写位置', container))
+  await settle()
+
+  expect(dialog().textContent).toContain('文档只读')
+  expect(dialog().textContent).toContain('区域受保护')
+  expect(dialog().querySelector('[data-slot=preview-permission-summary]')?.textContent).toBe(
+    '写权限预检：1 项文档只读，1 项受保护（仍可保存位置，待具备编辑权限后方可填报）',
+  )
+  const saveButton = button('确认保存', dialog())
+  expect(saveButton.disabled).toBe(false)
+  await click(saveButton)
+  await settle()
+
+  expect(calls).toHaveBeenLastCalledWith({
+    businessPositions: [
+      expect.objectContaining({
+        id: 'r1',
+        position: expect.objectContaining({
+          mode: 'identity',
+          verification: expect.objectContaining({ status: 'ok', permission: expect.objectContaining({ status: 'readonly' }) }),
+        }),
+      }),
+      expect.objectContaining({
+        id: 'r2',
+        position: expect.objectContaining({
+          mode: 'identity',
+          verification: expect.objectContaining({ status: 'ok', permission: expect.objectContaining({ status: 'protected' }) }),
+        }),
+      }),
+    ],
+  })
+  expect(dialog()).toBeNull()
+  expect([...listItems()[0].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['文档只读'])
+  expect([...listItems()[1].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['区域受保护'])
 })

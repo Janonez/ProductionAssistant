@@ -5,13 +5,13 @@
 .automation-tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 18px; border: 1px solid #e7e5e4; border-radius: 14px; background: #f5f5f4; }
 .automation-tabs button { min-height: 38px; padding: 0 16px; border: 0; border-radius: 14px; background: transparent; color: #78716c; font-size: 14px; font-weight: 500; }
 .automation-tabs button:hover { color: #292524; }
-.automation-tabs button[aria-selected="true"] { background: #fff; color: #a85c2e; }
-.automation-tabs button:focus-visible { outline: 2px solid #c2703d; outline-offset: 2px; }
+.automation-tabs button[aria-selected="true"] { background: #fff; color: var(--hig-accent-hover); }
+.automation-tabs button:focus-visible { outline: 2px solid var(--hig-accent); outline-offset: 2px; }
 .automation-tab-panel { min-width: 0; }
 .automation-detail > .notice, .automation-tab-panel > .notice { margin-bottom: 18px; }
 .automation-issues { margin-bottom: 18px; overflow: hidden; border: 1px solid #e7e5e4; border-radius: 17px; background: #fff; }
 .automation-issues-heading { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px; background: #fafaf9; }
-.automation-issues-heading > svg { width: 20px; color: #a85c2e; margin-top: 2px; }
+.automation-issues-heading > svg { width: 20px; color: var(--hig-accent-hover); margin-top: 2px; }
 .automation-issues-heading > div { min-width: 0; flex: 1; }
 .automation-issues-heading h2 { margin: 0; font-size: 16px; }
 .automation-issues-heading p { margin: 4px 0 0; color: #78716c; font-size: 14px; }
@@ -21,9 +21,9 @@
 .automation-issues li > div { display: grid; min-width: 0; flex: 1; gap: 4px; }
 .automation-issues li strong { font-size: 14px; }
 .automation-issues li span { color: #78716c; font-size: 14px; overflow-wrap: anywhere; }
-.automation-issues li button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 10px; border: 0; background: transparent; color: #a85c2e; font-size: 14px; font-weight: 500; }
-.automation-issues li button:hover { color: #7c4021; }
-.automation-issues li button:focus-visible { outline: 2px solid #c2703d; outline-offset: 2px; border-radius: 14px; }
+.automation-issues li button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 10px; border: 0; background: transparent; color: var(--hig-accent-hover); font-size: 14px; font-weight: 500; }
+.automation-issues li button:hover { color: var(--hig-accent); }
+.automation-issues li button:focus-visible { outline: 2px solid var(--hig-accent); outline-offset: 2px; border-radius: 14px; }
 .automation-issues li button svg { width: 16px; }
 .automation-runs h2 { margin: 0; font-size: 16px; }
 .automation-runs { padding: 22px; border: 1px solid #e7e5e4; border-radius: 17px; }

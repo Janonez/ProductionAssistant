@@ -205,18 +205,276 @@ public sealed partial class OperationDispatcher
         return save ? store.Save(payload, document, catalog) : store.Read(document, catalog);
     }
 
+    internal object GetGroupSubmissionRuns(JsonElement payload)
+    {
+        var documentId = string.Empty;
+        if (payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("documentId", out var docEl) &&
+            docEl.ValueKind != JsonValueKind.Null)
+        {
+            if (docEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("文档标识必须是字符串。");
+            documentId = docEl.GetString()?.Trim() ?? string.Empty;
+        }
+
+        var limit = GroupSubmissionRunsStore.DefaultLimit;
+        if (payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("limit", out var limitEl) &&
+            limitEl.ValueKind != JsonValueKind.Null)
+        {
+            if (limitEl.ValueKind != JsonValueKind.Number || !limitEl.TryGetInt32(out var parsedLimit))
+                throw new ArgumentException("记录条数限制必须是有效整数。");
+            limit = Math.Clamp(parsedLimit, 1, GroupSubmissionRunsStore.MaxLimit);
+        }
+
+        var path = Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionRunsStore.FileName);
+        return new
+        {
+            runs = GroupSubmissionRunsStore.Read(path, string.IsNullOrEmpty(documentId) ? null : documentId, limit)
+        };
+    }
+
+    internal async Task<ProductionAssistant.Models.GroupSubmissionPrepareRunResult> PrepareGroupSubmissionRunAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken,
+        DataProviderRegistry? providers = null,
+        Func<string, DataConnectionProfile?>? profileResolver = null,
+        Func<JsonObject, CancellationToken, Task<JsonElement>>? workerCall = null,
+        GroupSubmissionPlanStore? planStore = null,
+        Func<DateTimeOffset>? nowProvider = null)
+    {
+        string? documentId = null;
+        string? targetDate = null;
+        string[]? businessIds = null;
+        var trigger = "manual";
+
+        if (payload.ValueKind == JsonValueKind.Object)
+        {
+            if (payload.TryGetProperty("documentId", out var docEl) && docEl.ValueKind != JsonValueKind.Null)
+            {
+                if (docEl.ValueKind != JsonValueKind.String)
+                    throw new ArgumentException("文档标识必须是字符串。");
+                documentId = docEl.GetString()?.Trim();
+            }
+
+            if (payload.TryGetProperty("targetDate", out var dateEl) && dateEl.ValueKind != JsonValueKind.Null)
+            {
+                if (dateEl.ValueKind != JsonValueKind.String)
+                    throw new ArgumentException("目标日期必须是字符串（yyyy-MM-dd）。");
+                targetDate = dateEl.GetString()?.Trim();
+            }
+
+            if (payload.TryGetProperty("trigger", out var triggerEl) && triggerEl.ValueKind != JsonValueKind.Null)
+            {
+                if (triggerEl.ValueKind != JsonValueKind.String)
+                    throw new ArgumentException("触发方式必须是字符串。");
+                trigger = triggerEl.GetString()?.Trim() ?? "manual";
+            }
+
+            if (payload.TryGetProperty("businessIds", out var idsEl) && idsEl.ValueKind != JsonValueKind.Null)
+            {
+                if (idsEl.ValueKind != JsonValueKind.Array)
+                    throw new ArgumentException("业务筛选列表必须是字符串数组。");
+                var parsedIds = new List<string>();
+                foreach (var item in idsEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String)
+                        throw new ArgumentException("业务筛选列表中的每项必须是字符串。");
+                    parsedIds.Add(item.GetString() ?? string.Empty);
+                }
+                businessIds = parsedIds.ToArray();
+            }
+        }
+        else if (payload.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        {
+            throw new ArgumentException("请求参数必须是 JSON 对象。");
+        }
+
+        var jobs = TencentSheetTaskHandler.Load().OfType<JsonObject>().ToArray();
+        var job = !string.IsNullOrWhiteSpace(documentId)
+            ? jobs.FirstOrDefault(item => string.Equals((string?)item["id"], documentId, StringComparison.Ordinal))
+            : jobs.FirstOrDefault(item => !string.IsNullOrWhiteSpace((string?)item["config"]?["documentUrl"]));
+
+        var resolvedDocId = (string?)job?["id"];
+        var resolvedDocUrl = (string?)job?["config"]?["documentUrl"];
+        var document = job is null || string.IsNullOrWhiteSpace(resolvedDocId)
+            ? null
+            : new GroupSubmissionDocument(resolvedDocId, (int?)job["configRevision"] ?? 0);
+
+        var catalog = await ResolveGroupSubmissionCatalogAsync(allowCache: false, cancellationToken, providers, profileResolver);
+        var store = new GroupSubmissionConfigurationStore(
+            Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionConfigurationStore.FileName),
+            _host.Mark);
+        var configuration = store.Read(document, catalog);
+
+        var service = AppServices.CreateGroupSubmissionPreflightService(
+            providers: providers,
+            profileResolver: profileResolver,
+            workerCall: workerCall,
+            planStore: planStore,
+            nowProvider: nowProvider);
+
+        return await service.PrepareRunAsync(
+            new ProductionAssistant.Models.GroupSubmissionPrepareRunRequest(
+                TargetDate: targetDate,
+                BusinessIds: businessIds,
+                Trigger: trigger,
+                DocumentId: resolvedDocId),
+            configuration,
+            document,
+            resolvedDocUrl,
+            catalog.LiveCatalog,
+            cancellationToken);
+    }
+
+    internal async Task<ProductionAssistant.Models.GroupSubmissionRunRecord> ExecuteGroupSubmissionRunAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken,
+        Func<JsonObject, CancellationToken, Task<JsonElement>>? workerCall = null,
+        GroupSubmissionPlanStore? planStore = null,
+        GroupSubmissionRunsStore? runsStore = null,
+        Func<long>? currentConfigRevisionResolver = null,
+        Func<string, int?>? currentDocumentRevisionResolver = null,
+        Func<DateTimeOffset>? utcNowProvider = null)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("请求参数必须是 JSON 对象。");
+
+        var planToken = ReadString(payload, "planToken").Trim();
+        if (string.IsNullOrWhiteSpace(planToken))
+            throw new ArgumentException("缺少有效的预检方案令牌（planToken）。");
+
+        Dictionary<string, string>? conflictDecisions = null;
+        if (payload.TryGetProperty("conflictDecisions", out var decisionsEl) && decisionsEl.ValueKind != JsonValueKind.Null)
+        {
+            conflictDecisions = ParseDecisionMap(decisionsEl, "conflictDecisions");
+        }
+
+        var service = AppServices.CreateGroupSubmissionExecutionService(
+            workerCall: workerCall,
+            planStore: planStore,
+            runsStore: runsStore,
+            currentConfigRevisionResolver: currentConfigRevisionResolver,
+            currentDocumentRevisionResolver: currentDocumentRevisionResolver,
+            utcNowProvider: utcNowProvider,
+            diagnostic: _host.Mark);
+
+        return await service.ExecuteRunAsync(
+            new ProductionAssistant.Models.GroupSubmissionExecuteRunRequest(planToken, conflictDecisions),
+            cancellationToken);
+    }
+
+    internal async Task<ProductionAssistant.Models.GroupSubmissionAuthorizeConflictResult> AuthorizeGroupSubmissionConflictAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken,
+        Func<JsonObject, CancellationToken, Task<JsonElement>>? workerCall = null,
+        GroupSubmissionPlanStore? planStore = null,
+        GroupSubmissionRunsStore? runsStore = null,
+        Func<long>? currentConfigRevisionResolver = null,
+        Func<string, int?>? currentDocumentRevisionResolver = null,
+        Func<DateTimeOffset>? utcNowProvider = null)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("请求参数必须是 JSON 对象。");
+
+        string? planToken = null;
+        if (payload.TryGetProperty("planToken", out var ptEl) && ptEl.ValueKind != JsonValueKind.Null)
+        {
+            if (ptEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("planToken 必须是字符串。");
+            planToken = ptEl.GetString()?.Trim();
+        }
+
+        string? runId = null;
+        if (payload.TryGetProperty("runId", out var runEl) && runEl.ValueKind != JsonValueKind.Null)
+        {
+            if (runEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("runId 必须是字符串。");
+            runId = runEl.GetString()?.Trim();
+        }
+
+        string? businessId = null;
+        if (payload.TryGetProperty("businessId", out var bEl) && bEl.ValueKind != JsonValueKind.Null)
+        {
+            if (bEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("businessId 必须是字符串。");
+            businessId = bEl.GetString()?.Trim();
+        }
+
+        string? decision = null;
+        if (payload.TryGetProperty("decision", out var dEl) && dEl.ValueKind != JsonValueKind.Null)
+        {
+            if (dEl.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("decision 必须是字符串。");
+            decision = dEl.GetString()?.Trim();
+        }
+
+        Dictionary<string, string>? decisions = null;
+        if (payload.TryGetProperty("decisions", out var mapEl) && mapEl.ValueKind != JsonValueKind.Null)
+        {
+            decisions = ParseDecisionMap(mapEl, "decisions");
+        }
+
+        var service = AppServices.CreateGroupSubmissionExecutionService(
+            workerCall: workerCall,
+            planStore: planStore,
+            runsStore: runsStore,
+            currentConfigRevisionResolver: currentConfigRevisionResolver,
+            currentDocumentRevisionResolver: currentDocumentRevisionResolver,
+            utcNowProvider: utcNowProvider,
+            diagnostic: _host.Mark);
+
+        return await service.AuthorizeConflictAsync(
+            new ProductionAssistant.Models.GroupSubmissionAuthorizeConflictRequest(
+                PlanToken: planToken,
+                RunId: runId,
+                BusinessId: businessId,
+                Decision: decision,
+                Decisions: decisions),
+            cancellationToken);
+    }
+
+    private static Dictionary<string, string> ParseDecisionMap(JsonElement element, string fieldName)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException($"{fieldName} 必须是对象。");
+
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.String)
+                throw new ArgumentException($"{fieldName}.{prop.Name} 的值必须是字符串。");
+            map[prop.Name] = prop.Value.GetString() ?? string.Empty;
+        }
+        return map;
+    }
+
     private async Task<GroupSubmissionCatalogContext> ResolveGroupSubmissionCatalogAsync(
         bool allowCache,
         CancellationToken cancellationToken,
-        DataProviderRegistry? providers)
+        DataProviderRegistry? providers,
+        Func<string, DataConnectionProfile?>? profileResolver = null)
     {
         var resolvedProviders = providers ?? AppServices.DataProviders;
-        var connections = AppServices.CreateDataConnectionStore();
-        var hasProfile = connections.TryGetRuntimeProfile(DataConnectionStore.DefaultTeableConnectionId, out var profile) &&
+        DataConnectionProfile? profile = null;
+        var hasProfile = false;
+        if (profileResolver is not null)
+        {
+            profile = profileResolver(DataConnectionStore.DefaultTeableConnectionId);
+            hasProfile = profile is not null &&
+                         !string.IsNullOrWhiteSpace(profile.Endpoint) &&
+                         (!string.Equals(profile.ProviderType, "teable", StringComparison.OrdinalIgnoreCase) ||
+                          !string.IsNullOrWhiteSpace(profile.Secret));
+        }
+        else
+        {
+            var connections = AppServices.CreateDataConnectionStore();
+            hasProfile = connections.TryGetRuntimeProfile(DataConnectionStore.DefaultTeableConnectionId, out profile) &&
                          profile is not null &&
                          !string.IsNullOrWhiteSpace(profile.Endpoint) &&
                          (!string.Equals(profile.ProviderType, "teable", StringComparison.OrdinalIgnoreCase) ||
                           !string.IsNullOrWhiteSpace(profile.Secret));
+        }
 
         if (!hasProfile)
         {

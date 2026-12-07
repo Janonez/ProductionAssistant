@@ -1,9 +1,65 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '../../bridge/index'
-import type { ConfigurationSaveResult, SaveConfiguration, SubmissionConfiguration } from './business-configuration.types'
+import type {
+  ConfigurationSaveResult,
+  SaveConfiguration,
+  SubmissionConfiguration,
+  SubmissionReadiness,
+  SubmissionReadinessIssue,
+  SubmissionReadinessIssueCode,
+  SubmissionReadinessScope,
+} from './business-configuration.types'
 
-function validateResponse(value: SubmissionConfiguration) {
-  if (!Number.isSafeInteger(value?.revision) || !Array.isArray(value.businesses) || !value.rules || !Array.isArray(value.dataOptions))
+const READINESS_SCOPES = new Set<SubmissionReadinessScope>(['connection', 'catalog', 'business', 'position'])
+const READINESS_CODES = new Set<SubmissionReadinessIssueCode>([
+  'DocumentUnconfigured',
+  'CatalogUnavailable',
+  'NoBusinesses',
+  'DataSourceNeedsRebind',
+  'PositionUnconfigured',
+  'PositionInvalid',
+  'PositionVerificationError',
+])
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isValidReadinessIssue(value: unknown): value is SubmissionReadinessIssue {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const issue = value as Record<string, unknown>
+  if (typeof issue.scope !== 'string' || !READINESS_SCOPES.has(issue.scope as SubmissionReadinessScope)) return false
+  if (typeof issue.code !== 'string' || !READINESS_CODES.has(issue.code as SubmissionReadinessIssueCode)) return false
+  if (typeof issue.message !== 'string' || issue.message.trim().length === 0) return false
+  if (issue.businessId !== undefined && typeof issue.businessId !== 'string') return false
+  return true
+}
+
+function isValidReadiness(value: unknown): value is SubmissionReadiness {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const readiness = value as Record<string, unknown>
+  if (
+    !isNonNegativeInt(readiness.totalBusinesses) ||
+    !isNonNegativeInt(readiness.runnableBusinesses) ||
+    !isNonNegativeInt(readiness.needsRebindCount) ||
+    !isNonNegativeInt(readiness.needsPositionCount) ||
+    !isNonNegativeInt(readiness.verificationErrorCount)
+  ) {
+    return false
+  }
+  if (readiness.runnableBusinesses > readiness.totalBusinesses) return false
+  if (!Array.isArray(readiness.issues) || !readiness.issues.every(isValidReadinessIssue)) return false
+  return true
+}
+
+export function validateResponse(value: SubmissionConfiguration) {
+  if (
+    !Number.isSafeInteger(value?.revision) ||
+    !Array.isArray(value.businesses) ||
+    !value.rules ||
+    !Array.isArray(value.dataOptions) ||
+    !isValidReadiness(value.readiness)
+  )
     throw new Error('集团填报配置响应无效，请重新读取。')
   return value
 }

@@ -10,10 +10,12 @@ import { Spinner } from '../../components/ui/spinner'
 import {
   formatMatchedDaysText,
   previewBannerText,
-  type BusinessListItem,
+  summarizePreviewPermissions,
+  toPositionVerification,
   type BusinessPositionUpdate,
   type ConfigurationSaveResult,
   type ConfiguredPosition,
+  type PositionPermissionInfo,
   type RecordingControlAction,
   type RecordingPreviewResult,
   type RecordingSessionSnapshot,
@@ -23,6 +25,74 @@ import {
 } from './business-configuration.types'
 
 type DialogPhase = 'starting' | 'recording' | 'preview' | 'error'
+
+export function permissionDisplay(permission?: PositionPermissionInfo): {
+  badgeLabel: string
+  badgeVariant: 'destructive' | 'secondary' | 'outline'
+  badgeClassName?: string
+  message: string | null
+  blocked: boolean
+} | null {
+  if (!permission) return null
+  if (permission.status === 'writable') {
+    return {
+      badgeLabel: '可写入',
+      badgeVariant: 'outline',
+      badgeClassName: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+      message: null,
+      blocked: false,
+    }
+  }
+  if (permission.status === 'readonly') {
+    return {
+      badgeLabel: '文档只读',
+      badgeVariant: 'destructive',
+      message: permission.message || '当前文档仅支持查看，无法写入',
+      blocked: true,
+    }
+  }
+  if (permission.status === 'protected') {
+    if (permission.reason === 'protected-read-only') {
+      return {
+        badgeLabel: '区域受保护',
+        badgeVariant: 'destructive',
+        message: permission.message || '目标格位于受保护区域，当前账号无写入权限',
+        blocked: true,
+      }
+    }
+    return {
+      badgeLabel: '受保护 · 待核验',
+      badgeVariant: 'secondary',
+      message: permission.message || '目标格位于受保护区域，写权限待刷新核验（不自动刷新当前页面）',
+      blocked: false,
+    }
+  }
+  return {
+    badgeLabel: '写权限未确认',
+    badgeVariant: 'outline',
+    message: permission.message || '写权限未确认，填报前将重新核验',
+    blocked: false,
+  }
+}
+
+export function renderPermissionBadge(permission?: PositionPermissionInfo) {
+  const display = permissionDisplay(permission)
+  if (!display) return null
+  return <Badge variant={display.badgeVariant} className={display.badgeClassName}>{display.badgeLabel}</Badge>
+}
+
+export function renderPermissionNote(permission?: PositionPermissionInfo) {
+  const display = permissionDisplay(permission)
+  if (!display || !display.message) return null
+  return (
+    <span
+      data-slot="position-permission-note"
+      className={display.blocked ? 'mt-0.5 block text-destructive' : 'mt-0.5 block text-muted-foreground'}
+    >
+      {display.message}
+    </span>
+  )
+}
 
 function mergeDraftPositions(
   previous: Record<string, ConfiguredPosition>,
@@ -235,8 +305,20 @@ export function PositionRecorderDialog({
 
   async function confirmSave() {
     if (saving || saveFailure?.conflict) return
+    const checkedAt = new Date().toISOString()
+    const itemsById = new Map((preview?.items ?? []).map(item => [item.businessId, item]))
     const updates: BusinessPositionUpdate[] = steps
-      .map(step => draftPositions[step.businessId] ? { id: step.businessId, position: draftPositions[step.businessId] } : null)
+      .map(step => {
+        const position = draftPositions[step.businessId]
+        if (!position) return null
+        const previewItem = itemsById.get(step.businessId)
+        return {
+          id: step.businessId,
+          position: previewItem
+            ? { ...position, verification: toPositionVerification(previewItem, preview?.sheet, checkedAt) }
+            : position,
+        }
+      })
       .filter((item): item is BusinessPositionUpdate => item !== null)
     if (updates.length === 0) return
 
@@ -255,6 +337,10 @@ export function PositionRecorderDialog({
   const capturedCount = steps.filter(step => Boolean(draftPositions[step.businessId])).length
   const busyRecording = phase === 'starting' || phase === 'recording'
   const previewById = new Map((preview?.items ?? []).map(item => [item.businessId, item]))
+  const permissionSummary = summarizePreviewPermissions(
+    steps.map(step => (draftPositions[step.businessId] ? previewById.get(step.businessId) : undefined)),
+    { allowSaveHint: true },
+  )
 
   return <Dialog open onOpenChange={open => { if (!open && !saving) void cancelOrClose() }}>
     <DialogContent
@@ -273,7 +359,7 @@ export function PositionRecorderDialog({
         </DialogTitle>
         <DialogDescription>
           {phase === 'preview'
-            ? '请核对文档中高亮的单元格与识别结果，确认无误后保存。'
+            ? '请核对各业务的填写范围与写权限，确认无误后保存。'
             : '请直接在已打开的腾讯文档表格里点击对应业务的数据格，程序会自动推进下一步。'}
         </DialogDescription>
       </DialogHeader>
@@ -328,7 +414,16 @@ export function PositionRecorderDialog({
 
       {phase === 'preview' && (
         <div className="space-y-4">
-          {preview && <Alert><AlertDescription>{previewBannerText(preview)}</AlertDescription></Alert>}
+          {preview && (
+            <Alert>
+              <AlertDescription className="space-y-1">
+                <div>{previewBannerText(preview)}</div>
+                {permissionSummary && (
+                  <div data-slot="preview-permission-summary" className="text-xs text-muted-foreground">{permissionSummary}</div>
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
           {saveFailure?.error && (
             <Alert variant="destructive">
               <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
@@ -350,13 +445,14 @@ export function PositionRecorderDialog({
                   {index > 0 && <ItemSeparator />}
                   <Item size="sm" role="listitem" className="min-h-14 rounded-none border-0">
                     <ItemContent className="min-w-0">
-                      <ItemTitle>
+                      <ItemTitle className="flex-wrap items-center gap-2">
                         {previewItem?.color && !previewItem.error && (
                           <span data-slot="position-color-dot" aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: previewItem.color }} />
                         )}
                         <span className="truncate">{step.name}</span>
                         {previewItem?.crossMonthVerified && !previewItem.error && <Badge variant="outline">跨月已验证</Badge>}
                         {pos?.mode === 'fixed' && <Badge variant="secondary">固定间隔</Badge>}
+                        {pos && !previewItem?.error && renderPermissionBadge(previewItem?.permission)}
                         {!pos && <Badge variant="secondary">未录制</Badge>}
                       </ItemTitle>
                       <ItemDescription className="line-clamp-none text-xs">
@@ -364,7 +460,10 @@ export function PositionRecorderDialog({
                           ? '已跳过此业务，如需填报请重新录制。'
                           : previewItem?.error
                             ? <span className="text-destructive">{previewItem.error.message}</span>
-                            : formatMatchedDaysText(previewItem, pos.mode)}
+                            : <>
+                              <span className="block">{formatMatchedDaysText(previewItem, pos.mode)}</span>
+                              {renderPermissionNote(previewItem?.permission)}
+                            </>}
                       </ItemDescription>
                     </ItemContent>
                     <ItemActions className="shrink-0">
@@ -426,110 +525,6 @@ export function PositionRecorderDialog({
             {saving ? '保存中…' : '确认保存'}
           </Button>
         </>}
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
-}
-
-export function PositionPreviewDialog({
-  items,
-  adapter,
-  onReRecord,
-  onClose,
-  onCloseAutoFocus,
-}: {
-  items: readonly BusinessListItem[]
-  adapter: SubmissionPositionAdapter
-  onReRecord: (business: BusinessListItem) => void
-  onClose: () => void
-  onCloseAutoFocus?: (event: Event) => void
-}) {
-  const [loading, setLoading] = useState(true)
-  const [result, setResult] = useState<RecordingPreviewResult | null>(null)
-  const [error, setError] = useState('')
-  const [reloadSeq, setReloadSeq] = useState(0)
-
-  useEffect(() => {
-    let active = true
-    setLoading(true)
-    setError('')
-    const previewInputs = items
-      .filter(item => item.position.status === 'configured')
-      .map(item => ({ businessId: item.id, name: item.name, position: item.position }))
-    if (previewInputs.length === 0) {
-      setLoading(false)
-      setError('当前没有可预览的已定位业务。')
-      return
-    }
-    adapter.previewPositions(previewInputs, { highlight: true })
-      .then(data => { if (active) { setResult(data); setLoading(false) } })
-      .catch(err => { if (active) { setError(err instanceof Error ? err.message : '预览位置失败，请重试。'); setLoading(false) } })
-    return () => { active = false }
-  }, [adapter, items, reloadSeq])
-
-  useEffect(() => () => { void adapter.clearPreview().catch(() => {}) }, [adapter])
-
-  const previewById = new Map((result?.items ?? []).map(item => [item.businessId, item]))
-
-  return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
-    <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-[540px]" onCloseAutoFocus={onCloseAutoFocus}>
-      <DialogHeader className="pr-6">
-        <DialogTitle>预览填报位置</DialogTitle>
-        <DialogDescription>以下展示各业务在目标文档中的当前定位结果。</DialogDescription>
-      </DialogHeader>
-      {loading && (
-        <div className="flex items-center gap-3 rounded-md border px-4 py-6 text-sm" role="status">
-          <Spinner />
-          <span>正在文档中高亮预览填写位置…</span>
-        </div>
-      )}
-      {!loading && error && (
-        <Alert variant="destructive">
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>{error}</span>
-            <Button type="button" size="sm" variant="outline" onClick={() => setReloadSeq(v => v + 1)}>重试</Button>
-          </AlertDescription>
-        </Alert>
-      )}
-      {!loading && result && (
-        <div className="space-y-4">
-          <Alert><AlertDescription>{previewBannerText(result)}</AlertDescription></Alert>
-          <Card className="gap-0 overflow-hidden py-0 shadow-none">
-            <ItemGroup aria-label="位置预览结果">
-              {items.filter(item => item.position.status === 'configured').map((item, index) => {
-                const entry = previewById.get(item.id)
-                return <Fragment key={item.id}>
-                  {index > 0 && <ItemSeparator />}
-                  <Item size="sm" role="listitem" className="min-h-14 rounded-none border-0">
-                    <ItemContent className="min-w-0">
-                      <ItemTitle>
-                        {entry?.color && !entry.error && (
-                          <span data-slot="position-color-dot" aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: entry.color }} />
-                        )}
-                        <span className="truncate">{item.name}</span>
-                        {entry?.crossMonthVerified && !entry.error && <Badge variant="outline">跨月已验证</Badge>}
-                        {item.position.status === 'configured' && item.position.mode === 'fixed' && <Badge variant="secondary">固定间隔</Badge>}
-                      </ItemTitle>
-                      <ItemDescription className="line-clamp-none text-xs">
-                        {entry?.error
-                          ? <span className="text-destructive">{entry.error.message}</span>
-                          : formatMatchedDaysText(entry, item.position.status === 'configured' ? item.position.mode : undefined)}
-                      </ItemDescription>
-                    </ItemContent>
-                    <ItemActions className="shrink-0">
-                      <Button type="button" size="sm" variant="outline" onClick={() => onReRecord(item)}>
-                        <RotateCcw aria-hidden="true" />重新录制
-                      </Button>
-                    </ItemActions>
-                  </Item>
-                </Fragment>
-              })}
-            </ItemGroup>
-          </Card>
-        </div>
-      )}
-      <DialogFooter>
-        <Button type="button" onClick={onClose}>关闭</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

@@ -1,6 +1,7 @@
-# 集团填报：填写位置录制方案（通用表格定位引擎）
+# 集团填报：通用表格定位引擎规范（现状归档）
 
-> 目标：用户在文档里“点一下”就能录好位置；程序隐藏表头识别、合并格、跨月等复杂逻辑；引擎不针对某一张表特制，覆盖大部分日报统计表。
+> 状态：**现状归档**（切片 A1–A4、S0 帧底座加固与 S2 写权限预检/分块护栏/单层持久化均已实施完成）。
+> 定位：只读识别、定位与核对引擎规范；执行内核写入、目标格原值冲突授权、首页工作台与飞书渠道见 [集团填报重构方案](group-submission-refactor-plan.md)。
 
 ## 1. 设计原则
 
@@ -8,24 +9,26 @@
 |---|---|
 | 记“身份”不记地址 | 保存“哪个工作表 × 哪一行（按名称）× 哪一天（按日期表头）× 哪个子列”，不保存 `H35` 或“每天右移 N 列” |
 | 一次点击即可录制 | 用户点业务在**任意一天**的数据格，其余由程序推断 |
-| 用户只看结果 | 界面不出现“第一点 / 方向 / 步长 / 地址”等概念，只显示人话描述和文档内高亮 |
-| 只读识别 | 录制、预览、定位全程只读，不改选区以外的任何内容，不写数据 |
-| 不确定就停 | 任何一步不唯一、对不上，宁可报错要求重录，也不猜 |
+| 用户只看结果 | 界面不出现“第一点 / 方向 / 步长 / 地址”等概念，只显示范围摘要、权限标签与状态徽章 |
+| 只读识别 | 录制、预览、核对全程只读，零改选区、零写数据、不触发保存 |
+| 不确定就停 | 任何一步不唯一、对不上或快照分块未就绪，宁可报错要求重录或重试，也不猜 |
 | 引擎与页面分离 | 识别/定位是纯函数，输入“表格快照”，可用真实表格样本做离线测试 |
 
-## 2. 典型场景（以当前表为例）
+## 2. 典型场景（以当前日报统计表为例）
+
+业务由用户在「业务配置」中结合 Teable 数据目录自由添加（如「下料量」「焊接量」「型材入库量」「板材入库量」等），定位引擎按列/行结构自动适配：
 
 - 上表区块：第 2 行为日期表头，每天占 1 列；多组分组下包含同名公司行。
 - 下表区块：第 24 行日期表头每天合并 2 列，第 25 行为二级子表头（「型材」「板材」），同一业务行对应多个指标。
 
-| 业务 | 目标行 | 列结构 | 难点 |
+| 示例业务 | 目标行 | 列结构 | 难点 |
 |---|---|---|---|
 | 下料量 | 第 9 行「下料 → 滨海公司」 | 第 2 行日期，每天 1 列 | 同名行（第 19 行也叫滨海公司） |
 | 焊接量 | 第 19 行「焊接 → 滨海公司」 | 同上 | 同上 |
 | 型材入库量 | 第 35 行「滨海园区」 | 第 24 行日期合并 2 列，第 25 行「型材」 | 两级列表头 |
 | 板材入库量 | 第 35 行「滨海园区」 | 同上，子列「板材」 | 同一行两个业务 |
 
-工作表按月命名：`下料、焊接（26年12月）`。入库按**两个业务**处理（与概览页 4 个指标一一对应）。
+工作表按月命名：`下料、焊接（26年12月）`（或全年一张固定表）。
 
 ## 3. 核心模型：单元格身份
 
@@ -52,11 +55,11 @@ type CellIdentity = {
 | 模式 | 来源 | 说明 |
 |---|---|---|
 | `identity`（默认） | 一次点击自动识别 | 按身份定位，抗插行插列、跨月 |
-| `fixed`（兜底） | 识别失败时“再点明天的格子” | 沿用现有两点推算，界面提示“此业务按固定间隔定位，表格结构变化后需重录” |
+| `fixed`（兜底） | 识别失败时“再点明天的格子” | 沿用两点推算，界面提示“表格结构变化后需重录” |
 
 ## 4. 识别算法（录制时，一次点击 → 身份）
 
-输入：点击格坐标 + 所在工作表的**只读快照**：显示文字和合并区域，范围从第 1 行、第 1 列一直到点击格，**不限定行列数**。这类表一个月最多 60 多列，整表读取的开销可以忽略。
+输入：点击格坐标 + 所在工作表的**只读完整快照**（显示文字与合并区域，并校验底层分块加载完整）。
 
 ```mermaid
 flowchart TD
@@ -95,10 +98,10 @@ flowchart TD
 - 示例结果：第 9 行为 `['下料', '滨海公司', '吨']`，第 35 行为 `['滨海园区', '吨']`。
 
 ### 4.5 工作表模板
-- 从当前工作表名里识别年和月，换成占位符，例如「（26年12月）」→「（{yy}年{M}月）」。现有 `core.sheetBinding` 可以直接复用。
+- 从当前工作表名里识别年和月，换成占位符，例如「（26年12月）」→「（{yy}年{M}月）」。
 - 名称里没有日期时，模板就是一个固定名称，即全年共用一张表。
 
-## 5. 定位算法（预览 / 每次填写时，身份 + 日期 → 地址）
+## 5. 定位算法（核对 / 每次定位时，身份 + 日期 → 地址）
 
 1. **选工作表**：用模板生成当月表名，必须**唯一存在**。
 2. **找行**：在快照里找出名称路径 `pathLabels` 与身份**完全一致**（规范化后）的行。找不到报 `RowNotFound`，多于一行报 `RowAmbiguous`。
@@ -108,42 +111,31 @@ flowchart TD
 6. 返回 `{ sheet, address }`。任何一步出错都**不写入**，界面显示能看懂的原因（见第 7 节）。
 
 > 这样插行、插列、新增“本月累计”列、周末空列、换月份都不受影响；只有业务名称或表头文字本身被改了，才需要重新录制。
+>
+> **注**：阶段 B/C/D 的填报执行顺序（写入前复核、防重放脱帧状态机、零值与云端保存确认、目标格已有不同内容时的先问再写授权弹窗及飞书渠道扩展）均独立收敛在 [集团填报重构方案](group-submission-refactor-plan.md)。
 
-写入时（切片 C）的顺序：定位 → 往返校验 → 权限检查（复用现有 `permissions.cjs`）→ 检查目标格当前内容 → 写入 → 读回核对。
-
-**目标格已有内容时，先问再写**：
-- 目标格为空，或者内容和本次要写的值相同：照常写入（相同时直接算成功）。
-- 内容不同：这个业务**暂停**，记录“原值 → 新值”，等用户授权。其他业务不受影响，照常填写。
-- 授权渠道：第一版在软件里弹出确认（手动填写时）；自动运行时把这一项标为“待授权”，显示在概览页和历史记录里。以后接入**飞书机器人**，向用户推送“原值 / 新值 / 同意覆盖 / 跳过”，用户点了同意再写入。
-- 授权时会核对原值：同意之后、写入之前再读一次目标格，内容和询问时不一样了就重新询问，避免覆盖别人刚改过的数据。
-- 授权接口与具体渠道分开：引擎只产出“待授权项”，由软件内弹窗、飞书机器人等不同渠道去完成授权。
-
-## 6. 用户流程
+## 6. 已落地的用户流程与界面约定
 
 ### 6.1 入口
-- 业务配置列表上方加一个「录制填写位置」按钮，一次录完所有未录制的业务。
-- 每个业务卡片上保留「重新录制」，只录这一个业务。
-- 网页配置未完成或未登录时，入口不可用，并显示现有提示「请先完成网页配置并登录」。
+- 「业务配置」支持批量管理与单个/批量录制入口：新增业务后可「添加并录制位置」，未录制或已失效列表提供「录制填写位置」，列表顶部提供「核对位置」统一刷新全量位置范围与写权限。
+- 每个业务行菜单保留「重新录制位置」「编辑」「删除」。
+- 网页配置未完成或未登录时，录制与核对入口不可用，并提示「请先完成网页配置并登录」。
 
 ### 6.2 录制中（在文档窗口里完成，不切回软件）
-1. 软件把文档窗口切到前台，并打开**当月工作表**。
-2. 文档顶部的提示条（复用现有录制提示条）显示：
-   > 第 1/4 步：请点击 **下料量** 任意一天要填数的格子　·　上一步　·　跳过　·　Esc 取消
-3. 用户点一个格子，程序监听选中格的变化，**不需要再点“记住”**。提示条立刻用人话回显识别结果：
-   > ✓ 下料 · 滨海公司 · 按日期找列
-4. 约 1 秒后自动进入下一步。用户发现不对，可以点「上一步」，或者直接重新点格子覆盖当前这一步。
-5. 点到的是表头或空白区域时，提示「请点要填数的格子」，停在当前这一步。
+1. 软件通过 [position-recorder.cjs](../src/ProductionAssistant.App/Assets/TencentSheet/position-recorder.cjs) 将文档窗口切到前台，由 [frame-guard.cjs](../src/ProductionAssistant.App/Assets/TencentSheet/frame-guard.cjs) 守卫子帧生命周期，切换至对应工作表并忽略滚动条/边缘误触。
+2. 文档顶部提示条显示当前步骤、上一步、跳过与 Esc 取消。
+3. 用户点击数据格，程序监听选区变化（不需要再点“记住”），在提示条即时回显人话识别结果并在约 1 秒后自动进入下一步；点到表头或空白区会提示并停留在当前步。
+4. 录制中途发生瞬态 iframe 重建时，`tick()` 最多连续自愈重寻帧 3 次并补注提示条，不直接中断会话。
 
-### 6.3 预览与确认
-- 全部录完后，在文档里**高亮今天**每个业务要填的格子，并标出业务名。
-  - 下个月的工作表已经建好时（月末常见），**优先预览下个月第一天**，顺带验证跨月换表。
-  - 今天不在表里时（比如休息日没有这一列），改用当月表里最近的一天。
-- 软件里每个业务显示一行，例如「焊接量 · 焊接 / 滨海公司 · 今天 → G19」，地址用小字。
-- 底部只有一个「确认保存」按钮。哪个业务没录好，就在那一行显示原因和「重新录制」按钮。
+### 6.3 范围核对、写权限预检与单层展示（S2 现状）
+- **文档内展示**：已取消单元格上层 Canvas 画框覆盖层，仅在文档右上角固定展示「填写范围核对」卡片，同步列出各业务起止格、跨月/间隔与写权限标签。
+- **预览选期**：下个月工作表已建好时优先预览下月第一天以验证跨月换表；当日不在表内时改用当前月最近可用日。
+- **录制确认弹窗**：顶部展示写权限预检汇总，行内展示目标表、起止格、匹配天数/缺漏日期及 `可写入` / `文档只读` / `区域受保护` / `受保护 · 待核验` / `写权限未确认` 徽章；存在只读或受保护项时仍允许「确认保存」位置。
+- **软件内列表两行布局**：录制「确认保存」与列表「核对位置」均直接通过 `businessPositions` 将核对结果持久化至 `position.verification`，列表统一为唯一两行模板（第 1 行：业务名称 + 单一状态徽章；第 2 行：数据来源摘要与已落盘的范围/权限或错误说明），不再保留双徽章叠加、独立「收起核对」按钮或第二层预览面板。
 
 ### 6.4 兜底（识别失败时）
 - 提示条改为：「这张表没找到日期表头，请再点一下**明天**这个业务的格子」。
-- 两次点击后按固定间隔推算（现有算法），标记为 `fixed` 模式。业务卡片上加一个轻提示：“表格结构变化后需重录”。
+- 两次点击后按固定间隔推算，标记为 `fixed` 模式，在文案中提示「表格结构变化后需重录」。
 
 ## 7. 用户可见文案（错误码 → 人话）
 
@@ -152,58 +144,60 @@ flowchart TD
 | `NotDataCell` | 请点要填数的格子，不要点表头 |
 | `DateAxisNotFound` | 没找到日期表头，请再点一下明天这个业务的格子 |
 | `RowAmbiguous`（录制时） | 这一行和其他行名称相同，无法区分，将按固定间隔定位 |
-| `SheetMissing` | 没找到「下料、焊接（27年1月）」工作表，请确认文档已建好本月表 |
-| `RowNotFound` | 表中找不到「下料 / 滨海公司」这一行，表头可能被修改，请重新录制 |
-| `DateNotFound` | 表中找不到 1月5日 这一列 |
-| `SubHeaderMismatch` / `IdentityMismatch` | 表格结构与录制时不一致，已停止填写，请重新录制 |
+| `SheetMissing` | 没找到目标月份工作表（如「下料、焊接（27年1月）」），请确认文档已建好本月表 |
+| `RowNotFound` | 表中找不到对应业务行，表头可能被修改，请重新录制 |
+| `DateNotFound` | 表中找不到目标日期所在列 |
+| `SubHeaderMismatch` / `IdentityMismatch` | 表格结构与录制时不一致，已停止定位，请重新录制 |
+| `SnapshotIncomplete` | 表格数据分块尚未加载完整（列出缺块区间），请确认表格已完全加载后重试 |
 
-## 8. 接口与数据
+## 8. 真实架构与接口契约（现状）
 
-### 8.1 引擎分层
+### 8.1 模块分层
 
 ```mermaid
 flowchart LR
-  subgraph Page["文档页面层（TencentSheet/*.cjs）"]
-    R["readGrid(sheet, window) - 只读快照：显示文字 + 合并"]
-    S["选区监听 / 提示条 / 高亮层"]
+  subgraph Page["文档页面层（Assets/TencentSheet/*.cjs）"]
+    FG["frame-guard.cjs：isTransientFrameError / retryFrameRead / resolveDocumentFrames"]
+    BR["browser.cjs + grid-snapshot.cjs：分块账本 / 缺块主动加载 / SnapshotIncomplete 护栏"]
+    PM["permissions.cjs：只读文档权限与保护区预检"]
+    PR["position-recorder.cjs：选区监听 / 提示条 / 右上角核对卡片"]
   end
-  subgraph Engine["纯函数引擎（无浏览器依赖）"]
+  subgraph Engine["纯函数引擎（position-engine.cjs）"]
     I["identify(grid, cell) → CellIdentity"]
     L["locate(grid, identity, date) → address | error"]
-    P["parseDate / sheetTemplate"]
+    P["parseDate / sheetTemplate / locateFixedPosition"]
   end
-  subgraph UI["前端（group-submission）"]
-    U["录制入口 / 预览确认 / 业务卡片"]
+  subgraph Backend["C# 持久化与契约（GroupSubmissionConfigurationStore.cs）"]
+    ST["position.verification 单层持久化 + 实时计算只读 readiness"]
   end
-  R --> I & L
-  S --> U
-  U -->|Bridge| S
+  subgraph UI["前端（features/group-submission）"]
+    AD["position-adapter.ts + BusinessConfiguration / BusinessPositionField（两行布局）"]
+  end
+  FG --> BR & PM & PR
+  BR --> I & L
+  PM --> PR
+  PR -->|5 个只读 Bridge 操作| AD
+  AD -->|businessPositions| ST
 ```
 
-- 引擎放在一个独立模块里，前端预览和后台填写都用它。
-- 测试样本就是表格快照的 JSON：从真实表格导出，把业务数字换成随机数。
+- [browser.cjs](../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs) 在 `adoptPage` 挂载只读分块追踪器（监听 `/dop-api/opendoc` 与 `/dop-api/get/sheet` 的 `block_start_col`/`block_end_col` 与工作表标识）；[grid-snapshot.cjs](../src/ProductionAssistant.App/Assets/TencentSheet/grid-snapshot.cjs) 结合 `dataCenterService.getIsLoaded` 与分块账本计算缺块清单，缺块时只读主动触发加载（`loadSheetData` / `scrollApi.scrollByPixel` 并严格恢复滚动与零改选区），15 秒内仍缺块抛出 `SnapshotIncomplete`。
+- [permissions.cjs](../src/ProductionAssistant.App/Assets/TencentSheet/permissions.cjs) 优先依据 `protection === 'unprotected'` 与 `eligibility === 'eligible'` 判 `writable`，已证实受保护不可写标为 `protected`（`protected-read-only`），命中保护区且 15 秒特权缓存缺失/过期标为 `protected`（`range-privilege-unverified`），避免强刷用户有头页或受 15 秒缓存失效误伤；未确认状态优雅降级为 `unknown`。
 
-### 8.2 适配器接口（替换当前 `SubmissionPositionAdapter`）
+### 8.2 Bridge 操作与前端适配器
 
-```ts
-interface SubmissionPositionAdapter {
-  startRecording(steps: { businessId: string; name: string }[]): RecordingSession
-  preview(items: { businessId: string; position: BusinessPosition }[], date: string)
-    : Promise<{ businessId: string; sheet?: string; address?: string; error?: PositionError }[]>
-}
-type RecordingEvent =
-  | { type: 'step'; index: number; businessId: string }
-  | { type: 'captured'; businessId: string; position: BusinessPosition; summary: string }
-  | { type: 'fallback'; businessId: string; reason: PositionErrorCode }   // 需要第二次点击
-  | { type: 'finished' } | { type: 'cancelled' } | { type: 'error'; code: string; message: string }
-```
+实际落盘的 5 个只读 Bridge 操作（经 `OperationDispatcher.TencentSheet.cs` → `StdioHost.cs` → `runner.cjs`）：
+- `tencentSheet.positionRecordStart`
+- `tencentSheet.positionRecordStatus`
+- `tencentSheet.positionRecordAction`
+- `tencentSheet.positionRecordCancel`
+- `tencentSheet.positionPreview`（支持 `clear: true` 清理提示卡片）
 
-Bridge 操作建议：`tencentSheet.positionRecordStart`、`positionRecordCancel`、`positionPreview`，全部只读。
+前端统一经 [position-adapter.ts](../src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/position-adapter.ts) 的 `SubmissionPositionAdapter`（`startRecording` / `pollRecording` / `sendAction` / `cancelRecording` / `previewPositions` / `clearPreview`）调用，完整类型定义见 [business-configuration.types.ts](../src/ProductionAssistant.App/Assets/Prototype/src/features/group-submission/business-configuration.types.ts)。
 
-### 8.3 持久化
-- `BusinessPosition` 新增 `{ status: 'configured'; mode: 'identity'; identity: CellIdentity }`。原来的两点结构保留，作为 `mode: 'fixed'`。
-- 现有已保存的位置都来自示例数据，读取时一律标为 `invalid`，提示用户重新录制，不做迁移推算。
-- 配置文件里只存身份和表头文字，不存业务数值。
+### 8.3 持久化契约（`GroupSubmissionConfigurationStore.cs`）
+- `GroupSubmissionPosition` 支持 `unconfigured`、`invalid` 及 `configured`（`mode: 'identity' | 'fixed'`），并支持可选持久化字段 `verification: GroupSubmissionPositionVerification?`（仅保存工作表名、起止日期/地址、间距文本、匹配天数/缺漏日期、跨月标记、`permission` 与 `error` 摘要，不存业务数值）。
+- 文档 `Id` 或 `Revision` 变更时，已配置的 `position` 在读取视图自动标为 `invalid` 并丢弃过期 `verification`；无 `verification` 字段的旧版 `configured` 配置向下兼容正常读取。
+- `groupSubmission.getConfiguration` 与 `groupSubmission.saveConfiguration` 返回只读实时计算的 `readiness`（见 [group-submission-refactor-plan.md](group-submission-refactor-plan.md) 切片 S3），不落盘至 `group-submission-configuration.json`。
 
 ## 9. 适用范围
 
@@ -213,41 +207,47 @@ Bridge 操作建议：`tencentSheet.positionRecordStart`、`positionRecordCancel
 - 多个分组下出现同名行。
 - 每月一张表，或全年一张表。
 - 中间夹着空列、合计列、累计列。
-- 同一行有多个业务。
+- 同一行有多个业务；超过 32 列（`AF` 列以后）的跨分块宽表。
 
 **第一版不支持**（识别时报错，退回固定间隔或提示人工处理）
-- 每天一张工作表。以后可以扩展：模板里加 `{d}`，身份里不再需要日期这一轴。
+- 每天一张工作表。
 - 日期只写在标题里，没有日期表头。
 - 目标格和日期表头不在同一个区块里（比如日期表头在另一张工作表）。
-- 透视表、筛选后隐藏行列造成的错位。读取的快照需要包含隐藏的行列，这一点要在可行性实验里确认。
+- 透视表、筛选后隐藏行列造成的错位。
 
-**以后再做**
-- 名称相近时自动推荐位置：比如「型材入库量」对应「型材」，「滨海园区」对应「滨海公司」。等引擎能稳定读出表格结构后，再做“推荐位置，用户确认”，不自动保存。
+**后续扩展**
+- 名称相近时自动推荐位置（需用户确认，不自动保存）。
+- 企微文档域（`doc.weixin.qq.com`）分块识别与权限预检专项适配。
 
-## 10. 验证计划
+## 10. 验证覆盖（已接入自动化）
 
-| 层级 | 内容 |
+| 层级 | 覆盖文件 |
 |---|---|
-| 引擎单元测试 | 用快照样本覆盖：当前表的上下两个区块、日期竖排的表、只写数字的日期、带星期的日期、插列后、累计列、同名分组、几种工作表命名（`26年12月` / `2026年12月` / `2026-12` / 固定名称） |
-| 往返性质测试 | 对每个样本，随便点一个数据格：识别出身份 → 按身份定位，必须回到同一个格子；把这个月里每一天都定位一遍，每天都能唯一定位 |
-| 页面层实验 | 在真实文档里只读读取快照；确认能拿到合并区域和隐藏行列；读取全程不改变选区、不触发保存 |
-| 人工验收（测试版） | 4 个业务，点 4 次、确认 1 次就录完；高亮的格子和人工判断一致；把下个月的工作表复制一份做演练，能定位到正确的格子 |
+| 引擎单元测试与往返测试 | [check-position-engine.cjs](../tests/tencent-sheet/check-position-engine.cjs) |
+| 页面快照与分块完整性测试 | [check-grid-snapshot.cjs](../tests/tencent-sheet/check-grid-snapshot.cjs) |
+| 帧生命周期与脱帧自愈测试 | [check-frame-detached.cjs](../tests/tencent-sheet/check-frame-detached.cjs) |
+| 写权限预检与录制会话测试 | [check-permissions.cjs](../tests/tencent-sheet/check-permissions.cjs)、[check-position-recorder.cjs](../tests/tencent-sheet/check-position-recorder.cjs) |
+| 持久化与后端 `readiness` 契约 | [GroupSubmissionConfigurationTests.cs](../tests/ProductionAssistant.Tests/GroupSubmissionConfigurationTests.cs) |
+| 前端配置与 UI 交互测试 | Vitest `features/group-submission/*.test.*`、[check-business-configuration.cjs](../tests/tencent-sheet/check-business-configuration.cjs) |
 
-## 11. 实施切片（替代原切片 A）
+## 11. 实施切片状态
 
-| 切片 | 内容 | 验收 |
+| 切片 | 内容 | 状态 |
 |---|---|---|
-| A1 可行性实验 | 页面层只读读取快照：显示文字、合并区域、隐藏行列 | 能导出当前表的快照 JSON，读取时不改变选区 |
-| A2 纯函数引擎 | 日期解析、`identify`、`locate`、工作表模板，加上第 10 节的样本测试 | 单元测试和往返测试通过 |
-| A3 页面录制会话 | 选区监听、提示条步骤、文档内高亮、取消 / 上一步 / 跳过 | Electron 测试版能完整走完录制 |
-| A4 前端替换 | 换掉 `createPositionPreview` 和 `BusinessPositionField` 的两点交互，改成录制入口、预览和确认 | 前端测试通过，人工验收 |
-| → B / C | 概览页取数和写入，复用 `locate` 和往返校验 | 见原切片 B、C |
+| A1 可行性实验 | 页面层只读读取快照：显示文字、合并区域、隐藏行列 | 已完成（真机验收） |
+| A2 纯函数引擎 | 日期解析、`identify`、`locate`、工作表模板与往返测试 | 已完成（真机验收） |
+| A3 页面录制会话 | 选区监听、提示条步骤、5 个只读 Bridge 操作 | 已完成（真机验收） |
+| A4 前端替换 | `position-adapter.ts` 接入与录制确认交互 | 已完成（真机验收） |
+| S0 帧底座加固 | 统一 `frame-guard.cjs`、无枚举登录扫描与录制脱帧自愈 | 已完成（`verify.ps1` 通过） |
+| S2 预检与单层持久化 | 分块完整性与 `SnapshotIncomplete`、写权限预检、右上角核对卡片、`position.verification` 两行布局 | 代码与 `verify.ps1` 已完成（待真机复核） |
+
+> 后续填报执行内核（B1/B2）、首页工作台与历史记录（C1/C2）、自动调度与外部授权渠道（D1/D2）见 [集团填报重构方案](group-submission-refactor-plan.md)。
 
 ## 12. 已定事项
 
 | 事项 | 结论 |
 |---|---|
-| 业务拆分 | 入库拆成「型材入库量」「板材入库量」两个业务 |
-| 目标格已有不同内容 | 先问再写；以后接飞书机器人提醒授权（见第 5 节） |
-| 快照读取范围 | 从第 1 行、第 1 列读到目标格，不限定行列数 |
+| 业务拆分 | 业务按 Teable 目录自由配置（例如入库可拆成「型材入库量」「板材入库量」两个业务） |
+| 目标格已有不同内容 | 先问再写；具体冲突授权流程与飞书渠道见 [集团填报重构方案](group-submission-refactor-plan.md) |
+| 快照读取范围 | 从第 1 行、第 1 列读到目标格并校验分块完整，不截断宽表列数 |
 | 预览日期 | 下个月的表已建好时，优先预览下个月第一天 |
