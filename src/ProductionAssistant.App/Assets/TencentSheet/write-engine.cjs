@@ -10,6 +10,8 @@ const { documentUrl } = require('./session.cjs');
 
 const DEFAULT_TIMEOUT_SECONDS = 15;
 const MAX_ITEMS = 100;
+const LOCAL_COMMIT_TIMEOUT_MS = 2000;
+const LOCAL_COMMIT_POLL_MS = 50;
 const CLOUD_SYNC_POLL_MS = 50;
 
 const STAGE = {
@@ -90,24 +92,22 @@ async function defaultSwitchToSheet(page, targetIdentity, { sheetId, sheetName, 
   const now = typeof nowFn === 'function' ? nowFn : () => Date.now();
   const deadline = now() + timeoutMs;
   let transientRetries = 0;
+  let switchTriggered = false;
 
   while (true) {
     if (checkAlive) checkAlive();
     let res;
     try {
-      res = await evaluateInDocumentFrame(page, targetIdentity, ({ sid, sname }) => {
+      res = await evaluateInDocumentFrame(page, targetIdentity, ({ sid, sname, canTrigger }) => {
+        const norm = v => String(v ?? '').trim();
         const app = window.SpreadsheetApp;
         const wb = app?.workbook;
-        const wm = wb?.workSheetManager;
+        const wm = wb?.worksheetManager;
         const active = wb?.activeSheet;
         if (!app || !wb || !active || active.getIsInitialized?.() !== true) {
           return { ready: false };
         }
-        const activeId = active.getSheetId?.();
-        const activeName = active.getSheetName?.() ?? active.getName?.();
-        if ((sid && activeId === sid) || (!sid && sname && activeName === sname)) {
-          return { ready: true, ok: true, sheetId: activeId, sheetName: activeName };
-        }
+
         const sheetList = typeof wm?.getDisplayedSheetList === 'function'
           ? wm.getDisplayedSheetList()
           : (typeof wm?.getSheetList === 'function'
@@ -115,29 +115,95 @@ async function defaultSwitchToSheet(page, targetIdentity, { sheetId, sheetName, 
               : (typeof wb.getSheets === 'function' ? wb.getSheets() : []));
         let targetSheet = sid ? (wm?.getSheetBySheetId?.(sid) ?? sheetList.find(s => s?.getSheetId?.() === sid)) : null;
         if (!targetSheet && sname) {
-          targetSheet = sheetList.find(s => (s?.getSheetName?.() ?? s?.getName?.()) === sname) ?? null;
+          targetSheet = wm?.getSheetBySheetName?.(sname) ?? sheetList.find(s => norm(s?.getSheetName?.() ?? s?.getName?.()) === norm(sname)) ?? null;
         }
-        const switchTargetId = targetSheet?.getSheetId?.() || sid;
-        if (!switchTargetId || typeof app.switchSheet !== 'function') {
+        const switchTargetId = targetSheet?.getSheetId?.() || sid || null;
+        const targetName = targetSheet?.getSheetName?.() ?? targetSheet?.getName?.() ?? sname ?? null;
+
+        const isTargetActive = sheet => {
+          if (!sheet || sheet.getIsInitialized?.() !== true) return false;
+          const curId = sheet.getSheetId?.();
+          const curName = norm(sheet.getSheetName?.() ?? sheet.getName?.());
+          if (switchTargetId) return curId === switchTargetId;
+          return Boolean(targetName) && curName === norm(targetName);
+        };
+
+        if (isTargetActive(active)) {
+          return {
+            ready: true,
+            ok: true,
+            sheetId: active.getSheetId?.() ?? switchTargetId,
+            sheetName: active.getSheetName?.() ?? active.getName?.() ?? targetName,
+          };
+        }
+
+        if (!canTrigger) {
+          return { ready: false };
+        }
+
+        if (switchTargetId && typeof app.switchSheet === 'function') {
+          app.switchSheet(switchTargetId);
+          const after = wb.activeSheet;
+          if (isTargetActive(after)) {
+            return {
+              ready: true,
+              ok: true,
+              triggered: true,
+              method: 'app.switchSheet',
+              sheetId: after.getSheetId?.(),
+              sheetName: after.getSheetName?.() ?? after.getName?.(),
+            };
+          }
+          return { ready: false, triggered: true, method: 'app.switchSheet' };
+        }
+
+        const tabCandidates = [...new Set(document.querySelectorAll('[role="tab"], .tab-bar-item, .sheet-tab, [data-tab-id], [data-sheet-id]'))];
+        let matches = switchTargetId
+          ? tabCandidates.filter(el =>
+              el.getAttribute?.('data-tab-id') === switchTargetId ||
+              el.getAttribute?.('data-sheet-id') === switchTargetId)
+          : [];
+        if (matches.length === 0 && targetName) {
+          const expected = norm(targetName);
+          matches = tabCandidates.filter(el => {
+            const rect = el.getBoundingClientRect?.();
+            return (!rect || (rect.width > 0 && rect.height > 0)) && norm(el.textContent) === expected;
+          });
+        }
+
+        if (matches.length > 1) {
+          return {
+            ready: true,
+            ok: false,
+            code: 'SheetAmbiguous',
+            message: `找到多个匹配「${targetName || switchTargetId}」的工作表标签，无法安全切换。`,
+          };
+        }
+        if (matches.length === 0) {
           return {
             ready: true,
             ok: false,
             code: 'SheetNotFound',
-            message: `无法定位目标工作表「${sname || sid}」。`,
+            message: `无法定位目标工作表「${targetName || switchTargetId}」。`,
           };
         }
-        app.switchSheet(switchTargetId);
-        const after = wb.activeSheet;
-        if (after?.getSheetId?.() === switchTargetId && after?.getIsInitialized?.() === true) {
+
+        const targetTab = matches[0];
+        targetTab.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+        targetTab.click();
+        const afterClick = wb.activeSheet;
+        if (isTargetActive(afterClick)) {
           return {
             ready: true,
             ok: true,
-            sheetId: after.getSheetId?.(),
-            sheetName: after.getSheetName?.() ?? after.getName?.(),
+            triggered: true,
+            method: 'tab-click',
+            sheetId: afterClick.getSheetId?.(),
+            sheetName: afterClick.getSheetName?.() ?? afterClick.getName?.(),
           };
         }
-        return { ready: false };
-      }, { sid: sheetId, sname: sheetName }, checkAlive);
+        return { ready: false, triggered: true, method: 'tab-click' };
+      }, { sid: sheetId, sname: sheetName, canTrigger: !switchTriggered }, checkAlive);
     } catch (error) {
       if (transientRetries === 0 && frameGuard.isTransientFrameError(error)) {
         transientRetries++;
@@ -147,6 +213,9 @@ async function defaultSwitchToSheet(page, targetIdentity, { sheetId, sheetName, 
       throw error;
     }
 
+    if (res?.triggered) {
+      switchTriggered = true;
+    }
     if (res?.ready) {
       return res;
     }
@@ -161,33 +230,22 @@ async function defaultSwitchToSheet(page, targetIdentity, { sheetId, sheetName, 
 }
 
 async function defaultSelectAndFocusCell(page, targetIdentity, { sheetId, sheetName, row, col }, checkAlive) {
+  if (sheetId || sheetName) {
+    const sw = await defaultSwitchToSheet(page, targetIdentity, { sheetId, sheetName }, checkAlive);
+    if (sw && sw.ok === false) {
+      return sw;
+    }
+  }
   return evaluateInDocumentFrame(page, targetIdentity, ({ sid, sname, r, c }) => {
     const app = window.SpreadsheetApp;
     if (!app || !app.workbook || !app.view) {
       return { ok: false, code: 'SpreadsheetAppUnavailable', message: '未检测到表格应用对象。' };
     }
-    const wm = app.workbook.workSheetManager;
-    const sheets = typeof wm?.getDisplayedSheetList === 'function'
-      ? wm.getDisplayedSheetList()
-      : (typeof wm?.getSheetList === 'function'
-          ? wm.getSheetList()
-          : (typeof app.workbook.getSheets === 'function' ? app.workbook.getSheets() : []));
-    let active = app.workbook.activeSheet;
-    if (!active || (sid && active.getSheetId?.() !== sid)) {
-      let targetSheet = sid ? (wm?.getSheetBySheetId?.(sid) ?? sheets.find(s => s?.getSheetId?.() === sid)) : null;
-      if (!targetSheet && sname) {
-        targetSheet = sheets.find(s => (s?.getSheetName?.() ?? s?.getName?.()) === sname) ?? null;
-      }
-      const switchTargetId = targetSheet?.getSheetId?.() || sid;
-      if (!switchTargetId || typeof app.switchSheet !== 'function') {
-        return { ok: false, code: 'SheetNotFound', message: `无法切换到目标工作表「${sname || sid}」。` };
-      }
-      app.switchSheet(switchTargetId);
-      active = app.workbook.activeSheet;
-    }
+    const active = app.workbook.activeSheet;
     const actualSheetId = active?.getSheetId?.();
-    if (sid && actualSheetId !== sid) {
-      return { ok: false, code: 'SheetSwitchFailed', message: `未能切换到目标工作表（实际 ${actualSheetId}，预期 ${sid}）。` };
+    const actualSheetName = String(active?.getSheetName?.() ?? active?.getName?.() ?? '').trim();
+    if (!active || (sid && actualSheetId !== sid) || (!sid && sname && actualSheetName !== String(sname).trim())) {
+      return { ok: false, code: 'SheetSwitchFailed', message: `未能切换到目标工作表（实际 ${actualSheetId}，预期 ${sid || sname}）。` };
     }
     if (typeof app.view.setCurrentSelection !== 'function' || typeof app.view.getActiveCell !== 'function') {
       return { ok: false, code: 'SelectionApiUnavailable', message: '表格选区 API 不可用。' };
@@ -274,6 +332,33 @@ class WriteEngine {
     this.defaultCloudSyncTimeoutMs = Number.isInteger(options.cloudSyncTimeoutMs) && options.cloudSyncTimeoutMs > 0
       ? options.cloudSyncTimeoutMs
       : null;
+    this.localCommitTimeoutMs = Number.isInteger(options.localCommitTimeoutMs) && options.localCommitTimeoutMs > 0
+      ? options.localCommitTimeoutMs
+      : LOCAL_COMMIT_TIMEOUT_MS;
+  }
+
+  async waitForLocalCommit(page, targetIdentity, { sheetId, row, col }, valueText, numericValue, timeoutMs, checkAlive) {
+    const deadline = this.now() + timeoutMs;
+    let lastCell = null;
+    while (true) {
+      if (checkAlive) checkAlive();
+      if (!page || page.isClosed?.()) {
+        throw Object.assign(Error('浏览器页面已关闭。'), { code: 'PageClosed' });
+      }
+      lastCell = await this.readLocalCell(
+        page,
+        targetIdentity,
+        { sheetId, row, col },
+        checkAlive
+      );
+      if (lastCell?.ok && valuesMatch(valueText, numericValue, lastCell.rawValue, lastCell.displayText)) {
+        return { matched: true, localCell: lastCell };
+      }
+      if (this.now() >= deadline) {
+        return { matched: false, localCell: lastCell };
+      }
+      await this.sleep(LOCAL_COMMIT_POLL_MS);
+    }
   }
 
   async ensureAuthenticated(config, page, checkAlive, observe) {
@@ -774,11 +859,14 @@ class WriteEngine {
         const beforeSaveSnapshot = this.browser?.cloudSaves?.snapshot?.() ?? {
           inFlightSaveCount: 0,
           completedSaveCount: 0,
+          failedSaveCount: 0,
           pageGeneration: this.browser?.pageGeneration,
         };
         const numericValue = parseFiniteNumber(item.numericValue) ?? parseFiniteNumber(item.valueText);
 
         let uncertainFailure = null;
+        let localMismatch = false;
+        let localMismatchCell = null;
         try {
           checkAlive();
           result.writeStage = STAGE.INPUT_STARTED;
@@ -786,17 +874,34 @@ class WriteEngine {
           await page.keyboard.press('Enter');
 
           result.writeStage = STAGE.LOCAL_COMMIT;
-          const localCell = await this.readLocalCell(
+          const localCommitRes = await this.waitForLocalCommit(
             page,
             targetIdentity,
             { sheetId: targetSheetId, row: eff.originRow, col: eff.originCol },
+            item.valueText,
+            numericValue,
+            this.localCommitTimeoutMs,
             checkAlive
           );
-          if (!localCell?.ok || !valuesMatch(item.valueText, numericValue, localCell.rawValue, localCell.displayText)) {
-            result.status = 'failed';
-            result.errorCode = 'LocalCommitMismatch';
-            result.errorMessage = localCell?.message || `本地单元格回读值未匹配预期输入（预期「${item.valueText}」，实际「${localCell?.rawValue ?? ''}」）。`;
-            continue;
+          if (!localCommitRes.matched) {
+            const afterCommitSaves = this.browser?.cloudSaves?.snapshot?.() ?? null;
+            const beforeCompleted = beforeSaveSnapshot?.completedSaveCount ?? 0;
+            const hasSaveActivity = Boolean(
+              afterCommitSaves &&
+              (afterCommitSaves.inFlightSaveCount > 0 ||
+               afterCommitSaves.completedSaveCount > beforeCompleted ||
+               (beforeSaveSnapshot?.pageGeneration !== undefined &&
+                afterCommitSaves.pageGeneration !== beforeSaveSnapshot.pageGeneration))
+            );
+            if (hasSaveActivity) {
+              uncertainFailure = Object.assign(
+                Error('等待本地单元格模型提交超时，但检测到云端保存请求已触发，状态不确定，请人工核实。'),
+                { code: 'WriteStateUncertain' }
+              );
+            } else {
+              localMismatch = true;
+              localMismatchCell = localCommitRes.localCell;
+            }
           }
         } catch (error) {
           uncertainFailure = error;
@@ -815,6 +920,13 @@ class WriteEngine {
             '前序写入处于不确定状态，已中止后续条目以防止重复写入。'
           );
           break;
+        }
+
+        if (localMismatch) {
+          result.status = 'failed';
+          result.errorCode = 'LocalCommitMismatch';
+          result.errorMessage = localMismatchCell?.message || `本地单元格回读值未匹配预期输入（预期「${item.valueText}」，实际「${localMismatchCell?.rawValue ?? ''}」）。`;
+          continue;
         }
 
         // CLOUD_SYNC: wait for POST /websocket/save HTTP 200; on frame detach/timeout, never replay keystrokes.

@@ -188,19 +188,19 @@ Sidecar 仅在无 `blockingError` 且存在至少一项 `ready_to_write` 或 `as
 
 ---
 
-## 6. 阶段 C & D：首页工作台、历史与自动调度（后置实施）
+## 6. 后续阶段实施顺序：C1 → D1 → C2 → D2（后置实施）
 
-* **C1 首页工作台（`SubmissionWorkbench.tsx`）**：
-  * 顶部：业务日期选择器（默认按 `rules.businessDateMode` 选中）、就绪摘要、「刷新取数」与「一键填报」。
-  * 存在 `readiness.issues` 时展示清晰 Alert 引导跳转设置页修复；已就绪业务可独立预览和填报。
-  * 主列表以 shadcn/ui `Card` + `ItemGroup` 展示各业务待填值、目标位置、原值与状态 Badge，支持单行勾选排除。
-  * 遇 `conflict` 项时，先写完所有 `ready_write` 项，再以 `Dialog` 列出原值冲突项逐项「同意覆盖 / 跳过」，也可关闭稍后在历史页继续处理。
-* **C2 历史记录（`SubmissionHistory.tsx`）**：
-  * 接入 `groupSubmission.getRuns`，展示执行时间、触发方式、业务日期与结果汇总；展开查看逐业务单元格、写入值、人话错误原因，并为「待授权」项提供「同意覆盖 / 跳过」入口。
-* **D1 后台调度与缺失数据重试**：
-  * 将 `ExecutionRules` 接入 Sidecar 定时调度与开发态隔离计划任务（`ProductionAssistant-Dev-*`），复用 `prepareRun` + `executeRun`；支持 `missingData === 'wait'` 按 `retryMinutes` 重试至 `retryUntil`，遇冲突且 `conflictPolicy === 'ask'` 自动挂起 `pending_auth`。
-* **D2 飞书机器人授权与异常通知**：
-  * 作为 `ISubmissionConflictChannel` 实现接入，推送冲突审批卡片与缺失数据提醒，回调复用 `authorizeConflict` 的原值指纹复核。
+1. **阶段 C1 · 首页工作台（`SubmissionWorkbench.tsx`）：查看与临时填报 + 当次冲突确认弹窗**：
+   * 顶部：业务日期选择器（默认按 `rules.businessDateMode` 选中）、就绪摘要、「刷新取数」与「一键填报」。
+   * 存在 `readiness.issues` 时展示清晰 Alert 引导跳转设置页修复；已就绪业务可独立预览和填报。
+   * 主列表以 shadcn/ui `Card` + `ItemGroup` 展示各业务待填值、目标位置、原值与状态 Badge，支持单行勾选排除。
+   * 遇 `conflict` 项时，先写完所有 `ready_write` 项，再以 `Dialog` 列出原值冲突项逐项「同意覆盖 / 跳过」，也可关闭稍后在填报记录页继续处理。
+2. **阶段 D1 · 设置页定时填报与后台调度**：
+   * 将 `ExecutionRules` 接入 Sidecar 定时调度与开发态隔离计划任务（`ProductionAssistant-Dev-*`），复用 `prepareRun` + `executeRun`；支持 `missingData === 'wait'` 按 `retryMinutes` 重试至 `retryUntil`，遇冲突且 `conflictPolicy === 'ask'` 自动挂起 `conflict_pending`。
+3. **阶段 C2 · 填报记录页（`SubmissionHistory.tsx`）：统一承接手动/定时历史与待授权续处理**：
+   * 接入 `groupSubmission.getRuns`，统一展示手动与定时执行的触发方式、业务日期与结果汇总；展开查看逐业务单元格、写入值、人话错误原因，并为所有 `conflict_pending` 项提供「同意覆盖 / 跳过」续处理入口（调用 `groupSubmission.authorizeConflict`）。
+4. **阶段 D2 · 飞书远程审批与异常通知**：
+   * 作为通知与审批渠道接入，推送冲突审批卡片与缺失数据提醒，回调复用 `authorizeConflict` 的原值指纹复核。
 
 ---
 
@@ -245,9 +245,11 @@ export type ExecutionRules = {
 | **后续专项** | 企微文档域支持 | `doc.weixin.qq.com` 登录、分块网络识别与权限预检独立适配 | 专项立项评估后实施（本切片 S2 仅面向 `docs.qq.com`） |
 | **S3** | 设置页 · 封板归档 | `readiness` 只读聚合契约与前后端校验对齐；更新归档 `group-submission-position-engine.md`；设置页正式封板 | **已完成（`codex/group-submission-settings`，`verify.ps1` 全绿）**；xUnit + Vitest + UI 回归全通过；旧热修复 worktree 待确认后清理 |
 | **B1** | 内核 · 预检与取数 | `prepareRun` 打通 `IDataProvider` + 定位 + 实时权限（Fail-Closed）+ 语义化公式/原值指纹 + 有头页不强刷 + 内存 `planToken` | **已完成（`codex/group-submission-execution`，`verify.ps1` 通过）**；覆盖 `0` 值/空白/缺数区分、原始数值与 `1e-6` 等价、公式禁写、有头页隔离与 TTL/revision 失效 |
-| **B2** | 内核 · 写入与授权 | `write-engine.cjs`、`browser.cjs`（`cloudSaves`）、`GroupSubmissionExecutionService`、`executeRun`、`authorizeConflict`、`GroupSubmissionRunsStore`（`group-submission-runs.json`） | **已完成（`codex/group-submission-execution`，`verify.ps1` 通过，待确认提交与演练副本真机验收）**；单测与 Node 状态机覆盖 0 值落盘、云端保存回读、`WriteStateUncertain` 零重放与冲突授权门禁 |
-| **C1–C2** | 首页 · 工作台与历史 | 重构 `SubmissionWorkbench.tsx` 与 `SubmissionHistory.tsx` | 前端测试 + Electron Development 演练副本全流程验收通过 |
-| **D1–D2** | 调度与飞书授权 | 定时任务（开发态隔离前缀）、缺失数据重试与飞书审批渠道 | 演练副本定时触发、重试超限与审批写回闭环验收通过 |
+| **B2** | 内核 · 写入与授权 | `write-engine.cjs`、`browser.cjs`（`cloudSaves`）、`GroupSubmissionExecutionService`、`executeRun`、`authorizeConflict`、`GroupSubmissionRunsStore`（`group-submission-runs.json`） | **已封板并合回 `main`**；全量 `verify.ps1` 与真机最小冒烟通过（闲置有头预览自动释放、写 `"0"`、`"0"` → `"12.34"` 整格替换、指纹失配零敲键拦截、49 表含视口外页签只读切页通过，`AI9` 已复原为空白） |
+| **C1** | 首页 · 工作台 | 重构 `SubmissionWorkbench.tsx`（查看与临时填报 + 当次冲突确认弹窗） | 前端测试 + Electron Development 演练副本验收通过 |
+| **D1** | 调度 · 后台定时 | 设置页定时填报接入 Sidecar 调度（开发态隔离前缀）与缺失数据重试 | 演练副本定时触发、重试超限与冲突挂起验收通过 |
+| **C2** | 记录 · 历史与续处理 | 重构 `SubmissionHistory.tsx`（统一承接手动/定时历史与待授权续处理） | 前端测试 + 历史查看与 `authorizeConflict` 续处理验收通过 |
+| **D2** | 审批 · 飞书远程推送 | 飞书远程审批卡片与异常推送，回调复用 `authorizeConflict` | 演练副本远程审批写回与告警闭环验收通过 |
 
 ---
 

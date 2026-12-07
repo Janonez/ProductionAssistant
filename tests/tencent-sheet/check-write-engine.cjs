@@ -612,6 +612,7 @@ async function testSourceHygieneAndValueMatching() {
   assert.equal(/\bsetCellValue\b/.test(src), false, 'must never invoke private JS setCellValue');
   assert.equal(/\.\s*getCellsByRowIndex\b/.test(src), false);
   assert.equal(/\._[A-Za-z0-9_]+/.test(src), false, 'must never reference obfuscated _short props');
+  assert.equal(/\bworkSheetManager\b/.test(src), false, 'must use lowercase worksheetManager matching Tencent Docs');
   assert.equal(src.includes('SpreadsheetApp'), true);
   assert.equal(src.includes('#alloy-rich-text-editor'), true);
 }
@@ -632,7 +633,7 @@ async function testDefaultSwitchToSheetSemanticApi() {
         get activeSheet() {
           return sheets.find(s => s.getSheetId() === activeId);
         },
-        workSheetManager: {
+        worksheetManager: {
           getDisplayedSheetList: () => sheets,
           getSheetBySheetId: id => sheets.find(s => s.getSheetId() === id) ?? null,
         },
@@ -673,6 +674,245 @@ async function testDefaultSwitchToSheetSemanticApi() {
   } finally {
     delete global.window;
   }
+
+  // Fallback to DOM tab click when app.switchSheet is undefined (matches real Tencent Docs):
+  // - prioritizes data-tab-id over text; calls scrollIntoView + single click; waits for async sheet init;
+  // - throws SheetSwitchTimeout when activeSheet never finishes switching.
+  {
+    let activeId = 'sheet-1';
+    let targetInit = false;
+    let pollAfterClick = 0;
+    let clickCount = 0;
+    const scrolledWith = [];
+
+    const tab1 = {
+      getAttribute: attr => (attr === 'data-tab-id' ? 'sheet-1' : attr === 'role' ? 'tab' : null),
+      textContent: ' 2026年12月 ',
+      getBoundingClientRect: () => ({ width: 170, height: 29 }),
+      scrollIntoView: () => {},
+      click: () => {},
+    };
+    const tab2 = {
+      getAttribute: attr => (attr === 'data-tab-id' ? 'sheet-2' : attr === 'role' ? 'tab' : null),
+      textContent: ' 2026年11月 ',
+      getBoundingClientRect: () => ({ width: 170, height: 29 }),
+      scrollIntoView: opts => scrolledWith.push(opts),
+      click: () => {
+        clickCount++;
+        // Active sheet changes asynchronously after click.
+        pollAfterClick = 1;
+      },
+    };
+    const tab3NoAttr = {
+      getAttribute: attr => (attr === 'role' ? 'tab' : null),
+      textContent: ' 安装调试（6月） ',
+      getBoundingClientRect: () => ({ width: 136, height: 29 }),
+      scrollIntoView: () => {},
+      click: () => {
+        activeId = 'sheet-3';
+      },
+    };
+
+    const sheets = [
+      { getSheetId: () => 'sheet-1', getSheetName: () => '2026年12月', getIsInitialized: () => true },
+      { getSheetId: () => 'sheet-2', getSheetName: () => '2026年11月', getIsInitialized: () => targetInit },
+      { getSheetId: () => 'sheet-3', getSheetName: () => '安装调试（6月）', getIsInitialized: () => true },
+    ];
+
+    global.window = {
+      SpreadsheetApp: {
+        workbook: {
+          get activeSheet() {
+            return sheets.find(s => s.getSheetId() === activeId);
+          },
+          worksheetManager: {
+            getDisplayedSheetList: () => sheets,
+            getSheetBySheetId: id => sheets.find(s => s.getSheetId() === id) ?? null,
+            getSheetBySheetName: name => sheets.find(s => s.getSheetName() === name) ?? null,
+          },
+        },
+        // Intentionally omit switchSheet to mirror real Tencent Docs.
+      },
+    };
+    global.document = {
+      querySelectorAll: () => [tab1, tab2, tab3NoAttr],
+    };
+
+    try {
+      const fakePage = {
+        isClosed: () => false,
+        frames: () => [
+          {
+            url: () => DOC_URL,
+            isDetached: () => false,
+            evaluate: async (fn, arg) => {
+              if (pollAfterClick === 1) {
+                activeId = 'sheet-2';
+                pollAfterClick = 2;
+              } else if (pollAfterClick === 2) {
+                targetInit = true;
+              }
+              return fn(arg);
+            },
+          },
+        ],
+      };
+
+      const res = await defaultSwitchToSheet(
+        fakePage,
+        DOC_URL,
+        { sheetName: '2026年11月', timeoutMs: 2000 },
+        () => {},
+        async () => {}
+      );
+      assert.equal(res.ok, true);
+      assert.equal(res.sheetId, 'sheet-2');
+      assert.equal(clickCount, 1, 'must click target tab strictly once (no double-click rename)');
+      assert.deepEqual(scrolledWith, [{ block: 'nearest', inline: 'center' }]);
+
+      // Normalized sheetName fallback when tab has no data-tab-id attribute.
+      const res3 = await defaultSwitchToSheet(
+        fakePage,
+        DOC_URL,
+        { sheetName: '安装调试（6月）', timeoutMs: 2000 },
+        () => {},
+        async () => {}
+      );
+      assert.equal(res3.ok, true);
+      assert.equal(res3.sheetId, 'sheet-3');
+
+      // Timeout when sheet stays stuck on old sheet.
+      let nowTick = 0;
+      await assert.rejects(
+        () =>
+          defaultSwitchToSheet(
+            fakePage,
+            DOC_URL,
+            { sheetName: '2026年12月', timeoutMs: 100 },
+            () => {},
+            async () => {},
+            () => (nowTick += 60)
+          ),
+        err => err?.code === 'SheetSwitchTimeout'
+      );
+    } finally {
+      delete global.window;
+      delete global.document;
+    }
+  }
+}
+
+async function testLocalCommitAsyncPollingAndTimeoutEscalation() {
+  const fp1 = computeCellFingerprint({ sheetId: 'sheet-1', address: 'AI9', rawValue: '', displayText: '', hasFormula: false });
+  const fp2 = computeCellFingerprint({ sheetId: 'sheet-1', address: 'AI10', rawValue: '', displayText: '', hasFormula: false });
+
+  // 1. Delayed async local commit: first 2 reads return "", 3rd returns "0" (while inFlightSaveCount initially 0).
+  {
+    const { browser, page, emitSave200, metrics } = makeFakeBrowser();
+    let localReads = 0;
+    let phase = 'before';
+    page._onPress = async () => {
+      phase = 'after';
+      // Cloud save completes right around when local model finishes settling.
+      setTimeout(() => emitSave200(), 10);
+    };
+
+    const eng = new WriteEngine(browser, { isRecording: () => false }, {
+      switchToSheet: async () => ({ ok: true }),
+      readSheetSnapshot: async () => ({
+        snapshot: makeSnapshot({
+          sheetId: 'sheet-1',
+          sheetName: 'S1',
+          cellDetails: phase === 'after' ? { '8,34': { rawValue: '0', displayText: '0.00 ', isEmpty: false, hasFormula: false } } : {},
+        }),
+      }),
+      assertNoLogin: async () => {},
+      selectAndFocusCell: async () => ({ ok: true, sheetId: 'sheet-1', rowIndex: 8, colIndex: 34 }),
+      readLocalCell: async () => {
+        localReads++;
+        if (localReads <= 2) {
+          // Even though inFlightSaveCount is 0 before debounce, polling continues!
+          assert.equal(browser.cloudSaves.snapshot().inFlightSaveCount, 0);
+          return { ok: true, rawValue: '', rawNumeric: null, displayText: '' };
+        }
+        return { ok: true, rawValue: '0', rawNumeric: 0, displayText: '0.00 ' };
+      },
+      localCommitTimeoutMs: 1000,
+      cloudSyncTimeoutMs: 500,
+      sleep: ms => new Promise(r => setTimeout(r, Math.min(ms, 15))),
+    });
+
+    const res = await eng.executeWritePlan({
+      documentUrl: DOC_URL,
+      items: [{ businessId: 'b1', businessName: 'B1', valueText: '0', numericValue: 0, originalFingerprint: fp1, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 8, col: 34, address: 'AI9' } }],
+    });
+    assert.equal(localReads, 3);
+    assert.deepEqual(metrics.typedValues, ['0']);
+    assert.equal(res.blockingError, null);
+    assert.equal(res.items[0].status, 'completed');
+    assert.equal(res.items[0].writeStage, STAGE.DONE);
+  }
+
+  // 2. LOCAL_COMMIT times out AFTER a cloud save request was already triggered -> escalate to WriteStateUncertain & abort remaining.
+  {
+    const { browser, page, contextEmitter, metrics } = makeFakeBrowser();
+    let tick = 0;
+    page._onPress = async () => {
+      // Simulate POST /websocket/save staying in-flight when local commit times out.
+      const saveReq = { method: () => 'POST', url: () => 'https://docs.qq.com/websocket/save', frame: () => ({ page: () => page }) };
+      contextEmitter.emit('request', saveReq);
+    };
+
+    const eng = new WriteEngine(browser, { isRecording: () => false }, {
+      switchToSheet: async () => ({ ok: true }),
+      readSheetSnapshot: async () => ({ snapshot: makeSnapshot({ sheetId: 'sheet-1', sheetName: 'S1' }) }),
+      assertNoLogin: async () => {},
+      selectAndFocusCell: async () => ({ ok: true, sheetId: 'sheet-1', rowIndex: 8, colIndex: 34 }),
+      readLocalCell: async () => ({ ok: true, rawValue: '', rawNumeric: null, displayText: '' }),
+      now: () => (tick += 120),
+      localCommitTimeoutMs: 300,
+      sleep: async () => {},
+    });
+
+    const res = await eng.executeWritePlan({
+      documentUrl: DOC_URL,
+      items: [
+        { businessId: 'b1', businessName: 'B1', valueText: '0', numericValue: 0, originalFingerprint: fp1, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 8, col: 34, address: 'AI9' } },
+        { businessId: 'b2', businessName: 'B2', valueText: '5', numericValue: 5, originalFingerprint: fp2, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 9, col: 34, address: 'AI10' } },
+      ],
+    });
+    assert.deepEqual(metrics.typedValues, ['0'], 'must NOT replay keyboard or touch item 2');
+    assert.equal(res.blockingError?.code, 'WriteStateUncertain');
+    assert.equal(res.items[0].status, 'uncertain');
+    assert.equal(res.items[0].errorCode, 'WriteStateUncertain');
+    assert.equal(res.items[1].status, 'failed');
+    assert.equal(res.items[1].errorCode, 'AbortedAfterUncertainWrite');
+  }
+
+  // 3. LOCAL_COMMIT times out with ZERO save activity -> cleanly fails as LocalCommitMismatch.
+  {
+    const { browser, metrics } = makeFakeBrowser();
+    let tick = 0;
+    const eng = new WriteEngine(browser, { isRecording: () => false }, {
+      switchToSheet: async () => ({ ok: true }),
+      readSheetSnapshot: async () => ({ snapshot: makeSnapshot({ sheetId: 'sheet-1', sheetName: 'S1' }) }),
+      assertNoLogin: async () => {},
+      selectAndFocusCell: async () => ({ ok: true, sheetId: 'sheet-1', rowIndex: 8, colIndex: 34 }),
+      readLocalCell: async () => ({ ok: true, rawValue: '', rawNumeric: null, displayText: '' }),
+      now: () => (tick += 120),
+      localCommitTimeoutMs: 300,
+      sleep: async () => {},
+    });
+
+    const res = await eng.executeWritePlan({
+      documentUrl: DOC_URL,
+      items: [{ businessId: 'b1', businessName: 'B1', valueText: '0', numericValue: 0, originalFingerprint: fp1, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 8, col: 34, address: 'AI9' } }],
+    });
+    assert.deepEqual(metrics.typedValues, ['0']);
+    assert.equal(res.blockingError, null);
+    assert.equal(res.items[0].status, 'failed');
+    assert.equal(res.items[0].errorCode, 'LocalCommitMismatch');
+  }
 }
 
 async function main() {
@@ -682,6 +922,7 @@ async function main() {
   await testFingerprintMismatchAndPermissionReverify();
   await testThreeStageDetachedFrameStateMachine();
   await testDefaultSwitchToSheetSemanticApi();
+  await testLocalCommitAsyncPollingAndTimeoutEscalation();
   await testSourceHygieneAndValueMatching();
   console.log('TencentSheet write engine checks passed.');
 }
