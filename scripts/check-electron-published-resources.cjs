@@ -16,9 +16,26 @@ const expected = fileManifest(source);
 assert.equal(sourceBuild.buildId, deployedBuild.buildId);
 assert.deepEqual(fileManifest(sourceBuild.root), expected);
 assert.deepEqual(fileManifest(deployedBuild.root), expected);
-const compatibility = new Map(fileManifest(target).map(file => [file.name, file]));
-for (const file of expected) assert.deepEqual(compatibility.get(file.name), file);
+assert.equal(fs.existsSync(target), false, 'Legacy WinUI compatibility copy Assets/Prototype should not exist');
+for (const requiredFile of [
+  'ProductionAssistant.Sidecar.exe',
+  'Assets/TencentSheet/runner.cjs',
+  'Assets/ReportCenter/finereport-runner.cjs',
+  'Assets/production-assistant-logo.ico',
+  'appsettings.Development.json',
+]) {
+  assert.equal(fs.existsSync(path.join(deployment, requiredFile)), true, `Missing required Sidecar asset: ${requiredFile}`);
+}
+for (const forbiddenFile of [
+  'ProductionAssistant.exe',
+  'ProductionAssistant.pri',
+  'WebView2Loader.dll',
+  'Microsoft.UI.Xaml.dll',
+  'Microsoft.WindowsAppRuntime.dll',
+]) {
+  assert.equal(fs.existsSync(path.join(deployment, forbiddenFile)), false, `Unexpected WinUI/WebView2 artifact: ${forbiddenFile}`);
+}
 const runtime = requireRuntime(path.join(root, 'src/ProductionAssistant.Desktop/node_modules/electron'));
 console.log(JSON.stringify({ environment: marker.environment, buildId: deployedBuild.buildId,
   sourceFiles: expected.length, immutableFiles: expected.length, missing: 0, changed: 0,
-  compatibilityExtraFiles: compatibility.size - expected.length, runtime: runtime.version }, null, 2));
+  runtime: runtime.version }, null, 2));
