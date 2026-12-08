@@ -15,8 +15,6 @@ describe('Pure Apple HIG token and legacy orange cleanup contract', () => {
       '../../daily-report.css',
       '../../notion-fill.css',
       '../../tencent-sheet-demo.css',
-      '../../production-message.css',
-      '../../production-message-adapter.css',
       '../../styles/shadcn-theme.css',
       '../../styles/shadcn-shell.css',
       '../../styles/hig-tokens.css',

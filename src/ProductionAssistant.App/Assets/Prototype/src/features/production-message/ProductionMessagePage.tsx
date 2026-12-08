@@ -1,19 +1,32 @@
-import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
-import { Textarea } from "../../components/ui/textarea";
-import { Card, CardContent } from "../../components/ui/card";
-import { Separator } from "../../components/ui/separator";
-import { PageHeader, PageShell } from "../../components/layout/PageShell";
-import { useEffect, useMemo, useState } from "react";
-import { Check, RefreshCw } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { CalendarIcon, Check, Plus, RefreshCw } from "lucide-react";
+import { zhCN } from "date-fns/locale/zh-CN";
 import { invoke } from "../../bridge/index";
 import { isOperationAvailable } from "../../app/operationAvailability";
-import { useLocalData } from '../../app/LocalData';
-import DatePicker from "../../components/ui/DatePicker";
-import { ChoicePicker } from "../../components/ui/FormPickers";
+import { useLocalData } from "../../app/LocalData";
+import { PageHeader, PageShell } from "../../components/layout/PageShell";
+import { cn } from "../../components/layout/utils";
+import { Alert, AlertDescription } from "../../components/ui/alert";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Calendar } from "../../components/ui/calendar";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
+import { Input } from "../../components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "../../components/ui/input-group";
+import { Label } from "../../components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
+import { RadioGroup, RadioGroupItem } from "../../components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
+import { Separator } from "../../components/ui/separator";
+import { Spinner } from "../../components/ui/spinner";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
+import { Textarea } from "../../components/ui/textarea";
+import { formatDate } from "../../lib/calendar";
 import type { BindingState, Draft, ImportField, ImportResult } from "../../lib/types";
 
 const PRODUCTION_STEPS = ["录入消息", "解析确认", "完成"] as const;
+const NONE_OPTION = "__none__";
 
 type BusyState = "parse" | "check" | "write";
 type ConflictChoice = "keep" | "use";
@@ -54,6 +67,19 @@ function updateLocalField(field: ImportField, parsedValue: string): ImportField 
 function fieldStatus(status: string) {
   return ({ new: "新增", same: "一致", confirm: "待确认", exception: "异常", unchecked: "待检查" } as Record<string, string>)[status] || "异常";
 }
+function statusBadgeClass(status: string) {
+  switch (status) {
+    case "new":
+      return "pill-new border-transparent bg-secondary text-secondary-foreground";
+    case "same":
+      return "pill-same border-transparent bg-muted text-muted-foreground";
+    case "confirm":
+      return "pill-confirm border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300";
+    default:
+      return "pill-exception border-destructive/30 bg-destructive/12 text-destructive";
+  }
+}
+
 export default function ProductionMessagePage({ serviceReady = true }: { serviceReady?: boolean } = {}) {
   const local = useLocalData();
   const [rawMessage, setRawMessage] = useState("");
@@ -179,7 +205,7 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
     const checked = checkResult?.items.find((item) => item.index === draft.index)?.fields;
     if (checked?.length) return checked
       .filter((field) => !HIDDEN_PREVIEW_KEYS.has(field.key))
-        .map((field) => ({ draft, key: field.key, name: field.name, propertyType: field.propertyType, parsedValue: draft.fields[field.key] ?? field.parsedValue, databaseValue: field.databaseValue, status: field.status, message: field.message }));
+      .map((field) => ({ draft, key: field.key, name: field.name, propertyType: field.propertyType, parsedValue: draft.fields[field.key] ?? field.parsedValue, databaseValue: field.databaseValue, status: field.status, message: field.message }));
     return draft.previewFields
       .filter((field) => !HIDDEN_PREVIEW_KEYS.has(field.key))
       .map((field) => ({ draft, key: field.key, name: field.label, propertyType: NUMERIC_KEYS.has(field.key) ? "number" : "", parsedValue: draft.fields[field.key] ?? field.value, databaseValue: "", status: draft.canWrite ? "unchecked" : "exception", message: draft.warningText }));
@@ -198,92 +224,244 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
 
   const step = completed ? 3 : parsed ? 2 : 1;
 
-  return <PageShell>
+  return <PageShell data-shadcn-surface="">
     <PageHeader title="生产消息入库" description="解析生产消息，核对数据后入库。" actions={<>
-      <Badge variant="secondary" role="status" aria-label="生产消息入库进度">第 {step} 步 · {PRODUCTION_STEPS[step - 1]}</Badge>
-      <Button type="button" variant="outline" aria-haspopup="dialog" disabled={locked} onClick={openBindings}>数据库绑定</Button>
+      <Badge variant="secondary" role="status" aria-label="生产消息入库进度" className="font-normal tabular-nums">第 {step} 步 · {PRODUCTION_STEPS[step - 1]}</Badge>
+      <Button type="button" variant="outline" size="sm" aria-haspopup="dialog" disabled={locked} onClick={openBindings}>数据库绑定</Button>
     </>} />
 
-    {completed ? <div className="production-message-demo pm-retained">
-      <section className="complete-view"><div className="complete-icon"><Check /></div><h2>入库完成</h2><p>{writeResult?.message || `${drafts.length} 条消息已写入数据库`}</p><Button data-shadcn-surface="" onClick={handleNext}>录入下一条</Button></section>
-    </div> : <Card className="@container/message gap-0 py-0">
+    {completed ? <Card className="w-full max-w-3xl border-border/80 py-6 text-center shadow-xs">
+      <CardHeader>
+        <div className="complete-icon mx-auto mb-1 flex size-11 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+          <Check aria-hidden="true" className="size-5" />
+        </div>
+        <CardTitle><h2>入库完成</h2></CardTitle>
+        <CardDescription className="tabular-nums">{writeResult?.message || `${drafts.length} 条消息已写入数据库`}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Button onClick={handleNext}>录入下一条</Button>
+      </CardContent>
+    </Card> : <Card className="@container/message gap-0 overflow-hidden border-border/80 py-0 shadow-xs">
       <CardContent className="grid min-w-0 px-0 @min-[880px]/message:grid-cols-[minmax(0,2fr)_auto_minmax(0,3fr)]">
-        <section data-shadcn-surface="" className="message-pane flex min-w-0 flex-col gap-5 p-6">
-          <div><h2 className="font-semibold">原始消息</h2><p className="mt-2 text-sm text-muted-foreground">输入生产消息，系统将自动解析并检查已有数据。</p></div>
+        <section className="message-pane flex min-w-0 flex-col gap-5 p-6">
+          <div>
+            <h2 className="text-[15px] font-semibold leading-snug">原始消息</h2>
+            <p className="mt-1.5 text-sm text-muted-foreground">输入生产消息，系统将自动解析并检查已有数据。</p>
+          </div>
           <Textarea className="message-textarea min-h-[260px] flex-1 resize-none" aria-label="原始消息" value={rawMessage} disabled={Boolean(busy)} onChange={(event) => setRawMessage(event.target.value)} placeholder="请输入生产消息" />
-          <Button className="self-end" disabled={!rawMessage.trim() || locked} onClick={handleParse}>{parsed && <RefreshCw className="refresh-icon" />}<span>{busy === "parse" ? "正在解析…" : parsed ? "重新解析" : "解析消息"}</span></Button>
+          <Button className="self-end" disabled={!rawMessage.trim() || locked} onClick={handleParse}>
+            {parsed && <RefreshCw className="size-4" />}
+            <span>{busy === "parse" ? "正在解析…" : parsed ? "重新解析" : "解析消息"}</span>
+          </Button>
         </section>
 
         <Separator className="@min-[880px]/message:hidden" />
         <Separator orientation="vertical" className="hidden self-stretch @min-[880px]/message:block" />
 
-        <div className="production-message-demo pm-retained">
-          <section className="review-pane">
-            {!parsed ? <div className="review-empty"><h2>解析结果</h2>{busy === 'parse' ? <p role="status"><span className="status-loader" />正在解析消息…</p> : <p>解析消息后，数据库检查结果将在这里显示。</p>}
-              {(bindingError || bindings?.configured === false || bindings && (!bindings.cutting.bound || !bindings.towerDaily.bound)) && <div className="pm-notice" role="alert">{bindingError || (bindings?.configured === false ? "数据库连接尚未配置。" : "数据库已变更，请点击右上角“数据库绑定”重新选择下料和塔筒主数据库。")}</div>}
-            </div> : <>
-              <div className="review-header"><h2>解析结果</h2><div className="review-summary"><span>新增<strong>{summary.newFields}</strong></span><i>·</i><span>一致<strong>{summary.same}</strong></span><i>·</i><span>待确认<strong>{summary.confirm}</strong></span><i>·</i><span>异常<strong>{summary.exception}</strong></span></div></div>
-              <div className="date-groups">
-                {drafts.map((draft) => {
-                  const draftFields = fields.filter((field) => field.draft.index === draft.index);
-                  const draftConfirmFields = draftFields.filter((field) => field.status === "confirm");
-                  const draftResult = checkResult ? { ...checkResult, items: checkResult.items.filter((item) => item.index === draft.index) } : undefined;
-                  return <section className="date-group" data-business-date={draft.businessDate} key={draft.index}>
-                    <div className="identity-section">
-                      <div className="identity-field"><DatePicker label="日期" value={draft.businessDate || ""} disabled={locked} onChange={(value) => handleDateChange(draft.index, value)} /></div>
-                      <div className="identity-field"><label>业务 / 产线</label><input className="field-input" value={draft.typeDisplay || ""} readOnly disabled={locked} /></div>
+        <section className="review-pane flex min-w-0 flex-col">
+          {!parsed ? <>
+            <div className="flex items-center justify-between gap-3 border-b border-border/80 px-6 py-4">
+              <h2 className="text-[15px] font-semibold leading-snug">解析结果</h2>
+            </div>
+            <div className="space-y-4 p-6">
+              {busy === "parse" ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />正在解析消息…</p> : <p className="text-sm text-muted-foreground">解析消息后，数据库检查结果将在这里显示。</p>}
+              {(bindingError || bindings?.configured === false || bindings && (!bindings.cutting.bound || !bindings.towerDaily.bound)) && (
+                <Alert variant={bindingError ? "destructive" : "default"} className="pm-notice" role="alert">
+                  <AlertDescription>{bindingError || (bindings?.configured === false ? "数据库连接尚未配置。" : "数据库已变更，请点击右上角“数据库绑定”重新选择下料和塔筒主数据库。")}</AlertDescription>
+                </Alert>
+              )}
+            </div>
+          </> : <>
+            <div className="review-header flex flex-wrap items-center justify-between gap-3 border-b border-border/80 px-6 py-4">
+              <h2 className="text-[15px] font-semibold leading-snug">解析结果</h2>
+              <div className="review-summary flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                <span>新增<strong className="ml-1 font-semibold text-foreground">{summary.newFields}</strong></span>
+                <span aria-hidden="true">·</span>
+                <span>一致<strong className="ml-1 font-semibold text-foreground">{summary.same}</strong></span>
+                <span aria-hidden="true">·</span>
+                <span>待确认<strong className="ml-1 font-semibold text-foreground">{summary.confirm}</strong></span>
+                <span aria-hidden="true">·</span>
+                <span>异常<strong className="ml-1 font-semibold text-foreground">{summary.exception}</strong></span>
+              </div>
+            </div>
+            <div className="date-groups divide-y divide-border/80">
+              {drafts.map((draft) => {
+                const draftFields = fields.filter((field) => field.draft.index === draft.index);
+                const draftConfirmFields = draftFields.filter((field) => field.status === "confirm");
+                const draftResult = checkResult ? { ...checkResult, items: checkResult.items.filter((item) => item.index === draft.index) } : undefined;
+                return <section className="date-group space-y-4 px-6 py-5" data-business-date={draft.businessDate} key={draft.index}>
+                  <div className="identity-section grid gap-4 sm:grid-cols-2">
+                    <div className="identity-field min-w-0">
+                      <DraftDatePicker label="日期" value={draft.businessDate || ""} disabled={locked} onChange={(value) => handleDateChange(draft.index, value)} />
                     </div>
-                    <MatchStatus busy={busy === "check"} result={draftResult} error={error} needsReparse={needsReparse} invalidCount={draft.canWrite ? 0 : 1} fieldStatuses={draftFields.map((field) => field.status)} />
-                    <div className="data-title">数据字段</div>
-                    <div className="field-table">
-                      <div className="field-table-header"><div>字段</div><div>本次解析值</div><div>数据库值</div><div className="header-status">状态</div></div>
-                      {draftFields.map((field) => {
-                        const parsed = splitUnit(field.parsedValue, field.propertyType === "number" ? FIELD_UNITS[field.key] || "" : "");
+                    <div className="identity-field grid min-w-0 gap-2">
+                      <Label htmlFor={`type-display-${draft.index}`}>业务 / 产线</Label>
+                      <Input id={`type-display-${draft.index}`} className="field-input" value={draft.typeDisplay || ""} readOnly disabled={locked} />
+                    </div>
+                  </div>
+                  <MatchStatus busy={busy === "check"} result={draftResult} error={error} needsReparse={needsReparse} invalidCount={draft.canWrite ? 0 : 1} fieldStatuses={draftFields.map((field) => field.status)} />
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground">数据字段</div>
+                    <div className="min-w-0 overflow-hidden rounded-lg border border-border/80">
+                      <Table className="field-table tabular-nums">
+                        <TableHeader>
+                          <TableRow className="border-border/80 hover:bg-transparent">
+                            <TableHead>字段</TableHead>
+                            <TableHead>本次解析值</TableHead>
+                            <TableHead>数据库值</TableHead>
+                            <TableHead className="text-right">状态</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {draftFields.map((field) => {
+                            const parsedField = splitUnit(field.parsedValue, field.propertyType === "number" ? FIELD_UNITS[field.key] || "" : "");
+                            const choiceKey = `${field.draft.index}:${field.key}`;
+                            return <TableRow className="field-row border-border/80" key={choiceKey}>
+                              <TableCell className="field-name font-medium">{field.name}</TableCell>
+                              <TableCell className="field-editor min-w-[140px]">
+                                {parsedField.unit ? <InputGroup className="input-unit-wrap h-8">
+                                  <InputGroupInput
+                                    className="compact-input tabular-nums"
+                                    value={parsedField.value}
+                                    disabled={locked}
+                                    aria-label={field.name}
+                                    aria-invalid={field.status === "exception"}
+                                    onChange={(event) => handleFieldChange(field.draft.index, field.key, withUnit(event.target.value, parsedField.unit))}
+                                    onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                                  />
+                                  <InputGroupAddon align="inline-end"><InputGroupText>{parsedField.unit}</InputGroupText></InputGroupAddon>
+                                </InputGroup> : <Input
+                                  className="compact-input h-8 tabular-nums"
+                                  value={parsedField.value}
+                                  disabled={locked}
+                                  aria-label={field.name}
+                                  aria-invalid={field.status === "exception"}
+                                  onChange={(event) => handleFieldChange(field.draft.index, field.key, withUnit(event.target.value, parsedField.unit))}
+                                  onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                                />}
+                              </TableCell>
+                              <TableCell className="database-value text-muted-foreground tabular-nums">{field.databaseValue || "—"}</TableCell>
+                              <TableCell className="field-status text-right">
+                                {field.status !== "unchecked" && (
+                                  <Badge variant="outline" title={field.message} className={cn("font-normal", statusBadgeClass(field.status))}>
+                                    {fieldStatus(field.status)}
+                                  </Badge>
+                                )}
+                              </TableCell>
+                            </TableRow>;
+                          })}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </div>
+                  {draftConfirmFields.length > 0 && <section className="conflict-section space-y-2" aria-label={`${draft.businessDate} 待确认字段`}>
+                    <div className="text-xs font-medium text-muted-foreground">待确认字段</div>
+                    <div className="divide-y divide-border/80 rounded-lg border border-border/80">
+                      {draftConfirmFields.map((field) => {
                         const choiceKey = `${field.draft.index}:${field.key}`;
-                        return <div className="field-row" key={choiceKey}>
-                          <div className="field-name">{field.name}</div>
-                          <div className="field-editor"><div className="input-unit-wrap"><input
-                            className="field-input compact-input"
-                            value={parsed.value}
-                            disabled={locked}
-                            aria-invalid={field.status === "exception"}
-                            onChange={(event) => handleFieldChange(field.draft.index, field.key, withUnit(event.target.value, parsed.unit))}
-                            onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-                          />{parsed.unit && <span>{parsed.unit}</span>}</div></div>
-                          <div className="database-value">{field.databaseValue || "—"}</div>
-                          <div className="field-status">{field.status !== "unchecked" && <span className={`pill pill-${field.status}`} title={field.message}>{fieldStatus(field.status)}</span>}</div>
+                        return <div className="conflict-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3" key={choiceKey}>
+                          <div className="conflict-message min-w-0 space-y-0.5">
+                            <div className="text-sm font-medium">{field.name}</div>
+                            <div className="text-xs text-muted-foreground">原值与新值不同，请选择保留项。</div>
+                          </div>
+                          <RadioGroup
+                            className="conflict-options flex flex-wrap items-center gap-2"
+                            value={conflictChoices[choiceKey] ?? ""}
+                            onValueChange={(value) => setConflictChoices((current) => ({ ...current, [choiceKey]: value as ConflictChoice }))}
+                          >
+                            <Label className="cursor-pointer gap-2 rounded-md border border-border/80 px-3 py-1.5 text-xs font-normal tabular-nums has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/8">
+                              <RadioGroupItem value="keep" aria-label={`${field.name} 原值`} />
+                              <span><small className="mr-1 text-muted-foreground">原值</small><strong className="font-semibold">{field.databaseValue || "—"}</strong></span>
+                            </Label>
+                            <Label className="cursor-pointer gap-2 rounded-md border border-border/80 px-3 py-1.5 text-xs font-normal tabular-nums has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/8">
+                              <RadioGroupItem value="use" aria-label={`${field.name} 新值`} />
+                              <span><small className="mr-1 text-muted-foreground">新值</small><strong className="font-semibold">{field.parsedValue || "—"}</strong></span>
+                            </Label>
+                          </RadioGroup>
                         </div>;
                       })}
                     </div>
-                    {draftConfirmFields.length > 0 && <section className="conflict-section" aria-label={`${draft.businessDate} 待确认字段`}><div className="conflict-section-title">待确认字段</div>{draftConfirmFields.map((field) => {
-                      const choiceKey = `${field.draft.index}:${field.key}`;
-                      return <div className="conflict-panel" key={choiceKey}><div className="conflict-message"><strong>{field.name}</strong><span>原值与新值不同，请选择保留项。</span></div><div className="conflict-options">
-                        <label><input type="radio" name={`conflict-${choiceKey}`} checked={conflictChoices[choiceKey] === "keep"} onChange={() => setConflictChoices((current) => ({ ...current, [choiceKey]: "keep" }))} /><span><small>原值</small><strong>{field.databaseValue || "—"}</strong></span></label>
-                        <label><input type="radio" name={`conflict-${choiceKey}`} checked={conflictChoices[choiceKey] === "use"} onChange={() => setConflictChoices((current) => ({ ...current, [choiceKey]: "use" }))} /><span><small>新值</small><strong>{field.parsedValue || "—"}</strong></span></label>
-                      </div></div>;
-                    })}</section>}
-                  </section>;
-                })}
-              </div>
-              <div className="review-footer"><span className="review-footer-text">{drafts.length > 1 ? `本次共 ${drafts.length} 条消息，将整批写入数据库。` : "确认后将把本次解析结果写入数据库。"}</span><Button data-shadcn-surface="" className="confirm-button" disabled={!canSubmit} onClick={() => write()}>{busy === "write" ? "正在入库…" : "确认入库"}</Button></div>
-            </>}
-          </section>
-        </div>
+                  </section>}
+                </section>;
+              })}
+            </div>
+            <div className="review-footer flex flex-wrap items-center justify-between gap-3 border-t border-border/80 px-6 py-4">
+              <span className="review-footer-text text-sm text-muted-foreground tabular-nums">{drafts.length > 1 ? `本次共 ${drafts.length} 条消息，将整批写入数据库。` : "确认后将把本次解析结果写入数据库。"}</span>
+              <Button className="confirm-button" disabled={!canSubmit} onClick={() => write()}>{busy === "write" ? "正在入库…" : "确认入库"}</Button>
+            </div>
+          </>}
+        </section>
       </CardContent>
     </Card>}
 
-    {(requiredMonths.length > 0 || bindingOpen && bindings) && <div className="production-message-demo pm-retained">
-      {requiredMonths.length > 0 && <MonthlyPlanDialog months={requiredMonths} values={monthlyPlans} setValues={setMonthlyPlans} close={() => setRequiredMonths([])} submit={(plans) => { setRequiredMonths([]); write(plans); }} />}
-      {bindingOpen && bindings && <BindingDialog state={bindings} selections={bindingSelections} setSelections={setBindingSelections} error={bindingError} canSave={canSaveBindings} close={() => setBindingOpen(false)} save={saveBindings} />}
-    </div>}
+    <MonthlyPlanDialog
+      months={requiredMonths}
+      values={monthlyPlans}
+      setValues={setMonthlyPlans}
+      close={() => setRequiredMonths([])}
+      submit={(plans) => { setRequiredMonths([]); write(plans); }}
+    />
+    {bindingOpen && bindings && <BindingDialog
+      open={bindingOpen}
+      state={bindings}
+      selections={bindingSelections}
+      setSelections={setBindingSelections}
+      error={bindingError}
+      canSave={canSaveBindings}
+      close={() => setBindingOpen(false)}
+      save={saveBindings}
+    />}
   </PageShell>;
 }
 
+function DraftDatePicker({ label, value, disabled, onChange }: {
+  label: string;
+  value: string;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const parsed = value ? new Date(`${value}T12:00:00`) : undefined;
+  const selected = parsed && formatDate(parsed) === value ? parsed : undefined;
+  return <div className="grid min-w-0 gap-2">
+    <Label htmlFor={id}>{label}</Label>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          id={id}
+          type="button"
+          variant="outline"
+          disabled={disabled}
+          aria-label={label}
+          className="date-picker-trigger w-full justify-between font-normal tabular-nums"
+        >
+          <span className={selected ? undefined : "text-muted-foreground"}>{selected ? value.replaceAll("-", "/") : "请选择日期"}</span>
+          <CalendarIcon className="size-4 text-muted-foreground" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-auto p-0" align="start" aria-label={`选择${label}`}>
+        <Calendar
+          mode="single"
+          required
+          selected={selected}
+          defaultMonth={selected}
+          autoFocus
+          locale={zhCN}
+          disabled={disabled}
+          labels={{ labelDayButton: (date) => formatDate(date), labelNext: () => "下一月", labelPrevious: () => "上一月" }}
+          onSelect={(date) => { if (date) { onChange(formatDate(date)); setOpen(false); } }}
+        />
+      </PopoverContent>
+    </Popover>
+  </div>;
+}
+
 function MatchStatus({ busy, result, error, needsReparse, invalidCount, fieldStatuses }: { busy: boolean; result?: ImportResult; error: string; needsReparse: boolean; invalidCount: number; fieldStatuses: string[] }) {
-  if (busy) return <div className="match-status" role="status" aria-live="polite"><span className="status-loader" /><span className="match-status-copy">正在检查已有数据…</span></div>;
-  if (needsReparse) return <div className="match-status match-status-error" role="alert"><span className="new-record-icon">!</span><span className="match-status-copy">原始消息已修改，请重新解析</span></div>;
-  if (invalidCount) return <div className="match-status match-status-error" role="alert"><span className="new-record-icon">!</span><span className="match-status-copy">本批有 {invalidCount} 条异常，已停止检查和入库</span></div>;
-  if (error) return <div className="match-status match-status-error" role="alert"><span className="new-record-icon">!</span><span className="match-status-copy">检查失败：{error}</span></div>;
+  if (busy) return <div className="match-status flex items-center gap-2 rounded-lg border border-border/80 bg-muted/50 px-3 py-2 text-sm text-muted-foreground tabular-nums" role="status" aria-live="polite"><Spinner className="size-4" /><span className="match-status-copy">正在检查已有数据…</span></div>;
+  if (needsReparse) return <div className="match-status match-status-error flex items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive tabular-nums" role="alert"><span className="new-record-icon font-semibold">!</span><span className="match-status-copy">原始消息已修改，请重新解析</span></div>;
+  if (invalidCount) return <div className="match-status match-status-error flex items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive tabular-nums" role="alert"><span className="new-record-icon font-semibold">!</span><span className="match-status-copy">本批有 {invalidCount} 条异常，已停止检查和入库</span></div>;
+  if (error) return <div className="match-status match-status-error flex items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive tabular-nums" role="alert"><span className="new-record-icon font-semibold">!</span><span className="match-status-copy">检查失败：{error}</span></div>;
   const existing = result?.items.some((item) => item.status === "existing" || item.status === "conflict");
   const has = (status: string) => fieldStatuses.includes(status);
   const allSame = fieldStatuses.length > 0 && fieldStatuses.every((status) => status === "same");
@@ -291,6 +469,13 @@ function MatchStatus({ busy, result, error, needsReparse, invalidCount, fieldSta
     : has("confirm") ? "match-status-warning"
     : allSame ? "match-status-neutral"
     : "";
+  const toneClass = tone === "match-status-error"
+    ? "border-destructive/25 bg-destructive/10 text-destructive"
+    : tone === "match-status-warning"
+      ? "border-amber-500/25 bg-amber-500/12 text-amber-700 dark:text-amber-300"
+      : tone === "match-status-neutral"
+        ? "border-border/80 bg-muted/60 text-muted-foreground"
+        : "border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300";
   const text = has("exception") ? "存在异常，不能入库"
     : has("unchecked") ? "字段已修改，等待检查"
     : has("confirm") ? "已找到对应记录，有字段待确认"
@@ -299,32 +484,129 @@ function MatchStatus({ busy, result, error, needsReparse, invalidCount, fieldSta
     : result && !result.succeeded ? "数据库检查未通过"
     : "等待检查数据库数据";
   const checked = Boolean(result) && !has("exception") && !has("confirm") && !has("unchecked");
-  return <div className={`match-status ${tone}`} role={tone === "match-status-error" ? "alert" : "status"} aria-live="polite">
-    {checked ? <span className="match-check"><Check /></span> : <span className="new-record-icon">{tone ? "!" : "+"}</span>}
+  return <div className={cn("match-status flex items-center gap-2 rounded-lg border px-3 py-2 text-sm tabular-nums", tone, toneClass)} role={tone === "match-status-error" ? "alert" : "status"} aria-live="polite">
+    {checked ? <span className="match-check inline-flex size-4 items-center justify-center"><Check className="size-4" /></span> : tone ? <span className="new-record-icon font-semibold">!</span> : <Plus className="size-4" />}
     <span className="match-status-copy">{text}</span>
   </div>;
 }
 
 function MonthlyPlanDialog({ months, values, setValues, close, submit }: { months: string[]; values: Record<string, string>; setValues: (value: Record<string, string>) => void; close: () => void; submit: (value: Record<string, number>) => void }) {
   const parsed = Object.fromEntries(months.map((month) => [month, Number(values[month])]));
-  const valid = months.every((month) => values[month]?.trim() && Number.isFinite(parsed[month]) && parsed[month] >= 0);
-  return <div className="pm-dialog-overlay"><section className="pm-dialog" role="dialog" aria-modal="true" aria-labelledby="monthly-plan-title"><h2 id="monthly-plan-title">补充下料月计划</h2><p>独立月计划库中没有该月份记录，请填写计划下料（吨）。</p>{months.map((month) => <label key={month}>{month}<input type="number" min="0" value={values[month] || ""} onChange={(event) => setValues({ ...values, [month]: event.target.value })} /></label>)}<div className="pm-dialog-actions"><Button data-shadcn-surface="" variant="outline" onClick={close}>取消</Button><Button data-shadcn-surface="" disabled={!valid} onClick={() => submit(parsed)}>创建并继续</Button></div></section></div>;
+  const valid = months.length > 0 && months.every((month) => values[month]?.trim() && Number.isFinite(parsed[month]) && parsed[month] >= 0);
+  return <Dialog open={months.length > 0} onOpenChange={(open) => { if (!open) close(); }}>
+    <DialogContent aria-modal="true" aria-labelledby="monthly-plan-title" className="sm:max-w-md">
+      <DialogHeader>
+        <DialogTitle id="monthly-plan-title">补充下料月计划</DialogTitle>
+        <DialogDescription>独立月计划库中没有该月份记录，请填写计划下料（吨）。</DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-4 py-1">
+        {months.map((month) => <div key={month} className="grid gap-2">
+          <Label htmlFor={`monthly-plan-${month}`} className="tabular-nums">{month}</Label>
+          <InputGroup>
+            <InputGroupInput
+              id={`monthly-plan-${month}`}
+              type="number"
+              min="0"
+              className="tabular-nums"
+              value={values[month] || ""}
+              onChange={(event) => setValues({ ...values, [month]: event.target.value })}
+            />
+            <InputGroupAddon align="inline-end"><InputGroupText>吨</InputGroupText></InputGroupAddon>
+          </InputGroup>
+        </div>)}
+      </div>
+      <DialogFooter>
+        <Button variant="outline" onClick={close}>取消</Button>
+        <Button disabled={!valid} onClick={() => submit(parsed)}>创建并继续</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
 }
 
-function BindingDialog({ state, selections, setSelections, error, canSave, close, save }: { state: BindingState; selections: { cutting: string; towerDaily: string }; setSelections: (value: { cutting: string; towerDaily: string }) => void; error: string; canSave: boolean; close: () => void; save: () => void }) {
-  const [cuttingBusiness, setCuttingBusiness] = useState(state.sources.find(source => source.id === selections.cutting)?.businessSection || "");
-  const [towerBusiness, setTowerBusiness] = useState(state.sources.find(source => source.id === selections.towerDaily)?.businessSection || "");
-  const sourcesFor = (business: string) => state.usesBusinessSections ? state.sources.filter(source => source.businessSection === business) : state.sources;
-  return <div className="pm-dialog-overlay"><section className="pm-dialog pm-binding-dialog" role="dialog" aria-modal="true" aria-labelledby="binding-title"><h2 id="binding-title">数据库绑定</h2><p>只绑定每日主数据库。月累计和年累计由软件查询计算；下料月计划库通过主库的 Relation 自动识别。</p>
-    {state.usesBusinessSections && <label>下料业务板块<ChoicePicker value={cuttingBusiness} ariaLabel="下料业务板块" placeholder="不处理下料消息" options={[{ value: "", label: "不处理下料消息" }, ...state.businessSections.map(value => ({ value, label: value }))]} onChange={value => { setCuttingBusiness(value); setSelections({ ...selections, cutting: "" }) }} /></label>}
-    <label>下料主数据库<ChoicePicker value={selections.cutting} ariaLabel="下料主数据库" placeholder="不处理下料消息" disabled={state.usesBusinessSections && !cuttingBusiness} options={[{ value: "", label: "不处理下料消息" }, ...sourcesFor(cuttingBusiness).map(source => ({ value: source.id, label: source.name }))]} onChange={value => setSelections({ ...selections, cutting: value })} /></label>
-    {state.usesBusinessSections && <label>塔筒业务板块<ChoicePicker value={towerBusiness} ariaLabel="塔筒业务板块" placeholder="请选择业务板块" options={state.businessSections.map(value => ({ value, label: value }))} onChange={value => { setTowerBusiness(value); setSelections({ ...selections, towerDaily: "" }) }} /></label>}
-    <label>塔筒产线主数据库<ChoicePicker value={selections.towerDaily} ariaLabel="塔筒产线主数据库" placeholder="请选择具体数据库" disabled={state.usesBusinessSections && !towerBusiness} options={sourcesFor(towerBusiness).map(source => ({ value: source.id, label: source.name }))} onChange={value => setSelections({ ...selections, towerDaily: value })} /></label>
-    {error && <div className="pm-notice" role="alert">{error}</div>}
-    <div className="pm-dialog-actions">
-      {!canSave && <span id="binding-save-unavailable" className="mr-auto min-w-0 self-center text-sm text-muted-foreground">当前版本暂不支持在此保存绑定</span>}
-      <Button data-shadcn-surface="" variant="outline" onClick={close}>取消</Button>
-      <Button data-shadcn-surface="" aria-describedby={canSave ? undefined : "binding-save-unavailable"} disabled={!canSave || !selections.towerDaily} onClick={save}>保存绑定</Button>
-    </div>
-  </section></div>;
+function BindingSelect({ label, value, options, placeholder, disabled, allowEmpty, emptyLabel, onChange }: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  placeholder: string;
+  disabled?: boolean;
+  allowEmpty?: boolean;
+  emptyLabel?: string;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  const selectValue = allowEmpty ? (value || NONE_OPTION) : value;
+  return <div className="grid min-w-0 gap-2">
+    <Label htmlFor={id}>{label}</Label>
+    <Select
+      value={selectValue}
+      onValueChange={(next) => onChange(allowEmpty && next === NONE_OPTION ? "" : next)}
+      disabled={disabled}
+    >
+      <SelectTrigger id={id} aria-label={label} className="w-full">
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent position="popper" className="min-w-(--radix-select-trigger-width)">
+        {allowEmpty && <SelectItem value={NONE_OPTION}>{emptyLabel ?? placeholder}</SelectItem>}
+        {options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  </div>;
+}
+
+function BindingDialog({ open, state, selections, setSelections, error, canSave, close, save }: { open: boolean; state: BindingState; selections: { cutting: string; towerDaily: string }; setSelections: (value: { cutting: string; towerDaily: string }) => void; error: string; canSave: boolean; close: () => void; save: () => void }) {
+  const sources = state.sources ?? [];
+  const businessSections = state.businessSections ?? [];
+  const [cuttingBusiness, setCuttingBusiness] = useState(sources.find((source) => source.id === selections.cutting)?.businessSection || "");
+  const [towerBusiness, setTowerBusiness] = useState(sources.find((source) => source.id === selections.towerDaily)?.businessSection || "");
+  const sourcesFor = (business: string) => state.usesBusinessSections ? sources.filter((source) => source.businessSection === business) : sources;
+  return <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) close(); }}>
+    <DialogContent aria-modal="true" aria-labelledby="binding-title" className="pm-binding-dialog sm:max-w-md">
+      <DialogHeader>
+        <DialogTitle id="binding-title">数据库绑定</DialogTitle>
+        <DialogDescription>只绑定每日主数据库。月累计和年累计由软件查询计算；下料月计划库通过主库的 Relation 自动识别。</DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-4 py-1">
+        {state.usesBusinessSections && <BindingSelect
+          label="下料业务板块"
+          value={cuttingBusiness}
+          placeholder="不处理下料消息"
+          allowEmpty
+          emptyLabel="不处理下料消息"
+          options={businessSections.map((value) => ({ value, label: value }))}
+          onChange={(value) => { setCuttingBusiness(value); setSelections({ ...selections, cutting: "" }); }}
+        />}
+        <BindingSelect
+          label="下料主数据库"
+          value={selections.cutting}
+          placeholder="不处理下料消息"
+          allowEmpty
+          emptyLabel="不处理下料消息"
+          disabled={state.usesBusinessSections && !cuttingBusiness}
+          options={sourcesFor(cuttingBusiness).map((source) => ({ value: source.id, label: source.name }))}
+          onChange={(value) => setSelections({ ...selections, cutting: value })}
+        />
+        {state.usesBusinessSections && <BindingSelect
+          label="塔筒业务板块"
+          value={towerBusiness}
+          placeholder="请选择业务板块"
+          options={businessSections.map((value) => ({ value, label: value }))}
+          onChange={(value) => { setTowerBusiness(value); setSelections({ ...selections, towerDaily: "" }); }}
+        />}
+        <BindingSelect
+          label="塔筒产线主数据库"
+          value={selections.towerDaily}
+          placeholder="请选择具体数据库"
+          disabled={state.usesBusinessSections && !towerBusiness}
+          options={sourcesFor(towerBusiness).map((source) => ({ value: source.id, label: source.name }))}
+          onChange={(value) => setSelections({ ...selections, towerDaily: value })}
+        />
+        {error && <Alert variant="destructive" className="pm-notice" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
+      </div>
+      <DialogFooter className="items-center">
+        {!canSave && <span id="binding-save-unavailable" className="mr-auto min-w-0 text-sm text-muted-foreground">当前版本暂不支持在此保存绑定</span>}
+        <Button variant="outline" onClick={close}>取消</Button>
+        <Button aria-describedby={canSave ? undefined : "binding-save-unavailable"} disabled={!canSave || !selections.towerDaily} onClick={save}>保存绑定</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
 }

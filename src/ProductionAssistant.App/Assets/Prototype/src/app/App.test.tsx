@@ -93,7 +93,7 @@ describe('connected production message workflow', () => {
     expect(invoke.mock.calls.filter(([operation]) => operation === 'production.check')).toHaveLength(1)
     expect(container.querySelector('.pill-new')?.textContent).toBe('新增')
     await act(async () => { (container.querySelector('.identity-section .date-picker-trigger') as HTMLButtonElement).click() })
-    const nextDate = [...document.querySelectorAll('.date-picker-grid button')].find(item => item.textContent === '14') as HTMLButtonElement
+    const nextDate = [...document.querySelectorAll('[data-slot="calendar"] button[data-day]')].find(item => item.textContent === '14') as HTMLButtonElement
     await act(async () => { nextDate.click() })
     await act(async () => { await Promise.resolve() })
     expect(invoke.mock.calls.filter(([operation]) => operation === 'production.check')).toHaveLength(2)
@@ -136,7 +136,7 @@ describe('connected production message workflow', () => {
     expect(groups.every(group => group.querySelector('.field-name')?.textContent === '重量')).toBe(true)
 
     await act(async () => { (groups[1].querySelector('.date-picker-trigger') as HTMLButtonElement).click() })
-    const nextDate = [...document.querySelectorAll('.date-picker-grid button')].find(item => item.textContent === '15') as HTMLButtonElement
+    const nextDate = [...document.querySelectorAll('[data-slot="calendar"] button[data-day]')].find(item => item.textContent === '15') as HTMLButtonElement
     await act(async () => { nextDate.click(); await Promise.resolve() })
     const checkCalls = invoke.mock.calls.filter(([operation]) => operation === 'production.check')
     expect(checkCalls.at(-1)?.[1].drafts.map((item: Draft) => item.businessDate)).toEqual(['2026-08-13', '2026-08-15'])
@@ -303,7 +303,7 @@ describe('connected production message workflow', () => {
     expect(container.querySelector('.conflict-panel')?.textContent).toContain('新值2吨')
     expect(container.querySelector('.field-table .conflict-panel')).toBeNull()
     expect(container.querySelector('.conflict-section .conflict-panel')).toBeTruthy()
-    const overwrite = [...container.querySelectorAll<HTMLInputElement>('.conflict-options input')][1]
+    const overwrite = [...container.querySelectorAll<HTMLButtonElement>('.conflict-options [role="radio"]')][1]
     await act(async () => { overwrite.click() })
     expect(button('确认入库').disabled).toBe(false)
     await act(async () => { button('确认入库').click(); await Promise.resolve() })
@@ -314,7 +314,7 @@ describe('connected production message workflow', () => {
     const binding = button('数据库绑定')
     expect(binding.disabled).toBe(false)
     await act(async () => { binding.click() })
-    expect(container.querySelector('[role="dialog"][aria-labelledby="binding-title"]')).toBeTruthy()
+    expect(document.querySelector('[role="dialog"][aria-labelledby="binding-title"]')).toBeTruthy()
     expect(container.querySelector('.complete-icon svg')).toBeTruthy()
   })
 
@@ -332,7 +332,7 @@ describe('connected production message workflow', () => {
     const button = (label: string) => [...container.querySelectorAll('button')].find(item => item.textContent?.includes(label)) as HTMLButtonElement
     await act(async () => { button('解析消息').click(); await Promise.resolve() })
     await act(async () => { (container.querySelector('.identity-section .date-picker-trigger') as HTMLButtonElement).click() })
-    const day = [...document.querySelectorAll('.date-picker-grid button')].find(item => item.textContent === '14') as HTMLButtonElement
+    const day = [...document.querySelectorAll('[data-slot="calendar"] button[data-day]')].find(item => item.textContent === '14') as HTMLButtonElement
     await act(async () => { day.click() })
     await act(async () => { await Promise.resolve() })
     expect(button('确认入库').disabled).toBe(false)
@@ -361,6 +361,7 @@ describe('connected production message workflow', () => {
 })
 
 describe('production message Demo UI', () => {
+  beforeEach(() => { HTMLElement.prototype.scrollIntoView ??= vi.fn() })
   afterEach(() => { vi.restoreAllMocks() })
 
   it('reads and saves a database binding when the operation is available', async () => {
@@ -393,16 +394,17 @@ describe('production message Demo UI', () => {
 
     await act(async () => { templateConfig.click() })
     async function choose(label: string, value: string) {
-      await act(async () => { container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click() })
-      await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option => option.textContent === value)!.click() })
+      const trigger = document.querySelector<HTMLButtonElement>(`[role="dialog"] [role="combobox"][aria-label="${label}"]`)!
+      await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+      await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent === value)!.click() })
     }
     await choose('下料业务板块', '下料数据库')
     await choose('塔筒业务板块', '塔筒产线数据库')
     await choose('下料主数据库', '下料数据库')
     await choose('塔筒产线主数据库', '塔筒产线数据库')
-    const save = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '保存绑定')!
+    const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === '保存绑定')!
     expect(save.disabled).toBe(false)
-    expect(container.textContent).not.toContain('当前版本暂不支持在此保存绑定')
+    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('当前版本暂不支持在此保存绑定')
     await act(async () => { save.click(); await Promise.resolve() })
     expect(invoke).toHaveBeenCalledWith('production.saveBindings', { cutting: 'cutting', towerDaily: 'tower' }, 120000)
 
@@ -423,18 +425,19 @@ describe('production message Demo UI', () => {
     await act(async () => { await vi.dynamicImportSettled() })
     await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('header button')].find(button => button.textContent === '数据库绑定')!.click() })
 
-    expect(container.querySelectorAll('.pm-binding-dialog .picker-trigger')).toHaveLength(2)
-    expect(container.textContent).not.toContain('下料业务板块')
-    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="下料主数据库"]')!.click() })
-    expect(container.textContent).toContain('本地生产表')
-    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="下料主数据库"]')!.click() })
-    const tower = container.querySelector<HTMLButtonElement>('[aria-label="塔筒产线主数据库"]')!
-    await act(async () => { tower.click() })
-    await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option => option.textContent === '本地生产表')!.click() })
+    expect(document.querySelectorAll('.pm-binding-dialog [data-slot="select-trigger"]')).toHaveLength(2)
+    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('下料业务板块')
+    const cutting = document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="下料主数据库"]')!
+    await act(async () => { cutting.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    expect(document.body.textContent).toContain('本地生产表')
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    const tower = document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="塔筒产线主数据库"]')!
+    await act(async () => { tower.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent === '本地生产表')!.click() })
     expect(tower.textContent).toContain('本地生产表')
-    const save = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '保存绑定')!
+    const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === '保存绑定')!
     expect(save.disabled).toBe(true)
-    const hint = container.querySelector('#binding-save-unavailable')
+    const hint = document.querySelector('#binding-save-unavailable')
     expect(hint?.textContent).toBe('当前版本暂不支持在此保存绑定')
     expect(save.getAttribute('aria-describedby')).toBe(hint?.id)
     await act(async () => { save.click() })

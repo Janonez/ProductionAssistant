@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import DatePicker from '../../../components/ui/DatePicker';
-import sharedControls from '../../../production-message.css?raw';
 import controlRefinements from '../../../control-refinements.css?raw';
 import html from './notion-fill.html?raw';
 import interFont from '../../../../../Fonts/Inter.ttf?url';
@@ -251,7 +250,7 @@ export function createNotionFillRuntime(initial: NotionFillJobDetail, callbacks:
     connect(document: Document) {
       dateRoot?.unmount(); doc = document;
       const style = doc.createElement('style');
-      style.textContent = sharedControls + '\n' + controlRefinements + '\n' + skeletonStyles + '\nbody{color:#292524}#date-picker{width:163px;display:inline-block}';
+      style.textContent = controlRefinements + '\n' + skeletonStyles + '\nbody{color:#292524}#date-picker{width:163px;display:inline-block}';
       doc.head.append(style);
       const marker = doc.createElement('span'); marker.className = 'production-message-demo'; marker.hidden = true; doc.body.append(marker);
       dateRoot = createRoot(node('date-picker'));

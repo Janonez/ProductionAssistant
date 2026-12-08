@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import DatePicker from '../../components/ui/DatePicker';
-import sharedControls from '../../production-message.css?raw';
 import controlRefinements from '../../control-refinements.css?raw';
 import html from './message-template.html?raw';
 import interFont from '../../../../Fonts/Inter.ttf?url';
@@ -165,7 +164,7 @@ export function createMessageRuntime(job:Job,callbacks:{back:()=>void;changed:()
           catch(e){status(String(e))}finally{root.contentEditable='true'}
         };footer.append(button);
       }
-      const style=doc.createElement('style');style.textContent=sharedControls+'\n'+controlRefinements+'\n'+skeletonStyles+'\nbody{font-family:var(--font-ui)}#date-picker{width:154px}';doc.head.append(style);
+      const style=doc.createElement('style');style.textContent=controlRefinements+'\n'+skeletonStyles+'\nbody{font-family:var(--font-ui)}#date-picker{width:154px}';doc.head.append(style);
       // The marker enables the same shared tokens and picker CSS as the main application.
       const marker=doc.createElement('span');marker.className='production-message-demo';marker.hidden=true;doc.body.append(marker);
       dateRoot=createRoot(doc.querySelector('#date-picker')!);
