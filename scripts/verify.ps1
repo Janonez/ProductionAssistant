@@ -37,7 +37,7 @@ try {
         Assert-NativeSuccess 'Electron Runtime preparation'
         dotnet restore src\ProductionAssistant.Sidecar\ProductionAssistant.Sidecar.csproj -p:Platform=x64 -r win-x64
         Assert-NativeSuccess 'Sidecar restore'
-        dotnet restore tests\ProductionAssistant.Tests\ProductionAssistant.Tests.csproj -p:Platform=x64
+        dotnet restore tests\ProductionAssistant.Tests\ProductionAssistant.Tests.csproj -p:Platform=x64 -r win-x64
         Assert-NativeSuccess 'Tests restore'
     }
 
