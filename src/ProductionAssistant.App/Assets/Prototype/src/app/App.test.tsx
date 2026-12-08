@@ -1,11 +1,12 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { clearDailyFieldCache } from '../features/daily-report/dailyFieldCache'
+import { App as StaticApp } from './App'
 import type { Draft } from '../lib/types'
 import * as operationAvailability from './operationAvailability'
 
-const invoke = vi.fn();
-const notifyReady = vi.fn();
+const { invoke, notifyReady } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 vi.mock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
 vi.mock('motion/react', () => ({
@@ -36,8 +37,9 @@ const settingsState = {
 
 describe('connected production message workflow', () => {
   let container: HTMLDivElement
+  let root: ReturnType<typeof createRoot> | undefined
   beforeEach(async () => {
-    (await import("../features/daily-report/dailyFieldCache")).clearDailyFieldCache();
+    clearDailyFieldCache();
     localStorage.clear();
     history.replaceState({}, '', '?route=production-message')
     container = document.createElement('div')
@@ -49,10 +51,17 @@ describe('connected production message workflow', () => {
       if (operation === 'production.check') return Promise.resolve({ succeeded: true, message: '可以写入', items: [{ index: 1, businessDate: '2026-08-13', status: 'ready', message: '', fields: readyFields }], requiredMonths: [] })
       return Promise.resolve({})
     })
-    const { App } = await import('./App')
-    await act(async () => { createRoot(container).render(<App />) })
+    root = createRoot(container)
+    await act(async () => { root!.render(<StaticApp />) })
   })
-  afterEach(() => { vi.useRealTimers(); container.remove() })
+  afterEach(async () => {
+    if (root) {
+      await act(async () => root!.unmount())
+      root = undefined
+    }
+    vi.useRealTimers()
+    container.remove()
+  })
 
   it('keeps field edits local and only rechecks after the target date changes', async () => {
     expect(container.querySelector('main header h1')?.textContent).toBe('生产消息入库')

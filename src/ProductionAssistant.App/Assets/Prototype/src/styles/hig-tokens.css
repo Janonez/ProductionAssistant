@@ -44,49 +44,7 @@
     0 1px 2px rgba(15, 23, 42, 0.05),
     0 0 0 1px rgba(15, 23, 42, 0.075);
 
-  /* 5. Regular Liquid Glass（仅控制层：工具栏、搜索坞、浮层、Toast） */
-  --lg-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.44) 100%);
-  --lg-popover-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(252, 253, 255, 0.66) 100%);
-  --lg-backdrop: blur(18px) saturate(210%) brightness(1.04);
-  --lg-rim-gradient: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.98) 0%,
-    rgba(255, 255, 255, 0.34) 28%,
-    rgba(195, 218, 255, 0.20) 52%,
-    rgba(255, 255, 255, 0.36) 76%,
-    rgba(255, 255, 255, 0.88) 100%
-  );
-  --lg-inner-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.92),
-    inset 0 -1px 2px rgba(15, 23, 42, 0.065),
-    inset 0 0 16px rgba(255, 255, 255, 0.38);
-  --lg-drop-shadow:
-    0 12px 32px -10px rgba(15, 23, 42, 0.14),
-    0 3px 8px rgba(15, 23, 42, 0.05),
-    0 0 0 0.5px rgba(15, 23, 42, 0.085);
-  --lg-sheen-color: rgba(255, 255, 255, 0.55);
-
-  /* 6. Tinted Liquid Glass（仅主操作按钮 Primary CTA） */
-  --lg-tint-bg: linear-gradient(180deg, rgba(20, 136, 255, 0.86) 0%, rgba(0, 112, 240, 0.92) 100%);
-  --lg-tint-bg-hover: linear-gradient(180deg, rgba(32, 146, 255, 0.92) 0%, rgba(0, 102, 224, 0.96) 100%);
-  --lg-tint-rim: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.82) 0%,
-    rgba(190, 225, 255, 0.26) 36%,
-    rgba(255, 255, 255, 0.14) 68%,
-    rgba(220, 240, 255, 0.65) 100%
-  );
-  --lg-tint-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.52),
-    inset 0 -1.5px 2px rgba(0, 45, 115, 0.28),
-    0 8px 20px -6px rgba(0, 122, 255, 0.45),
-    0 2px 5px rgba(0, 122, 255, 0.22);
-
-  /* 7. 烟熏浮动 Toast */
-  --lg-toast-bg: linear-gradient(180deg, rgba(30, 32, 38, 0.80) 0%, rgba(20, 22, 27, 0.86) 100%);
-  --lg-toast-text: #FFFFFF;
-
-  /* 8. 同心圆角（Concentricity: R_outer = R_inner + padding） */
+  /* 5. 同心圆角（Concentricity: R_outer = R_inner + padding） */
   --hig-r-card: 18px;
   --hig-r-cell: 10px;         /* 18 - 8 */
   --hig-r-capsule: 22px;
@@ -97,7 +55,7 @@
   --hig-sidebar-w: 228px;
   --hig-sidebar-collapsed-w: 62px;
 
-  /* 9. 直接同步 shadcn/ui 语义变量，让未重构旧页无缝融入新色板 */
+  /* 6. 直接同步 shadcn/ui 语义变量，让未重构旧页无缝融入新色板 */
   --background: var(--hig-bg-canvas);
   --foreground: var(--hig-text-primary);
   --card: var(--hig-bg-card);
@@ -137,12 +95,7 @@
   --chart-5: oklch(0.769 0.188 70.08);
 }
 
-/* Electron Chromium 光学边缘折射增强（用 :where 保持基础权重，避免压过降透媒体查询） */
-:root:where(.supports-svg-refract):where(:not(.reduce-transparency)) {
-  --lg-backdrop: url(#lg-refract) blur(13px) saturate(215%) brightness(1.04);
-}
-
-/* Dark Mode（Apple Elevated Surfaces + 冷静光感玻璃） */
+/* Dark Mode（Apple Elevated Surfaces） */
 :root.dark {
   --hig-bg-canvas: #121215;
   --hig-bg-canvas-accent:
@@ -180,31 +133,6 @@
     0 1px 3px rgba(0, 0, 0, 0.35),
     0 0 0 1px rgba(255, 255, 255, 0.11);
 
-  --lg-bg: linear-gradient(180deg, rgba(44, 44, 50, 0.58) 0%, rgba(28, 28, 33, 0.48) 100%);
-  --lg-popover-bg: linear-gradient(180deg, rgba(44, 44, 52, 0.76) 0%, rgba(30, 30, 36, 0.70) 100%);
-  --lg-backdrop: blur(20px) saturate(200%) brightness(1.06);
-  --lg-rim-gradient: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.42) 0%,
-    rgba(255, 255, 255, 0.11) 28%,
-    rgba(130, 190, 255, 0.12) 55%,
-    rgba(255, 255, 255, 0.12) 78%,
-    rgba(255, 255, 255, 0.32) 100%
-  );
-  --lg-inner-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.22),
-    inset 0 -1px 2px rgba(0, 0, 0, 0.38),
-    inset 0 0 16px rgba(255, 255, 255, 0.05);
-  --lg-drop-shadow:
-    0 16px 38px -10px rgba(0, 0, 0, 0.62),
-    0 4px 10px rgba(0, 0, 0, 0.38),
-    0 0 0 0.5px rgba(255, 255, 255, 0.10);
-  --lg-sheen-color: rgba(255, 255, 255, 0.18);
-
-  --lg-tint-bg: linear-gradient(180deg, rgba(32, 146, 255, 0.88) 0%, rgba(10, 122, 245, 0.92) 100%);
-  --lg-tint-bg-hover: linear-gradient(180deg, rgba(54, 158, 255, 0.94) 0%, rgba(16, 130, 255, 0.96) 100%);
-  --lg-toast-bg: linear-gradient(180deg, rgba(52, 52, 60, 0.82) 0%, rgba(36, 36, 42, 0.88) 100%);
-
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
@@ -212,74 +140,22 @@
   --chart-5: oklch(0.645 0.246 16.439);
 }
 
-:root.dark:where(.supports-svg-refract):where(:not(.reduce-transparency)) {
-  --lg-backdrop: url(#lg-refract) blur(14px) saturate(210%) brightness(1.06);
-}
-
 /* ============================================================================
    无障碍回退底线：降低透明度 / 增强对比度
    ============================================================================ */
 :root.reduce-transparency {
   --hig-bg-sidebar: #ECEEF2;
-  --lg-bg: #FFFFFF;
-  --lg-popover-bg: #FFFFFF;
-  --lg-backdrop: none;
-  --lg-rim-gradient: none;
-  --lg-inner-shadow: none;
-  --lg-drop-shadow: 0 4px 14px rgba(15, 23, 42, 0.10), 0 0 0 1px rgba(15, 23, 42, 0.18);
-  --lg-tint-bg: #007AFF;
-  --lg-tint-bg-hover: #0062CC;
-  --lg-tint-rim: none;
-  --lg-tint-shadow: 0 2px 6px rgba(0, 122, 255, 0.30);
-  --lg-toast-bg: #1D1D1F;
-  --lg-sheen-color: transparent;
 }
 :root.dark.reduce-transparency {
   --hig-bg-sidebar: #18181C;
-  --lg-bg: #232328;
-  --lg-popover-bg: #25252B;
-  --lg-backdrop: none;
-  --lg-rim-gradient: none;
-  --lg-inner-shadow: none;
-  --lg-drop-shadow: 0 8px 22px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.22);
-  --lg-tint-bg: #0A84FF;
-  --lg-tint-bg-hover: #2E95FF;
-  --lg-tint-rim: none;
-  --lg-tint-shadow: 0 2px 6px rgba(10, 132, 255, 0.32);
-  --lg-toast-bg: #2C2C32;
-  --lg-sheen-color: transparent;
 }
 
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --hig-bg-sidebar: #ECEEF2;
-    --lg-bg: #FFFFFF;
-    --lg-popover-bg: #FFFFFF;
-    --lg-backdrop: none;
-    --lg-rim-gradient: none;
-    --lg-inner-shadow: none;
-    --lg-drop-shadow: 0 4px 14px rgba(15, 23, 42, 0.10), 0 0 0 1px rgba(15, 23, 42, 0.18);
-    --lg-tint-bg: #007AFF;
-    --lg-tint-bg-hover: #0062CC;
-    --lg-tint-rim: none;
-    --lg-tint-shadow: 0 2px 6px rgba(0, 122, 255, 0.30);
-    --lg-toast-bg: #1D1D1F;
-    --lg-sheen-color: transparent;
   }
   :root.dark {
     --hig-bg-sidebar: #18181C;
-    --lg-bg: #232328;
-    --lg-popover-bg: #25252B;
-    --lg-backdrop: none;
-    --lg-rim-gradient: none;
-    --lg-inner-shadow: none;
-    --lg-drop-shadow: 0 8px 22px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.22);
-    --lg-tint-bg: #0A84FF;
-    --lg-tint-bg-hover: #2E95FF;
-    --lg-tint-rim: none;
-    --lg-tint-shadow: 0 2px 6px rgba(10, 132, 255, 0.32);
-    --lg-toast-bg: #2C2C32;
-    --lg-sheen-color: transparent;
   }
 }
 
