@@ -77,7 +77,7 @@ describe('transplanted shadcn application shell', () => {
       expect(breadcrumbItems()).toEqual([module.category, module.name])
       const content = container.querySelector('[data-page-route]')!
       expect(content.getAttribute('data-page-route')).toBe(module.route)
-      const isShell = module.route === 'production-message' || module.route === 'daily-weld' || module.route === 'database-viewer'
+      const isShell = module.route === 'production-message' || module.route === 'daily-weld' || module.route === 'database-viewer' || module.route === 'plan-pdf' || module.route === 'production-meeting' || module.route === 'report-center'
       expect(content.parentElement?.classList.contains('p-0')).toBe(isShell)
       if (module.taskType === 'tencent_sheet_fill') {
         expect(content.parentElement?.classList.contains('px-4')).toBe(true)

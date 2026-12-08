@@ -19,6 +19,9 @@ const ROUTE_LAYOUTS: Partial<Record<RouteKey, RouteLayout>> = {
   [ROUTES.productionMessage]: 'shell',
   [ROUTES.dailyWeld]: 'shell',
   [ROUTES.databaseViewer]: 'shell',
+  [ROUTES.planPdf]: 'shell',
+  [ROUTES.productionMeeting]: 'shell',
+  [ROUTES.reportCenter]: 'shell',
 }
 const TASK_LAYOUTS: Partial<Record<Exclude<AutomationTaskFilter, ''>, RouteLayout>> = {
   tencent_sheet_fill: 'framed',
