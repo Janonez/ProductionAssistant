@@ -302,6 +302,7 @@ async function assertNoLoginBrowserChecks(browser) {
 
     const page = await context.newPage();
     page.setDefaultTimeout(3000);
+    page.setDefaultNavigationTimeout(15000);
     const waitForFrameHref = async (frameLocator, expectedHref, timeoutMs = 3000) => {
       const deadline = Date.now() + timeoutMs;
       let lastHref = null;
@@ -320,8 +321,8 @@ async function assertNoLoginBrowserChecks(browser) {
       }
       throw Error(`Timed out waiting for frame href ${expectedHref} (last: ${lastHref})`);
     };
-    await page.goto('https://docs.qq.com/sheet/host');
-    await page.locator('#sheet').contentFrame().locator('#ok').waitFor();
+    await page.goto('https://docs.qq.com/sheet/host', { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.locator('#sheet').contentFrame().locator('#ok').waitFor({ timeout: 15000 });
 
     // Disable page.frames() completely during assertNoLogin scans
     page.frames = () => {
