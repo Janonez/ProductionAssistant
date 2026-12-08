@@ -7,10 +7,12 @@ const { fileManifest, resolveRendererBuild } = require('../src/ProductionAssista
 const { requireRuntime } = require('../src/ProductionAssistant.Desktop/lib/electron-runtime');
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'src/ProductionAssistant.Web/dist');
-const deployment = path.join(root, 'deployments/development');
+const rawEnvironment = (process.argv[2] || 'Development').trim();
+const environment = rawEnvironment.toLowerCase() === 'production' ? 'Production' : 'Development';
+const deployment = path.resolve(process.argv[3] || path.join(root, 'deployments', environment.toLowerCase()));
 const target = path.join(deployment, 'Assets/Prototype');
 const marker = JSON.parse(fs.readFileSync(path.join(deployment, 'runtime-environment.json'), 'utf8').replace(/^\uFEFF/, ''));
-assert.equal(marker.environment, 'Development');
+assert.equal(marker.environment, environment);
 const sourceBuild = resolveRendererBuild(source), deployedBuild = resolveRendererBuild(target);
 const expected = fileManifest(source);
 assert.equal(sourceBuild.buildId, deployedBuild.buildId);
@@ -22,7 +24,7 @@ for (const requiredFile of [
   'Assets/TencentSheet/runner.cjs',
   'Assets/ReportCenter/finereport-runner.cjs',
   'Assets/production-assistant-logo.ico',
-  'appsettings.Development.json',
+  `appsettings.${environment}.json`,
 ]) {
   assert.equal(fs.existsSync(path.join(deployment, requiredFile)), true, `Missing required Sidecar asset: ${requiredFile}`);
 }

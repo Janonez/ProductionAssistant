@@ -102,7 +102,7 @@ try {
     Assert-NativeSuccess 'Development Sidecar publish'
     node (Join-Path $desktop 'scripts\prepare-renderer.js') (Join-Path $prototype 'dist') (Join-Path $debugPublish 'Assets\Prototype')
     Assert-NativeSuccess 'Development immutable Renderer publish'
-    node scripts\check-electron-published-resources.cjs
+    node scripts\check-electron-published-resources.cjs Development $debugPublish
     Assert-NativeSuccess 'Development published resources check'
 
     if ($SyncRelease) {
@@ -114,6 +114,8 @@ try {
         Assert-NativeSuccess 'Release Sidecar publish'
         node (Join-Path $desktop 'scripts\prepare-renderer.js') (Join-Path $prototype 'dist') (Join-Path $releasePublish 'Assets\Prototype')
         Assert-NativeSuccess 'Release immutable Renderer publish'
+        node scripts\check-electron-published-resources.cjs Production $releasePublish
+        Assert-NativeSuccess 'Release published resources check'
     }
 }
 finally {
