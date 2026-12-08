@@ -1,75 +1,13 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ProductionAssistant.Models;
 
 namespace ProductionAssistant.Sidecar;
 
 internal sealed class StdioHost : IBridgeHost
 {
-    internal static readonly HashSet<string> AllowedOperations = new(StringComparer.Ordinal)
-    {
-        "production.cancel",
-        "production.parse",
-        "production.check",
-        "production.getBindings",
-        "weld.getState",
-        "weld.generate",
-        "weld.check",
-        "database.getState",
-        "database.getSchema",
-        "database.inspect",
-        "tencentSheet.get",
-        "tencentSheet.create",
-        "tencentSheet.save",
-        "groupSubmission.getConfiguration",
-        "groupSubmission.saveConfiguration",
-        "groupSubmission.getRuns",
-        "groupSubmission.prepareRun",
-        "groupSubmission.executeRun",
-        "groupSubmission.authorizeConflict",
-        "tencentSheet.getConnectionSummary",
-        "tencentSheet.importConnectionSummaries",
-        "tencentSheet.runs",
-        "tencentSheet.sources",
-        "tencentSheet.schema",
-        "tencentSheet.views",
-        "tencentSheet.sessionStatus",
-        "tencentSheet.sessionOpen",
-        "tencentSheet.sessionVerify",
-        "tencentSheet.sessionClose",
-        "tencentSheet.sessionClear",
-        "tencentSheet.sessionLoginBegin",
-        "tencentSheet.sessionLoginStatus",
-        "tencentSheet.sessionLoginRefresh",
-        "tencentSheet.sessionLoginCancel",
-        "tencentSheet.sessionLoginConsent",
-        "tencentSheet.sessionLoginAgreement",
-        "tencentSheet.positionRecordStart",
-        "tencentSheet.positionRecordStatus",
-        "tencentSheet.positionRecordAction",
-        "tencentSheet.positionRecordCancel",
-        "tencentSheet.positionPreview",
-        "notionFill.runs",
-        "settings.open",
-        "settings.saveConnection",
-        "settings.refreshDataSources",
-        "settings.saveNotification",
-        "settings.saveNotificationRules",
-        "data.listConnections",
-        "data.testConnection",
-        "data.getCatalog",
-        "data.saveVisibleTables",
-        "data.queryTable",
-        "data.quickLookup",
-        "data.openConnection",
-        "automation.list",
-        "daily.list",
-        "daily.create",
-        "daily.get",
-        "daily.saveTemplate",
-        "daily.runs",
-        "report.getState"
-    };
+    internal static IReadOnlySet<string> AllowedOperations => PrototypeBridgeProtocol.AllowedOperations;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter() }

@@ -14,42 +14,39 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     // Independent test expectations; never derive these from the production allowlist.
     internal static readonly string[] ExpectedAllowedOperations =
     [
-        "production.cancel", "production.parse", "production.check", "production.getBindings", "weld.getState", "weld.generate", "weld.check",
-        "database.getState", "database.getSchema", "database.inspect",
-        "tencentSheet.get", "tencentSheet.runs", "tencentSheet.sources", "tencentSheet.schema", "tencentSheet.views",
-        // T1-A migrates local document configuration; document writes remain blocked below.
-        "tencentSheet.create", "tencentSheet.save",
-        "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration", "groupSubmission.getRuns", "groupSubmission.prepareRun", "groupSubmission.executeRun", "groupSubmission.authorizeConflict",
-        "tencentSheet.getConnectionSummary", "tencentSheet.importConnectionSummaries",
-        "notionFill.runs", "settings.open", "settings.saveConnection", "settings.refreshDataSources", "automation.list", "daily.list", "daily.get", "daily.runs", "report.getState",
-        "settings.saveNotification", "settings.saveNotificationRules",
+        "settings.open", "settings.saveConnection", "settings.refreshDataSources",
+        "settings.saveNotification", "settings.testNotification", "settings.saveNotificationRules",
         "data.listConnections", "data.testConnection", "data.getCatalog",
         "data.saveVisibleTables", "data.queryTable", "data.quickLookup", "data.openConnection",
-        "daily.create", "daily.saveTemplate",
+        "production.parse", "production.check", "production.write",
+        "production.getBindings", "production.saveBindings", "production.cancel",
+        "weld.getState", "weld.generate", "weld.saveBinding", "weld.check", "weld.write",
+        "database.getState", "database.getSchema", "database.inspect",
+        "automation.list", "automation.setEnabled", "automation.delete",
+        "tencentSheet.create", "tencentSheet.get", "tencentSheet.save",
+        "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration", "groupSubmission.getRuns",
+        "groupSubmission.prepareRun", "groupSubmission.executeRun", "groupSubmission.authorizeConflict",
+        "tencentSheet.getConnectionSummary", "tencentSheet.importConnectionSummaries",
         "tencentSheet.sessionStatus", "tencentSheet.sessionOpen", "tencentSheet.sessionVerify", "tencentSheet.sessionClose",
         "tencentSheet.sessionClear", "tencentSheet.sessionLoginBegin", "tencentSheet.sessionLoginStatus", "tencentSheet.sessionLoginRefresh", "tencentSheet.sessionLoginCancel",
         "tencentSheet.sessionLoginConsent", "tencentSheet.sessionLoginAgreement",
-        "tencentSheet.positionRecordStart", "tencentSheet.positionRecordStatus", "tencentSheet.positionRecordAction", "tencentSheet.positionRecordCancel", "tencentSheet.positionPreview"
+        "tencentSheet.positionRecordStart", "tencentSheet.positionRecordStatus", "tencentSheet.positionRecordAction", "tencentSheet.positionRecordCancel", "tencentSheet.positionPreview",
+        "tencentSheet.runs", "tencentSheet.sources", "tencentSheet.schema", "tencentSheet.views",
+        "notionFill.create", "notionFill.get", "notionFill.save", "notionFill.testSource", "notionFill.test", "notionFill.runNow", "notionFill.runs",
+        "daily.list", "daily.create", "daily.get", "daily.saveBasics", "daily.saveTemplate",
+        "daily.getProperties", "daily.addField", "daily.preview", "daily.test", "daily.sendToday", "daily.runs",
+        "report.getState", "report.saveConfig", "report.authenticate", "report.run",
+        "meeting.pickFile", "meeting.export", "meeting.openOutput",
+        "plan.pickFolder", "plan.audit", "plan.repair", "plan.export", "plan.openOutput"
     ];
-    internal static readonly string[] ExpectedUnmigratedOperations =
-    [
-        "automation.delete", "automation.setEnabled",
-        "daily.addField", "daily.delete", "daily.getProperties", "daily.preview", "daily.saveBasics",
-        "daily.sendToday", "daily.setEnabled", "daily.test",
-        "meeting.export", "meeting.openOutput", "meeting.pickFile",
-        "notionFill.create", "notionFill.get", "notionFill.runNow", "notionFill.save", "notionFill.test", "notionFill.testSource",
-        "plan.audit", "plan.export", "plan.openOutput", "plan.pickFolder", "plan.repair",
-        "production.saveBindings", "production.write",
-        "report.authenticate", "report.run", "report.saveConfig",
-        "settings.testNotification",
-        "tencentSheet.addField", "tencentSheet.backgroundTest", "tencentSheet.deleteField", "tencentSheet.fetch",
-        "tencentSheet.inspect", "tencentSheet.recognize", "tencentSheet.teach", "tencentSheet.updateField", "tencentSheet.write",
-        "tencentSite.captureCell", "tencentSite.open", "tencentSite.pick", "tencentSite.save", "tencentSite.test", "tencentSite.testSheet",
-        "weld.saveBinding", "weld.write"
-    ];
+    internal static readonly string[] ExpectedUnmigratedOperations = [];
     internal static readonly string[] RetiredLoginOperations =
     [
-        "tencentSheet.login", "tencentSheet.loginAgreement", "tencentSheet.open", "tencentSheet.close"
+        "tencentSheet.login", "tencentSheet.loginAgreement", "tencentSheet.open", "tencentSheet.close",
+        "tencentSheet.backgroundTest", "tencentSheet.recognize", "tencentSheet.teach", "tencentSheet.inspect", "tencentSheet.write",
+        "tencentSheet.fetch", "tencentSheet.addField", "tencentSheet.updateField", "tencentSheet.deleteField",
+        "tencentSite.open", "tencentSite.pick", "tencentSite.testSheet", "tencentSite.captureCell", "tencentSite.test", "tencentSite.save",
+        "daily.setEnabled", "daily.delete"
     ];
 
     private const string FakeWebhook = "local-only-webhook-marker";

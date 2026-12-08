@@ -36,6 +36,8 @@ public static class StartupMigration
 
             Step("daily-report", () => { DailyReportSettingsStore.LoadCatalog(); });
             Step("report-center", () => { ReportCenterConfigStore.Load(); });
+            if (RuntimeEnvironment.Current.SchedulerEnabled)
+                Step("scheduled-tasks", () => { ScheduledTaskExecutable.MigrateExistingTasksIfNeeded(log); });
             Log(log, "startup-migration-ran");
             return true;
         }

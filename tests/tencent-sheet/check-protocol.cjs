@@ -1,8 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {TencentSheetClient}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/client.cjs');
-const {normalize,dispatch}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/runner.cjs');
-const {TencentSession}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/session.cjs');
+const {TencentSheetClient}=require('../../src/ProductionAssistant.Assets/TencentSheet/client.cjs');
+const {normalize,dispatch}=require('../../src/ProductionAssistant.Assets/TencentSheet/runner.cjs');
+const {TencentSession}=require('../../src/ProductionAssistant.Assets/TencentSheet/session.cjs');
 TencentSession.prototype.verify=async config=>({authentication:'authenticated',authenticationSource:'server',documentAccess:'allowed',editPermission:'editable',documentIdentity:config.documentUrl});
 let writes=0;
 TencentSheetClient.prototype.inspect=async()=>({prewriteVerified:true,rows:[],conflict:false});
@@ -23,7 +23,7 @@ async function main() {
   await dispatch({...request,operation:'write',token:preview.token});
   await assert.rejects(dispatch({...request,operation:'write',token:preview.token}),/预览已失效/);
   assert.equal(writes,1);
-  const core=require('../../src/ProductionAssistant.App/Assets/TencentSheet/core.js');
+  const core=require('../../src/ProductionAssistant.Assets/TencentSheet/core.js');
   let selected={sheet:'下料、装焊（26年9月）',address:'C4',value:''};
   const cells={A4:'2026/9/1',A5:'2026/9/2',A6:'2026/9/3',C2:'下料量'};
   TencentSheetClient.prototype.ready=async()=>{};

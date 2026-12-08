@@ -6,8 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$prototype = Join-Path $root 'src\ProductionAssistant.App\Assets\Prototype'
-$tencent = Join-Path $root 'src\ProductionAssistant.App\Assets\TencentSheet'
+$prototype = Join-Path $root 'src\ProductionAssistant.Web'
+$tencent = Join-Path $root 'src\ProductionAssistant.Assets\TencentSheet'
 $desktop = Join-Path $root 'src\ProductionAssistant.Desktop'
 $debugPublish = Join-Path $root 'deployments\development'
 $releasePublish = Join-Path $root 'deployments\production'
@@ -35,8 +35,10 @@ try {
         try { npm.cmd ci --ignore-scripts; Assert-NativeSuccess 'Desktop npm ci' } finally { Pop-Location }
         npm.cmd --prefix $desktop run prepare:electron-runtime
         Assert-NativeSuccess 'Electron Runtime preparation'
-        dotnet restore ProductionAssistant.sln -p:Platform=x64 -r win-x64
-        Assert-NativeSuccess 'dotnet restore'
+        dotnet restore src\ProductionAssistant.Sidecar\ProductionAssistant.Sidecar.csproj -p:Platform=x64 -r win-x64
+        Assert-NativeSuccess 'Sidecar restore'
+        dotnet restore tests\ProductionAssistant.Tests\ProductionAssistant.Tests.csproj -p:Platform=x64 -r win-x64
+        Assert-NativeSuccess 'Tests restore'
     }
 
     # Also check reused dependencies when -SkipRestore is explicitly requested.
@@ -84,20 +86,36 @@ try {
     } finally { Pop-Location }
 
 
-    dotnet build ProductionAssistant.sln -c Release -p:Platform=x64 --no-restore
-    Assert-NativeSuccess 'Release build'
+    dotnet build src\ProductionAssistant.Sidecar\ProductionAssistant.Sidecar.csproj -c Release -p:Platform=x64 --no-restore
+    Assert-NativeSuccess 'Sidecar Release build'
+    dotnet build tests\ProductionAssistant.Tests\ProductionAssistant.Tests.csproj -c Release -p:Platform=x64 --no-restore
+    Assert-NativeSuccess 'Tests Release build'
     dotnet test tests\ProductionAssistant.Tests\ProductionAssistant.Tests.csproj `
         -c Release -p:Platform=x64 --no-build
     Assert-NativeSuccess 'xUnit tests'
-    dotnet publish src\ProductionAssistant.App\ProductionAssistant.csproj `
-        -c Debug -p:Platform=x64 -p:RuntimeEnvironment=Development --self-contained true --no-restore -o $debugPublish
-    Assert-NativeSuccess 'Debug publish'
+
+    if (Test-Path -LiteralPath $debugPublish) {
+        Remove-Item -LiteralPath $debugPublish -Recurse -Force
+    }
+    dotnet publish src\ProductionAssistant.Sidecar\ProductionAssistant.Sidecar.csproj `
+        -c Release -p:Platform=x64 -r win-x64 --self-contained true -p:RuntimeEnvironment=Development --no-restore -o $debugPublish
+    Assert-NativeSuccess 'Development Sidecar publish'
     node (Join-Path $desktop 'scripts\prepare-renderer.js') (Join-Path $prototype 'dist') (Join-Path $debugPublish 'Assets\Prototype')
     Assert-NativeSuccess 'Development immutable Renderer publish'
+    node scripts\check-electron-published-resources.cjs Development $debugPublish
+    Assert-NativeSuccess 'Development published resources check'
+
     if ($SyncRelease) {
-        dotnet publish src\ProductionAssistant.App\ProductionAssistant.csproj `
-            -c Release -p:Platform=x64 -p:RuntimeEnvironment=Production --self-contained true --no-restore -o $releasePublish
-        Assert-NativeSuccess 'Release publish'
+        if (Test-Path -LiteralPath $releasePublish) {
+            Remove-Item -LiteralPath $releasePublish -Recurse -Force
+        }
+        dotnet publish src\ProductionAssistant.Sidecar\ProductionAssistant.Sidecar.csproj `
+            -c Release -p:Platform=x64 -r win-x64 --self-contained true -p:RuntimeEnvironment=Production --no-restore -o $releasePublish
+        Assert-NativeSuccess 'Release Sidecar publish'
+        node (Join-Path $desktop 'scripts\prepare-renderer.js') (Join-Path $prototype 'dist') (Join-Path $releasePublish 'Assets\Prototype')
+        Assert-NativeSuccess 'Release immutable Renderer publish'
+        node scripts\check-electron-published-resources.cjs Production $releasePublish
+        Assert-NativeSuccess 'Release published resources check'
     }
 }
 finally {

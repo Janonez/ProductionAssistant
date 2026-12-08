@@ -69,7 +69,7 @@ public static class TencentSheetTaskScheduler
     public static async Task InstallAsync(string id, JsonObject config)
     {
         if (!IsAvailable) throw new InvalidOperationException("当前环境未开放 Windows 定时任务；仍可使用前台和后台自动测试。");
-        var executable = Environment.ProcessPath;
+        var executable = ScheduledTaskExecutable.Resolve();
         if (string.IsNullOrEmpty(executable) || !File.Exists(executable)) throw new InvalidOperationException("程序路径无效。");
         var path = Path.Combine(Path.GetTempPath(), "tencent-schedule-" + Guid.NewGuid().ToString("N") + ".xml");
         try

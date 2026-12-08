@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {TencentSheetClient}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/client.cjs');
+const {TencentSheetClient}=require('../../src/ProductionAssistant.Assets/TencentSheet/client.cjs');
 
 async function confirmationChecks() {
   const realNow=Date.now;

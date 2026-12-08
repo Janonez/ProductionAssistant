@@ -5,12 +5,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { _electron } = require('../src/ProductionAssistant.App/Assets/TencentSheet/node_modules/playwright');
+const { _electron } = require('../src/ProductionAssistant.Assets/TencentSheet/node_modules/playwright');
 const { resolveRendererBuild, fileManifest } = require('../src/ProductionAssistant.Desktop/lib/renderer-build');
 const { requireRuntime } = require('../src/ProductionAssistant.Desktop/lib/electron-runtime');
 const root = path.resolve(__dirname, '..');
 const desktop = path.join(root, 'src/ProductionAssistant.Desktop');
-const dist = path.join(root, 'src/ProductionAssistant.App/Assets/Prototype/dist');
+const dist = path.join(root, 'src/ProductionAssistant.Web/dist');
 const runtime = requireRuntime(path.join(desktop, 'node_modules/electron'));
 const env = { ...process.env, PRODUCTIONASSISTANT_DIST: dist };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -41,7 +41,7 @@ async function main() {
 
     // The same production build command is used while the old window is alive.
     const npmCli = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
-    await command(process.execPath, [npmCli, '--prefix', path.join(root, 'src/ProductionAssistant.App/Assets/Prototype'), 'run', 'build']);
+    await command(process.execPath, [npmCli, '--prefix', path.join(root, 'src/ProductionAssistant.Web'), 'run', 'build']);
     const second = resolveRendererBuild(dist);
     assert.notEqual(second.buildId, first.buildId);
     assert.deepEqual(fileManifest(first.root), originalFiles);

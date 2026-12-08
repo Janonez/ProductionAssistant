@@ -92,7 +92,7 @@ public sealed class ReportCenterTests
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ProductionAssistant.sln")))
             directory = directory.Parent;
         Assert.NotNull(directory);
-        var script = File.ReadAllText(Path.Combine(directory!.FullName, "src", "ProductionAssistant.App", "Assets", "ReportCenter", "finereport-runner.cjs"));
+        var script = File.ReadAllText(Path.Combine(directory!.FullName, "src", "ProductionAssistant.Assets", "ReportCenter", "finereport-runner.cjs"));
         var export = script.IndexOf("getByText('导出', { exact: true })", StringComparison.Ordinal);
         var excel = script.IndexOf("locator('div').filter({ hasText: 'Excel' }).nth(1)", StringComparison.Ordinal);
         var hover = script.IndexOf("await excelMenu.hover()", StringComparison.Ordinal);

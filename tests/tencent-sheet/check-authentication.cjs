@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {EventEmitter}=require('node:events');
-const {TencentAuthentication,classify,endpoint,evidenceLifetimeMs}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/authentication.cjs');
+const {TencentAuthentication,classify,endpoint,evidenceLifetimeMs}=require('../../src/ProductionAssistant.Assets/TencentSheet/authentication.cjs');
 async function authenticationChecks() {
   assert.equal(classify(200,{login:true,ret:0}).authentication,'authenticated');
   assert.equal(classify(200,{ret:12100,retcode:12100}).authentication,'required');

@@ -1,8 +1,8 @@
 'use strict';
 // Disposable DOM only; never opens the user's document or browser profile.
 const assert=require('node:assert/strict');
-const {chromium}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/node_modules/playwright');
-const {TencentSheetClient}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/client.cjs');
+const {chromium}=require('../../src/ProductionAssistant.Assets/TencentSheet/node_modules/playwright');
+const {TencentSheetClient}=require('../../src/ProductionAssistant.Assets/TencentSheet/client.cjs');
 async function main(){
  const browser=await chromium.launch({channel:'msedge',headless:true});
  try {

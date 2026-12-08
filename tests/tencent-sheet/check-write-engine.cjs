@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { TencentDocsBrowser } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
-const { WriteEngine, STAGE, valuesMatch, defaultSwitchToSheet } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/write-engine.cjs');
-const { computeCellFingerprint } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/preflight-inspector.cjs');
+const { TencentDocsBrowser } = require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
+const { WriteEngine, STAGE, valuesMatch, defaultSwitchToSheet } = require('../../src/ProductionAssistant.Assets/TencentSheet/write-engine.cjs');
+const { computeCellFingerprint } = require('../../src/ProductionAssistant.Assets/TencentSheet/preflight-inspector.cjs');
 
 const DOC_URL = 'https://docs.qq.com/sheet/TESTDOCB2';
 
@@ -606,7 +606,7 @@ async function testSourceHygieneAndValueMatching() {
   assert.equal(valuesMatch('12.5', 12.5, '12.5000001', '12.5'), true);
 
   const src = fs.readFileSync(
-    path.resolve(__dirname, '../../src/ProductionAssistant.App/Assets/TencentSheet/write-engine.cjs'),
+    path.resolve(__dirname, '../../src/ProductionAssistant.Assets/TencentSheet/write-engine.cjs'),
     'utf8'
   );
   assert.equal(/\bsetCellValue\b/.test(src), false, 'must never invoke private JS setCellValue');

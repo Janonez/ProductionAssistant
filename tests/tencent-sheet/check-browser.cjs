@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const core = require('../../src/ProductionAssistant.App/Assets/TencentSheet/core.js');
-const {TencentSheetClient} = require('../../src/ProductionAssistant.App/Assets/TencentSheet/client.cjs');
-const {TencentDocsBrowser}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
+const core = require('../../src/ProductionAssistant.Assets/TencentSheet/core.js');
+const {TencentSheetClient} = require('../../src/ProductionAssistant.Assets/TencentSheet/client.cjs');
+const {TencentDocsBrowser}=require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
 
 
 async function main() {

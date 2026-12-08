@@ -2,7 +2,7 @@
 // Real production renderer; all connection evidence here is an isolated UI fixture.
 const {chromium,_electron}=require('playwright');
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),http=require('node:http'),assert=require('node:assert/strict');
-const root=path.resolve(__dirname,'../..'),dist=path.join(root,'src/ProductionAssistant.App/Assets/Prototype/dist');
+const root=path.resolve(__dirname,'../..'),dist=path.join(root,'src/ProductionAssistant.Web/dist');
 const output=path.join(root,'artifacts/document-connection-ui');
 const states={unconfigured:['','连接'],notConnected:['未连接','连接'],checking:['检测中…',null],connected:['已连接','打开文档'],restored:['已连接','打开文档'],notLoggedIn:['需要重新登录','扫码登录'],invalidLink:['不是表格链接','更换文档'],readOnly:['只读','打开文档'],accessDenied:['无编辑权限','重新检测']};
 function installFixture(checkedAt) {
@@ -17,7 +17,8 @@ function installFixture(checkedAt) {
   let summary={configRevision:1,state:({connected:'Connected',readOnly:'ReadOnly',notLoggedIn:'NeedsLogin',accessDenied:'AccessDenied'})[state]||'NotConnected'};
   if(summary.state==='Connected')summary={...summary,confirmedAt:evidence.documentCheckedAt,documentName:evidence.documentName};
   window.uiCalls=[];
-  window.chrome={webview:{addEventListener:(_,listener)=>{receive=listener;},postMessage:request=>{
+  window.paHost={addEventListener:(_,listener)=>{receive=listener;},postMessage:request=>{
+    if(request.type==='app.serviceState'||request.type==='app.ready'){queueMicrotask(()=>receive({data:{type:'service.state',data:{state:'Ready'}}}));return;}
     if(!request.id)return;
     window.uiCalls.push(request);
     let data={};
@@ -44,7 +45,7 @@ function installFixture(checkedAt) {
       data={...status,targetDocumentUrl:config.documentUrl};
     }
     queueMicrotask(()=>receive({data:{id:request.id,ok:true,data}}));
-  }}};
+  }};
 }
 async function main(){
   const electron=process.argv.includes('--electron'),kind=electron?'electron':'browser';

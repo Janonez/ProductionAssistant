@@ -25,7 +25,7 @@ function resolveSidecarPath(baseDir, env) {
 }
 
 function resolveDistRoot(baseDir, env) {
-  return env.PRODUCTIONASSISTANT_DIST || path.resolve(baseDir, '..', 'ProductionAssistant.App', 'Assets', 'Prototype', 'dist');
+  return env.PRODUCTIONASSISTANT_DIST || path.resolve(baseDir, '..', 'ProductionAssistant.Web', 'dist');
 }
 
 function resolveUserDataDir(env, environment) {

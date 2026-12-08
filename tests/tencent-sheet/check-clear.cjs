@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
-const {TencentSession}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/session.cjs');
+const {TencentSession}=require('../../src/ProductionAssistant.Assets/TencentSheet/session.cjs');
 async function clearChecks() {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'metis-clear-'));
   const profile=path.join(root,'tencent-sheet-profile'),outside=path.join(root,'tencent-sheet-jobs.json'),production=path.join(root,'production-profile');

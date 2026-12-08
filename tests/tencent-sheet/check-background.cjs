@@ -1,10 +1,10 @@
 'use strict';
 // Protocol boundaries only; no external browser, profile, document or scheduler.
 const assert=require('node:assert/strict');
-const {TencentDocsBrowser}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
-const {TencentSheetClient}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/client.cjs');
-const {dispatch}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/runner.cjs');
-const {TencentSession}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/session.cjs');
+const {TencentDocsBrowser}=require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
+const {TencentSheetClient}=require('../../src/ProductionAssistant.Assets/TencentSheet/client.cjs');
+const {dispatch}=require('../../src/ProductionAssistant.Assets/TencentSheet/runner.cjs');
+const {TencentSession}=require('../../src/ProductionAssistant.Assets/TencentSheet/session.cjs');
 let authAllowed=true;
 TencentSession.prototype.verify=async config=>({authentication:authAllowed?'authenticated':'unknown',authenticationSource:'server',documentAccess:'allowed',editPermission:'editable',documentIdentity:config.documentUrl});
 let calls=[],conflict=false,failWrite=false,inspectionFailures=0,inspectionCode='AnchorContentPending';

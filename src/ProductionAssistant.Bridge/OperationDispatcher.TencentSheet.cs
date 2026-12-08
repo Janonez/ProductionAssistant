@@ -45,42 +45,6 @@ public sealed partial class OperationDispatcher
             if (!schema.Succeeded) throw new InvalidOperationException(schema.Message);
             return new { fields = schema.Fields };
         }
-        if (operation is "addField" or "updateField" or "deleteField")
-        {
-            var config = job["config"]!.AsObject();
-            var fields = config["fields"]!.AsArray();
-            var fieldId = ReadString(payload, "fieldId");
-            var field = fields.OfType<JsonObject>().FirstOrDefault(field => (string?)field["id"] == fieldId);
-            if (operation == "addField")
-            {
-                field = new JsonObject { ["id"] = "field_" + Guid.NewGuid().ToString("N") };
-                fields.Add(field);
-            }
-            if (field is null) throw new InvalidOperationException("找不到业务字段。");
-            if (operation == "deleteField")
-            {
-                fields.Remove(field);
-                (config["rules"] as JsonObject)?.Remove(fieldId);
-            }
-            else
-            {
-                field["name"] = ReadString(payload, "name").Trim();
-                field["unit"] = ReadString(payload, "unit").Trim();
-                if (payload.TryGetProperty("notion", out var notion))
-                {
-                    if (notion.ValueKind != JsonValueKind.Null)
-                    {
-                        TencentSheetNotionService.ReadBinding(JsonNode.Parse(notion.GetRawText()));
-                    }
-                    field["notion"] = notion.ValueKind == JsonValueKind.Null ? null : JsonNode.Parse(notion.GetRawText());
-                }
-            }
-            var validated = await handler.Service.CallAsync(new() { ["operation"] = "validate", ["config"] = config.DeepClone().AsObject() }, cancellationToken);
-            job["config"] = JsonNode.Parse(validated.GetProperty("config").GetRawText())!;
-            job["validated"] = false;
-            TencentSheetTaskHandler.Save(job);
-            return TencentSheetPresentation(job);
-        }
         if (operation == "save")
         {
             var previousDocument = TencentConnectionDocument.FromJob(job);
@@ -103,46 +67,7 @@ public sealed partial class OperationDispatcher
                 handler.Service.Connections.TryApply(new(DateTimeOffset.UtcNow, document, TencentConnectionInvalidation.DocumentChanged));
             return TencentSheetPresentation(job);
         }
-        var startedAt = DateTimeOffset.Now;
-        var manualText = ReadString(payload, "businessDate");
-        if (!string.IsNullOrEmpty(manualText) && !DateOnly.TryParseExact(manualText, "yyyy-MM-dd", out _))
-            throw new InvalidOperationException("请选择有效的业务日期。");
-        var date = TencentSheetService.ResolveBusinessDate(startedAt, job["config"]!.AsObject(),
-            string.IsNullOrEmpty(manualText) ? null : DateOnly.ParseExact(manualText, "yyyy-MM-dd"));
-        if (operation == "fetch") return await AppServices.TencentNotion.FetchAsync((string)job["id"]!, job["config"]!.AsObject(), date, cancellationToken);
-        if (operation == "backgroundTest")
-        {
-            job["manualDate"] = date.ToString("yyyy-MM-dd");
-            var result = await handler.ExecuteAsync(new((string)job["id"]!, TencentSheetTaskHandler.Type, (string)job["name"]!, "background-test", startedAt), JsonSerializer.SerializeToElement(job), cancellationToken);
-            if (!result.Succeeded) throw new InvalidOperationException(result.Message);
-            return new { message = result.Message };
-        }
-        var executionValues = operation is "write" or "inspect"
-            ? AppServices.TencentNotion.RequireValues((string)job["id"]!, job["config"]!.AsObject(), date, ReadString(payload, "dataToken"))
-            : null;
-        if (operation == "write")
-        {
-            // Execution-only data is never saved as future scheduled input.
-            job["values"] = executionValues;
-            job["dataToken"] = ReadString(payload, "dataToken");
-            job["confirmationToken"] = ReadString(payload, "token");
-            job["manualDate"] = date.ToString("yyyy-MM-dd");
-            var result = await handler.ExecuteAsync(new((string)job["id"]!, TencentSheetTaskHandler.Type, (string)job["name"]!, "manual", startedAt), JsonSerializer.SerializeToElement(job), cancellationToken);
-            if (!result.Succeeded) throw new InvalidOperationException(result.Message);
-            return new { message = result.Message };
-        }
-        var request = new JsonObject { ["operation"] = operation, ["jobId"] = (string)job["id"]!, ["configRevision"] = (int?)job["configRevision"] ?? 0, ["config"] = job["config"]!.DeepClone().AsObject(), ["date"] = date.ToString("yyyy-MM-dd") };
-        if (executionValues is not null) request["values"] = executionValues.DeepClone();
-        if (operation == "teach")
-        {
-            request["jobId"] = (string)job["id"]!;
-            foreach (var key in new[] { "stage", "metric", "firstDate", "secondDate", "sessionToken", "previewToken", "slot" })
-                request[key] = ReadString(payload, key);
-        }
-        var response = await handler.Service.CallAsync(request, cancellationToken);
-        if (response.TryGetProperty("config", out var updated)) { job["config"] = JsonNode.Parse(updated.GetRawText())!; job["validated"] = false; TencentSheetTaskHandler.Save(job); }
-        if (operation == "inspect") { job["validated"] = response.GetProperty("prewriteVerified").GetBoolean(); TencentSheetTaskHandler.Save(job); }
-        return response;
+        throw new InvalidOperationException("不允许的界面请求。");
     }
 
     private static JsonObject TencentSheetPresentation(JsonObject job)

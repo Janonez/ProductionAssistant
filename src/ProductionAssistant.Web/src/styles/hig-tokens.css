@@ -1,0 +1,218 @@
+/* ============================================================================
+   Apple HIG 语义令牌 + shadcn/ui 全局映射（Electron Desktop）
+   ============================================================================ */
+:root {
+  --hig-font-ui: var(--font-ui);
+
+  /* 1. 画布与实心表面（Light） */
+  --hig-bg-canvas: #F4F5F8;
+  --hig-bg-canvas-accent:
+    radial-gradient(ellipse 68% 36% at 28% -6%, rgba(0, 122, 255, 0.065), transparent 72%),
+    radial-gradient(ellipse 52% 32% at 86% 2%, rgba(88, 86, 214, 0.05), transparent 70%);
+  --hig-bg-card: #FFFFFF;
+  --hig-bg-sidebar: rgba(243, 244, 247, 0.78);
+  --hig-bg-well: rgba(15, 23, 42, 0.045);
+  --hig-bg-well-hover: rgba(15, 23, 42, 0.072);
+  --hig-bg-nav-hover: rgba(15, 23, 42, 0.048);
+  --hig-bg-nav-active: rgba(15, 23, 42, 0.075);
+
+  /* 2. 高对比文本（WCAG AA >= 4.5:1） */
+  --hig-text-primary: #1D1D1F;
+  --hig-text-secondary: #52525B;
+  --hig-text-tertiary: #6E6E77;
+
+  /* 3. 单一强调色与语义状态色（禁止仅靠颜色传意，需配合圆点/文案） */
+  --hig-accent: #007AFF;
+  --hig-accent-hover: #0066D6;
+  --hig-accent-soft: rgba(0, 122, 255, 0.11);
+  --hig-emerald: #0E8A43;
+  --hig-emerald-bg: rgba(16, 185, 129, 0.12);
+  --hig-blue-status: #0066D6;
+  --hig-blue-status-bg: rgba(0, 122, 255, 0.11);
+  --hig-amber: #B45309;
+  --hig-amber-bg: rgba(245, 158, 11, 0.14);
+  --hig-danger: #D92D20;
+  --hig-danger-bg: rgba(217, 45, 32, 0.12);
+
+  /* 4. 发丝线与实心卡片阴影（替代重边框） */
+  --hig-hairline: rgba(15, 23, 42, 0.08);
+  --hig-hairline-soft: rgba(15, 23, 42, 0.055);
+  --hig-card-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    0 0 0 1px rgba(15, 23, 42, 0.062);
+  --hig-tactile-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 0 0 1px rgba(15, 23, 42, 0.075);
+
+  /* 5. 同心圆角（Concentricity: R_outer = R_inner + padding） */
+  --hig-r-card: 18px;
+  --hig-r-cell: 10px;         /* 18 - 8 */
+  --hig-r-capsule: 22px;
+  --hig-r-capsule-inner: 15px;/* 22 - 7 */
+  --hig-r-popover: 16px;
+  --hig-r-popover-item: 10px; /* 16 - 6 */
+  --hig-r-modal: 22px;
+  --hig-sidebar-w: 228px;
+  --hig-sidebar-collapsed-w: 62px;
+
+  /* 6. 直接同步 shadcn/ui 语义变量，让未重构旧页无缝融入新色板 */
+  --background: var(--hig-bg-canvas);
+  --foreground: var(--hig-text-primary);
+  --card: var(--hig-bg-card);
+  --card-foreground: var(--hig-text-primary);
+  --popover: var(--hig-bg-card);
+  --popover-foreground: var(--hig-text-primary);
+  --primary: var(--hig-accent);
+  --primary-foreground: #FFFFFF;
+  --secondary: var(--hig-bg-well);
+  --secondary-foreground: var(--hig-text-primary);
+  --muted: var(--hig-bg-well);
+  --muted-foreground: var(--hig-text-secondary);
+  --accent: var(--hig-bg-well-hover);
+  --accent-foreground: var(--hig-text-primary);
+  --destructive: var(--hig-danger);
+  --destructive-foreground: #FFFFFF;
+  --border: var(--hig-hairline);
+  --input: var(--hig-hairline);
+  --ring: var(--hig-accent);
+  --radius: 0.75rem;
+
+  --sidebar: var(--hig-bg-sidebar);
+  --sidebar-foreground: var(--hig-text-primary);
+  --sidebar-primary: var(--hig-accent);
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: var(--hig-bg-nav-active);
+  --sidebar-accent-foreground: var(--hig-text-primary);
+  --sidebar-border: var(--hig-hairline);
+  --sidebar-ring: var(--hig-accent);
+  --shadcn-primary: var(--primary);
+  --shadcn-border: var(--border);
+
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+}
+
+/* Dark Mode（Apple Elevated Surfaces） */
+:root.dark {
+  --hig-bg-canvas: #121215;
+  --hig-bg-canvas-accent:
+    radial-gradient(ellipse 68% 38% at 28% -8%, rgba(10, 132, 255, 0.11), transparent 72%),
+    radial-gradient(ellipse 50% 34% at 86% 2%, rgba(94, 92, 230, 0.09), transparent 70%);
+  --hig-bg-card: #1D1D20;
+  --hig-bg-sidebar: rgba(22, 22, 26, 0.78);
+  --hig-bg-well: rgba(255, 255, 255, 0.068);
+  --hig-bg-well-hover: rgba(255, 255, 255, 0.105);
+  --hig-bg-nav-hover: rgba(255, 255, 255, 0.07);
+  --hig-bg-nav-active: rgba(255, 255, 255, 0.105);
+
+  --hig-text-primary: #F5F5F7;
+  --hig-text-secondary: #A1A1AA;
+  --hig-text-tertiary: #8A8A94;
+
+  --hig-accent: #0A84FF;
+  --hig-accent-hover: #3399FF;
+  --hig-accent-soft: rgba(10, 132, 255, 0.20);
+  --hig-emerald: #30D158;
+  --hig-emerald-bg: rgba(48, 209, 88, 0.16);
+  --hig-blue-status: #409CFF;
+  --hig-blue-status-bg: rgba(10, 132, 255, 0.18);
+  --hig-amber: #FBBF24;
+  --hig-amber-bg: rgba(251, 191, 36, 0.16);
+  --hig-danger: #FF453A;
+  --hig-danger-bg: rgba(255, 69, 58, 0.18);
+
+  --hig-hairline: rgba(255, 255, 255, 0.095);
+  --hig-hairline-soft: rgba(255, 255, 255, 0.065);
+  --hig-card-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.34),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+  --hig-tactile-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.35),
+    0 0 0 1px rgba(255, 255, 255, 0.11);
+
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+}
+
+/* ============================================================================
+   无障碍回退底线：降低透明度 / 增强对比度
+   ============================================================================ */
+:root.reduce-transparency {
+  --hig-bg-sidebar: #ECEEF2;
+}
+:root.dark.reduce-transparency {
+  --hig-bg-sidebar: #18181C;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --hig-bg-sidebar: #ECEEF2;
+  }
+  :root.dark {
+    --hig-bg-sidebar: #18181C;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --hig-text-secondary: #3F3F46;
+    --hig-text-tertiary: #52525B;
+    --hig-hairline: rgba(15, 23, 42, 0.22);
+    --hig-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.22);
+  }
+  :root.dark {
+    --hig-text-secondary: #D4D4D8;
+    --hig-text-tertiary: #A1A1AA;
+    --hig-hairline: rgba(255, 255, 255, 0.24);
+    --hig-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.24);
+  }
+}
+
+/* 基础桌面排版、焦点环与滚动条；font-size 仅作用于 body，避免改动 Tailwind rem 基准 */
+html,
+:root > body {
+  font-family: var(--font-ui);
+  color: var(--hig-text-primary);
+  background-color: var(--hig-bg-canvas);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:root > body {
+  background: var(--hig-bg-canvas);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+:where(button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--hig-accent);
+  outline-offset: 2px;
+}
+
+.hig-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 138, 0.34) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 138, 0.32);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(128, 128, 138, 0.52);
+}

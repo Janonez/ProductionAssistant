@@ -246,27 +246,6 @@ public sealed partial class OperationDispatcher
         };
     }
 
-    private static async Task<object> SetDailyEnabledAsync(JsonElement payload)
-    {
-        var id = ReadString(payload, "id");
-        var result = await AppServices.DailyReportTasks.SetEnabledAsync(
-            id,
-            payload.TryGetProperty("enabled", out var value) && value.GetBoolean());
-        return new
-        {
-            result.Enabled,
-            sentToday = result.RanImmediately,
-            result.MissingStep,
-            result.Message
-        };
-    }
-
-    private static async Task<object> DeleteDailyJobAsync(JsonElement payload)
-    {
-        await AppServices.DailyReportTasks.DeleteAsync(ReadString(payload, "id"));
-        return new { deleted = true };
-    }
-
     private static object DailyRuns(JsonElement payload)
     {
         var job = FindDailyJob(payload);

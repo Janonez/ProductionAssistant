@@ -16,7 +16,7 @@ const {
   dateFormatFamily,
   identify,
   locate,
-} = require('../../src/ProductionAssistant.App/Assets/TencentSheet/position-engine.cjs');
+} = require('../../src/ProductionAssistant.Assets/TencentSheet/position-engine.cjs');
 
 function makeSnapshot({
   sheetName = '下料、装焊（26年12月）',

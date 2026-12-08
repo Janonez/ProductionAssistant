@@ -1,7 +1,7 @@
-src/ProductionAssistant.App/Assets/Prototype/dist/assets/*.js -diff
+src/ProductionAssistant.Web/dist/assets/*.js -diff
 
 # Keep generated frontend assets byte-for-byte across checkouts and rebuilds.
-src/ProductionAssistant.App/Assets/Prototype/dist/** -text
+src/ProductionAssistant.Web/dist/** -text
 
 # Vite preserves the input HTML line endings.
-src/ProductionAssistant.App/Assets/Prototype/index.html text eol=lf
+src/ProductionAssistant.Web/index.html text eol=lf

@@ -14,7 +14,7 @@ public static class DailyReportTaskScheduler
     public static async Task<(bool Succeeded, string Message)> InstallAsync(string jobId, TimeSpan sendTime)
     {
         if (!IsSchedulingAvailable) return (false, "Development 环境默认不启用定时发送。");
-        var executable = Environment.ProcessPath;
+        var executable = ScheduledTaskExecutable.Resolve();
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
             return (false, "无法确定生产助手程序路径。");
         var command = $"\"{executable}\" --environment {RuntimeEnvironment.Current.Name} --send-daily-report --job-id {jobId}";
@@ -23,7 +23,7 @@ public static class DailyReportTaskScheduler
             "/SC", "DAILY", "/ST", sendTime.ToString(@"hh\:mm"), "/F", "/IT", "/RL", "LIMITED",
             "/RU", Environment.UserName
         ], $"定时任务已安装；每天 {sendTime:hh\\:mm} 在当前用户登录时运行。");
-        if (result.Succeeded) EnableWakeAndCatchUp(jobId);
+        if (result.Succeeded) EnableWakeAndCatchUp(jobId, Path.GetDirectoryName(executable));
         return result;
     }
 
@@ -182,7 +182,7 @@ public static class DailyReportTaskScheduler
         catch (Exception ex) { return (false, $"任务计划操作失败：{ex.Message}"); }
     }
 
-    private static void EnableWakeAndCatchUp(string jobId)
+    private static void EnableWakeAndCatchUp(string jobId, string? workingDirectory)
     {
         try
         {
@@ -195,6 +195,11 @@ public static class DailyReportTaskScheduler
             dynamic definition = task.Definition;
             definition.Settings.WakeToRun = true;
             definition.Settings.StartWhenAvailable = true;
+            if (!string.IsNullOrWhiteSpace(workingDirectory))
+            {
+                foreach (dynamic action in definition.Actions)
+                    if (action.Type == 0) action.WorkingDirectory = workingDirectory;
+            }
             folder.RegisterTaskDefinition(TaskName(jobId), definition, 6, null, null, 3, null);
         }
         catch { }

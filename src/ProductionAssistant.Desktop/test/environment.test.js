@@ -26,7 +26,7 @@ test('rejects unsupported, empty, and missing environment values', () => {
 test('resolves the default sidecar and frontend locations relative to the Desktop directory', () => {
   const base = path.resolve('fixture', 'Desktop');
   assert.equal(resolveSidecarPath(base, {}), path.resolve(base, '..', 'ProductionAssistant.Sidecar', 'bin', 'x64', 'Release', 'net8.0-windows10.0.19041.0', 'ProductionAssistant.Sidecar.exe'));
-  assert.equal(resolveDistRoot(base, {}), path.resolve(base, '..', 'ProductionAssistant.App', 'Assets', 'Prototype', 'dist'));
+  assert.equal(resolveDistRoot(base, {}), path.resolve(base, '..', 'ProductionAssistant.Web', 'dist'));
 });
 
 test('prefers explicit sidecar and frontend paths without mutating the environment', () => {

@@ -6,14 +6,14 @@ const {
   PreflightInspector,
   computeCellFingerprint,
   mapPreflightPermission,
-} = require('../../src/ProductionAssistant.App/Assets/TencentSheet/preflight-inspector.cjs');
+} = require('../../src/ProductionAssistant.Assets/TencentSheet/preflight-inspector.cjs');
 const {
   readGridPage,
   effectiveCellDetails,
-} = require('../../src/ProductionAssistant.App/Assets/TencentSheet/grid-snapshot.cjs');
-const { PositionRecorder } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/position-recorder.cjs');
-const { TencentPermissions } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/permissions.cjs');
-const { dispatch } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/runner.cjs');
+} = require('../../src/ProductionAssistant.Assets/TencentSheet/grid-snapshot.cjs');
+const { PositionRecorder } = require('../../src/ProductionAssistant.Assets/TencentSheet/position-recorder.cjs');
+const { TencentPermissions } = require('../../src/ProductionAssistant.Assets/TencentSheet/permissions.cjs');
+const { dispatch } = require('../../src/ProductionAssistant.Assets/TencentSheet/runner.cjs');
 
 function buildSyntheticPreflightHtml(options = {}) {
   const readOnly = Boolean(options.readOnly);
@@ -374,7 +374,7 @@ async function runUnitChecks() {
   const incompleteInspector = new PreflightInspector(incompleteBrowser, new PositionRecorder(incompleteBrowser));
   // Short-circuit readSheetSnapshot timeout by overriding options in a quick wrapper check via gridSnapshot.readSheetSnapshot
   const incompletePage = await incompleteBrowser.backgroundPage();
-  const { readSheetSnapshot } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/grid-snapshot.cjs');
+  const { readSheetSnapshot } = require('../../src/ProductionAssistant.Assets/TencentSheet/grid-snapshot.cjs');
   await assert.rejects(
     () => readSheetSnapshot(incompletePage, { documentUrl: 'https://docs.qq.com/sheet/synthetic-preflight' }, {
       chunkTracker: incompleteBrowser.sheetChunks,

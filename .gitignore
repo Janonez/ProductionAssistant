@@ -39,8 +39,8 @@ yarn-error.log*
 # typescript
 next-env.d.ts
 dist/
-!/src/ProductionAssistant.App/Assets/Prototype/dist/
-!/src/ProductionAssistant.App/Assets/Prototype/dist/**
+!/src/ProductionAssistant.Web/dist/
+!/src/ProductionAssistant.Web/dist/**
 /.wrangler/
 /outputs/
 /work/

@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),vm=require('node:vm'),{EventEmitter}=require('node:events');
-const {TencentPermissions,documentPermission,targetPermission,normalizeTargets,rangeResponse,readPermissionPage,rangeTypes,rangeLifetimeMs}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/permissions.cjs');
+const {TencentPermissions,documentPermission,targetPermission,normalizeTargets,rangeResponse,readPermissionPage,rangeTypes,rangeLifetimeMs}=require('../../src/ProductionAssistant.Assets/TencentSheet/permissions.cjs');
 const {permissionPage}=require('./fixtures/permission-page.cjs');
 const url='https://docs.qq.com/sheet/fixture';
 function realm(options={},clock=()=>Date.now()) {

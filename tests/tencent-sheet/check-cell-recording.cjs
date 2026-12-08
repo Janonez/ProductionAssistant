@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const site=require('../../src/ProductionAssistant.App/Assets/TencentSheet/site-adapter.cjs');
+const site=require('../../src/ProductionAssistant.Assets/TencentSheet/site-adapter.cjs');
 
 async function pick(page,key,selector) {
   const pending=site.recordControl(page,key);pending.catch(()=>{});
