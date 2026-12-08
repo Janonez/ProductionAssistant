@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../app/App'
 import { SIDEBAR_MODULES } from '../../routes/routeTable'
 import * as routeTable from '../../routes/routeTable'
-import { AppLayout, hasNativeTitleBar, hasElectronTitleBar } from './AppLayout'
+import { AppLayout, hasElectronTitleBar } from './AppLayout'
 import { ThemeProvider } from './ThemeProvider'
 
 const { invoke, notifyReady } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady: vi.fn() }))
@@ -300,16 +300,11 @@ describe('transplanted shadcn application shell', () => {
     expect(notifyReady).toHaveBeenLastCalledWith('plan-pdf', 'document-two')
     expect(container.querySelector('.pa-shell-theme')?.classList.contains('dark')).toBe(true)
   })
-  it('reserves the native title-bar inset only for WinUI', async () => {
-    expect(container.querySelector('[data-winui]')?.getAttribute('data-winui')).toBe('false')
+  it('reserves the native title-bar inset only for Electron', async () => {
     expect(container.querySelector('[data-electron]')?.getAttribute('data-electron')).toBe('false')
     expect(container.querySelector('.pa-electron-titlebar')).toBeNull()
     expect(hasElectronTitleBar({ protocol: 'pa:', hostname: 'app' })).toBe(true)
-    expect(hasElectronTitleBar({ protocol: 'https:', hostname: 'prototype.production-assistant.local' })).toBe(false)
+    expect(hasElectronTitleBar({ protocol: 'http:', hostname: 'localhost' })).toBe(false)
     expect(hasElectronTitleBar({ protocol: 'https:', hostname: 'example.com' })).toBe(false)
-    expect(hasNativeTitleBar({ protocol: 'https:', hostname: 'prototype.production-assistant.local' })).toBe(true)
-    expect(hasNativeTitleBar({ protocol: 'pa:', hostname: 'app' })).toBe(false)
-    expect(hasNativeTitleBar({ protocol: 'http:', hostname: 'localhost' })).toBe(false)
-    expect(hasNativeTitleBar({ protocol: 'https:', hostname: 'example.com' })).toBe(false)
   })
 })

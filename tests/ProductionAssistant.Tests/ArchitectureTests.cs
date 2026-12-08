@@ -171,26 +171,8 @@ public sealed class ArchitectureTests
             Assert.True(PrototypeBridgeProtocol.IsAllowed("data." + op));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("filesystem.read"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed(string.Empty));
-        Assert.True(PrototypeBridgeProtocol.IsTrustedPrototypeSource(
-            "https://prototype.production-assistant.local/index.html?route=daily-weld"));
-        Assert.False(PrototypeBridgeProtocol.IsTrustedPrototypeSource(
-            "https://example.com/index.html?route=daily-weld"));
-        Assert.False(PrototypeBridgeProtocol.IsTrustedPrototypeSource(
-            "http://prototype.production-assistant.local/index.html"));
         Assert.Equal("输入无效", PrototypeBridgeProtocol.SafeError(new InvalidOperationException("输入无效")));
         Assert.DoesNotContain("secret", PrototypeBridgeProtocol.SafeError(new Exception("secret")));
-    }
-
-    [Fact]
-    public void Prototype_ready_message_only_matches_the_current_load()
-    {
-        Assert.True(PrototypeBridgeProtocol.IsCurrentLoad("current", "current"));
-        Assert.False(PrototypeBridgeProtocol.IsCurrentLoad("old", "current"));
-        Assert.False(PrototypeBridgeProtocol.IsCurrentLoad("Current", "current"));
-        Assert.False(PrototypeBridgeProtocol.IsCurrentLoad(null, "current"));
-        Assert.False(PrototypeBridgeProtocol.IsCurrentLoad("", "current"));
-        Assert.False(PrototypeBridgeProtocol.IsCurrentLoad("   ", "current"));
-        Assert.False(PrototypeBridgeProtocol.IsCurrentLoad("", ""));
     }
 
     [Fact]

@@ -39,7 +39,7 @@ public sealed partial class OperationDispatcher
                 throw new InvalidOperationException("无效或不允许的界面请求。");
             var payload = root.TryGetProperty("payload", out var value) ? value.Clone() : default;
 
-            // Native dialogs must open after WebMessageReceived returns, outside WebView2's callback.
+            // Yield before opening native dialogs so the message loop stays responsive.
             if (operation is "plan.pickFolder" or "meeting.pickFile")
                 await Task.Yield();
 

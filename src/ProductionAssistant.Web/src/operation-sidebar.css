@@ -7,7 +7,6 @@ body:has([data-slot='sidebar-wrapper']) { margin: 0; min-width: 0; overflow: hid
   padding-top: var(--host-titlebar);
   background: var(--sidebar);
 }
-.pa-shell-theme[data-winui='true'] { --host-titlebar: 48px; }
 .pa-shell-theme[data-electron='true'] { --host-titlebar: env(titlebar-area-height, 32px); }
 /* Only this reserved strip drags the window. All React controls stay below it;
    Electron owns hit-testing and Snap Layouts for the native window buttons. */

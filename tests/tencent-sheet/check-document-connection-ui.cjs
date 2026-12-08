@@ -17,7 +17,8 @@ function installFixture(checkedAt) {
   let summary={configRevision:1,state:({connected:'Connected',readOnly:'ReadOnly',notLoggedIn:'NeedsLogin',accessDenied:'AccessDenied'})[state]||'NotConnected'};
   if(summary.state==='Connected')summary={...summary,confirmedAt:evidence.documentCheckedAt,documentName:evidence.documentName};
   window.uiCalls=[];
-  window.chrome={webview:{addEventListener:(_,listener)=>{receive=listener;},postMessage:request=>{
+  window.paHost={addEventListener:(_,listener)=>{receive=listener;},postMessage:request=>{
+    if(request.type==='app.serviceState'||request.type==='app.ready'){queueMicrotask(()=>receive({data:{type:'service.state',data:{state:'Ready'}}}));return;}
     if(!request.id)return;
     window.uiCalls.push(request);
     let data={};
@@ -44,7 +45,7 @@ function installFixture(checkedAt) {
       data={...status,targetDocumentUrl:config.documentUrl};
     }
     queueMicrotask(()=>receive({data:{id:request.id,ok:true,data}}));
-  }}};
+  }};
 }
 async function main(){
   const electron=process.argv.includes('--electron'),kind=electron?'electron':'browser';

@@ -1,6 +1,6 @@
 # 生产助手
 
-面向生产业务的 Windows x64 WinUI 3 桌面工具，包含每日焊接模拟、数据库查看、挂网计划 PDF、生产会资料拆分、生产消息入库、日报推送和报表中心。
+面向生产业务的 Windows x64 Electron + .NET 8 桌面工具，包含每日焊接模拟、数据库查看、挂网计划 PDF、生产会资料拆分、生产消息入库、日报推送、原材料自动入库、集团填报和报表中心。
 
 界面操作失败时，可按提示中的诊断编号查找日志；挂网计划目录要求及定位步骤见[界面错误定位](docs/error-diagnostics.md)。
 
@@ -68,9 +68,9 @@ try {
 
 缓存缺失或损坏时，官方机制可能重新联网下载；开启 `electron_use_remote_checksums` 时也可能访问远程校验和。DEBUG 本身不禁止网络，严格离线验收须另有进程网络禁用条件，并记录真实结果。官方缓存读写模式中的 `ReadOnly` 也不是离线开关。正常启动不逐文件校验已解压内容，不能把缓存校验等同于每次启动的完整性检查。
 
-Electron 依赖匹配源码的 Release Sidecar 和不可变前端快照。前端 `npm run build` 根据产物内容生成 UUID Build ID，相同产物复用 `dist.builds/<Build ID>` 快照。构建生成共享 dist，校验清单后原子更新 `current.json`。完整 verify 另外向 `deployments/development/Assets/Prototype.builds` 发布相同快照。Electron 启动时固定选取一代，后续重载及懒加载均使用该目录，WinUI 仍使用共享 dist。旧构建保留，不自动清理。
+Electron 依赖匹配源码的 Release Sidecar（`src/ProductionAssistant.Sidecar`）和不可变前端快照（`src/ProductionAssistant.Web`）。前端 `npm run build` 根据产物内容生成 UUID Build ID，相同产物复用 `dist.builds/<Build ID>` 快照。构建生成共享 dist，校验清单后原子更新 `current.json`。完整 verify 另外向 `deployments/development/Assets/Prototype.builds` 发布相同快照。Electron 启动时固定选取一代，后续重载及懒加载均使用该目录。旧构建保留，不自动清理。
 
-显式设置 `PRODUCTIONASSISTANT_DIST` 时，该值仍指向原 dist 目录，但必须先准备对应快照：`npm.cmd --prefix src\ProductionAssistant.Desktop run prepare:renderer -- <dist目录>`。未准备时明确报错，不回退到可变目录。不同 Build ID 二次启动会提示旧窗口，只有用户选择后才关闭；关闭后再次执行启动命令。`deployments\development\ProductionAssistant.exe` 仍是 WinUI 入口。
+显式设置 `PRODUCTIONASSISTANT_DIST` 时，该值仍指向原 dist 目录，但必须先准备对应快照：`npm.cmd --prefix src\ProductionAssistant.Desktop run prepare:renderer -- <dist目录>`。未准备时明确报错，不回退到可变目录。不同 Build ID 二次启动会提示旧窗口，只有用户选择后才关闭；关闭后再次执行启动命令。`deployments\development\ProductionAssistant.Sidecar.exe` 为无黑窗 `WinExe` 后端与定时任务执行入口。
 
 Sidecar 的环境、串行迁移和 StdioHost 初始化成功后才发送版本化 Ready；界面订阅主进程权威状态，启动请求有界排队、超时和结构化失败，不自动重放写操作。启动 ID、进程、Build ID、各阶段和请求耗时见 Electron 的 desktop.log，载荷和响应内容不写入新增日志。详细设计及实测入口见 [Electron 启动架构](docs/electron-startup-architecture.md)。
 
@@ -79,12 +79,12 @@ Sidecar 的环境、串行迁移和 StdioHost 初始化成功后才发送版本�
 运行环境与 Debug/Release 编译配置相互独立。程序按以下优先级识别环境：`--environment Development|Production`、`DOTNET_ENVIRONMENT`、发布目录中的 `runtime-environment.json`，均未设置时安全回退为 `Production`。因此 Release 构建也可以使用 Development 环境：
 
 ```powershell
-dotnet publish src\ProductionAssistant.App\ProductionAssistant.csproj -c Release -p:Platform=x64 -p:RuntimeEnvironment=Development --self-contained true --no-restore -o deployments\development
+dotnet publish src\ProductionAssistant.Sidecar\ProductionAssistant.Sidecar.csproj -c Release -p:Platform=x64 -r win-x64 -p:RuntimeEnvironment=Development --self-contained true --no-restore -o deployments\development
 ```
 
 Production 继续使用现有 `%LOCALAPPDATA%\ProductionAssistant`，Development 使用 `%LOCALAPPDATA%\ProductionAssistant\Development`。任务、执行记录、Notion 配置、Webhook、FineReport 凭据、日志、缓存和默认导出目录均随该根目录隔离。Development 不会复制 Production Secret，需要在 Development 界面中单独填写测试 Teable/消息配置。
 
-Scheduler 由 [appsettings.Development.json](src/ProductionAssistant.App/appsettings.Development.json) 和 [appsettings.Production.json](src/ProductionAssistant.App/appsettings.Production.json) 控制；Development 默认关闭，Production 保持开启。当前项目没有 PostgreSQL、连接字符串或 migration，当前业务通过 API 直连 Teable，本软件不直接连接 Teable 底层 PostgreSQL。
+Scheduler 由 [appsettings.Development.json](src/ProductionAssistant.Assets/appsettings.Development.json) 和 [appsettings.Production.json](src/ProductionAssistant.Assets/appsettings.Production.json) 控制；Development 默认关闭，Production 保持开启。当前项目没有 PostgreSQL、连接字符串或 migration，当前业务通过 API 直连 Teable，本软件不直接连接 Teable 底层 PostgreSQL。
 
 ## Teable API 与迁移
 
@@ -98,7 +98,7 @@ v1.8.0 的 Windows x64 稳定包见 [GitHub Release](https://github.com/Janonez/
 
 ## React 新版界面
 
-桌面外壳、左侧操作栏、“每日焊接数据模拟”、“生产消息 Teable 入库”、“日报推送”和“报表中心”直接使用同一个 React + TypeScript DOM，由单一 WebView2 承载。启动默认进入“生产消息 Teable 入库”，该入口排在导航首位；左侧分组依次为数据同步、数据文件处理和自动化。没有独立的概览首页。尚未迁移的原生模块只覆盖右侧内容区，不替换 React 操作栏；配置文件与 Windows 后台能力保持不变。
+桌面外壳、左侧操作栏及所有业务模块均使用同一个 React + TypeScript + Tailwind CSS v4 + shadcn/ui DOM，由 Electron 统一 Chromium 内核承载。启动默认进入“生产消息 Teable 入库”，该入口排在导航首位；左侧分组依次为数据同步、数据文件处理和自动化。没有独立的概览首页。
 
 每日焊接使用“录入计划 → 拆分预览 → 完成”的正式 React 页面，并与生产消息复用同一个三步进度组件。计划量和逐日量统一以吨为单位；前端通过 `weld.*` 桥接调用 Core 焊接模拟和Teable 月/日层级写入服务，写入前校验整月日期、非负整数与总量配平，已有产量必须明确确认覆盖。旧原生焊接页面已删除。
 

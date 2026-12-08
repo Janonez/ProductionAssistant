@@ -38,7 +38,8 @@ async function main(){
         rules: { automatic: false, time: '08:45', weekdays: [1, 2, 3, 4, 5, 6, 0], missingData: 'wait', retryMinutes: 10, retryUntil: '18:00' },
         dataOptions: [{ value: 'table/runtime', label: '设备 · 运行时长', sourceId: 'table', fieldId: 'runtime' },
           { value: 'table/stock', label: '设备 · 入库量', sourceId: 'table', fieldId: 'stock' }] };
-      window.chrome={webview:{addEventListener:(_,fn)=>receive=fn,postMessage:request=>{
+      window.paHost={addEventListener:(_,fn)=>receive=fn,postMessage:request=>{
+        if(request.type==='app.serviceState'||request.type==='app.ready'){queueMicrotask(()=>receive({data:{type:'service.state',data:{state:'Ready'}}}));return;}
         if(!request.id)return;
         window.operations=(window.operations||[]).concat(request.operation);
         let data=request.operation==='automation.list'?{availableTaskTypes:['daily_report','notion_fill','tencent_sheet_fill'],tasks:[{id:'fixture',taskType:'tencent_sheet_fill',taskTypeName:'腾讯文档填报',name:'生产月报填报（本地测试数据）',schedule:'手动测试',isEnabled:false,schedulingAvailable:false,status:'pending-test',connectionStatus:'腾讯文档',lastRun:'暂无运行记录'}]}:request.operation==='tencentSheet.get'?{id:'fixture',config,businessDate:'2026-08-31'}:{};
@@ -199,7 +200,7 @@ async function main(){
           const response={id:request.id,ok:true,data};
           receive({data:response});
         });
-      }}};
+      }};
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/?route=daily-report`);
     await page.getByRole('button',{name:'生产月报填报（本地测试数据）',exact:true}).waitFor();

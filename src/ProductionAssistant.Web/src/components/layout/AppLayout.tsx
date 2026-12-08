@@ -11,20 +11,16 @@ import { OperationSidebar } from './OperationSidebar'
 import { PageContainer } from './PageContainer'
 import { useTheme } from './ThemeProvider'
 import { ThemeSwitch } from './ThemeSwitch'
-export function hasNativeTitleBar(location: Pick<Location, 'protocol' | 'hostname'>) {
-  return location.protocol === 'https:' && location.hostname === 'prototype.production-assistant.local'
-}
 export function hasElectronTitleBar(location: Pick<Location, 'protocol' | 'hostname'>) {
   return location.protocol === 'pa:' && location.hostname === 'app'
 }
 export function AppLayout({ route, taskType = '', layout, navigate, openSettings, children }: { route: string; taskType?: AutomationTaskFilter | null; layout: RouteLayout; navigate: (route: string) => void; openSettings: () => void; children: ReactNode }) {
   const { resolvedTheme } = useTheme()
-  // Each host reserves its own native title-bar area; browser previews reserve none.
-  const winui = hasNativeTitleBar(window.location)
+  // Electron reserves its own native title-bar area; browser previews reserve none.
   const electron = hasElectronTitleBar(window.location)
   const module = taskType === null ? undefined : navigationModule(route, taskType)
   const title = taskType === null ? '无效任务分类' : module?.name ?? '未知页面'
-  return <SidebarProvider className={`desktop-shell pa-shell-theme h-svh min-h-0 overflow-hidden ${resolvedTheme === 'dark' ? 'dark' : ''}`} data-winui={winui} data-electron={electron}>
+  return <SidebarProvider className={`desktop-shell pa-shell-theme h-svh min-h-0 overflow-hidden ${resolvedTheme === 'dark' ? 'dark' : ''}`} data-electron={electron}>
     {electron && <div className="pa-electron-titlebar" aria-hidden="true">生产助手</div>}
     <OperationSidebar active={taskType === null ? '' : module ? navigationKey(module) : route} navigate={navigate} openSettings={openSettings} />
     <SidebarInset className="@container/content min-h-0 min-w-0 overflow-hidden">

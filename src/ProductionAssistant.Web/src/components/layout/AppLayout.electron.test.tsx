@@ -37,7 +37,7 @@ afterEach(async () => {
 })
 
 it('reserves one Electron drag strip outside all existing React controls', async () => {
-  const shell = container.querySelector('[data-electron="true"][data-winui="false"]')!
+  const shell = container.querySelector('[data-electron="true"]')!
   const titleBar = shell.querySelector('.pa-electron-titlebar')!
   expect(titleBar.parentElement).toBe(shell)
   expect(titleBar.querySelector('button, input, a')).toBeNull()

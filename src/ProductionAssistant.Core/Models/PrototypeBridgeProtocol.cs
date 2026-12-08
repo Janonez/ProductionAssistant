@@ -2,8 +2,6 @@ namespace ProductionAssistant.Models;
 
 public static class PrototypeBridgeProtocol
 {
-    private const string DocumentUrl = "https://prototype.production-assistant.local/index.html";
-
     public static readonly IReadOnlySet<string> AllowedOperations = new HashSet<string>(StringComparer.Ordinal)
     {
         "settings.open",
@@ -73,58 +71,6 @@ public static class PrototypeBridgeProtocol
 
     public static bool IsAllowed(string? operation) =>
         !string.IsNullOrWhiteSpace(operation) && AllowedOperations.Contains(operation);
-
-    public static bool IsTrustedPrototypeSource(string? source) =>
-        Uri.TryCreate(source, UriKind.Absolute, out var uri) &&
-        uri.Scheme == Uri.UriSchemeHttps &&
-        uri.IsDefaultPort &&
-        uri.Host == "prototype.production-assistant.local" &&
-        uri.AbsolutePath == "/index.html";
-
-    public static bool IsCurrentLoad(string? loadId, string expectedLoadId) =>
-        !string.IsNullOrWhiteSpace(loadId) &&
-        string.Equals(loadId, expectedLoadId, StringComparison.Ordinal);
-
-    public static string BuildDocumentUrl(string? currentSource, string loadId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(loadId);
-
-        var loadIdQuery = "loadId=" + Uri.EscapeDataString(loadId);
-        if (!IsTrustedPrototypeSource(currentSource))
-            return DocumentUrl + "?" + loadIdQuery;
-
-        var source = currentSource!;
-        var fragmentIndex = source.IndexOf('#');
-        if (fragmentIndex >= 0)
-            source = source[..fragmentIndex];
-
-        var queryIndex = source.IndexOf('?');
-        var query = queryIndex >= 0 ? source[(queryIndex + 1)..] : string.Empty;
-        var parts = new List<string>();
-        var replaced = false;
-        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var equalsIndex = part.IndexOf('=');
-            var key = equalsIndex >= 0 ? part[..equalsIndex] : part;
-            if (string.Equals(Uri.UnescapeDataString(key), "loadId", StringComparison.Ordinal))
-            {
-                if (!replaced)
-                {
-                    parts.Add(loadIdQuery);
-                    replaced = true;
-                }
-            }
-            else
-            {
-                parts.Add(part);
-            }
-        }
-
-        if (!replaced)
-            parts.Add(loadIdQuery);
-
-        return DocumentUrl + "?" + string.Join("&", parts);
-    }
 
     public static string SafeError(Exception exception)
     {

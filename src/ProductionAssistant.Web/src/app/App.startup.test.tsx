@@ -103,9 +103,9 @@ it('opens the default production message page and reports its first readiness', 
 it('[nav-switch] keeps one host readiness message across synchronous route switches', async () => {
   // Real adapter deduplicates ready by document loadId, regardless of the active route.
   const { notifyReady: sendReady } = await vi.importActual<typeof import('../bridge/index')>('../bridge/index')
-  const previousChrome = Object.getOwnPropertyDescriptor(window, 'chrome')
+  const previousPaHost = Object.getOwnPropertyDescriptor(window, 'paHost')
   const postMessage = vi.fn()
-  Object.assign(window, { chrome: { webview: { postMessage, addEventListener: () => undefined } } })
+  Object.assign(window, { paHost: { postMessage, addEventListener: () => undefined } })
   notifyReady.mockImplementation(sendReady)
   const readyMessages = () => postMessage.mock.calls.filter(([message]) => message.type === 'app.ready')
 
@@ -137,8 +137,8 @@ it('[nav-switch] keeps one host readiness message across synchronous route switc
     try { await act(async () => root.unmount()) }
     finally {
       container.remove()
-      if (previousChrome) Object.defineProperty(window, 'chrome', previousChrome)
-      else Reflect.deleteProperty(window, 'chrome')
+      if (previousPaHost) Object.defineProperty(window, 'paHost', previousPaHost)
+      else Reflect.deleteProperty(window, 'paHost')
     }
   }
 })

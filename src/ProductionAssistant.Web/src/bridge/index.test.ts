@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BridgeRequest, BridgeResponse } from './index'
 import type { DatabaseState } from '../features/database-viewer/types'
 
-describe('WebView2 bridge adapter', () => {
+describe('Electron bridge adapter', () => {
   let receive: (event: MessageEvent<BridgeResponse>) => void
   let requests: BridgeRequest[]
   let postMessage: ReturnType<typeof vi.fn>
@@ -12,19 +12,19 @@ describe('WebView2 bridge adapter', () => {
     vi.stubEnv('DEV', false)
     requests = []
     postMessage = vi.fn((request: BridgeRequest) => requests.push(request))
-    Object.assign(window, { chrome: { webview: {
+    Object.assign(window, { paHost: {
       postMessage,
       addEventListener: (_: string, handler: typeof receive) => { receive = handler }
-    } } })
+    } })
   })
 
-  afterEach(() => { vi.unstubAllEnvs(); Reflect.deleteProperty(window, 'chrome') })
+  afterEach(() => { vi.unstubAllEnvs(); Reflect.deleteProperty(window, 'paHost') })
 
   it('preserves the request payload and resolves the matching response', async () => {
     const { bridge } = await import('./index')
     const payload = { sourceId: 'fixture' }
     const pending = bridge.invoke<{ fields: string[] }>('database.getSchema', payload)
-    expect(requests[0]).toEqual({ id: expect.any(String), operation: 'database.getSchema', payload })
+    expect(requests[0]).toEqual({ id: expect.any(String), operation: 'database.getSchema', payload, timeoutMs: 30000 })
     receive({ data: { id: requests[0].id, ok: true, data: { fields: ['date'] } } } as MessageEvent<BridgeResponse>)
     await expect(pending).resolves.toEqual({ fields: ['date'] })
   })
@@ -125,7 +125,7 @@ describe('WebView2 bridge adapter', () => {
     const pending = bridge.invoke('database.inspect')
     receive({ data: { id: requests[0].id, ok: false, error: 'fixture error' } } as MessageEvent<BridgeResponse>)
     await expect(pending).rejects.toThrow('fixture error')
-    Reflect.deleteProperty(window, 'chrome')
+    Reflect.deleteProperty(window, 'paHost')
     await expect(bridge.invoke('database.inspect')).rejects.toThrow('当前页面未连接到桌面宿主')
   })
 })
@@ -134,13 +134,13 @@ describe('bridge transport selection', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.stubEnv('DEV', true)
-    Reflect.deleteProperty(window, 'chrome')
+    Reflect.deleteProperty(window, 'paHost')
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
-    Reflect.deleteProperty(window, 'chrome')
+    Reflect.deleteProperty(window, 'paHost')
   })
 
   it('keeps the original missing-host error outside DEV', async () => {
@@ -153,16 +153,16 @@ describe('bridge transport selection', () => {
     expect(mocked).not.toHaveBeenCalled()
   })
 
-  it('uses the real WebView2 host when present even in DEV', async () => {
+  it('uses the real Electron host when present even in DEV', async () => {
     let receive!: (event: MessageEvent<BridgeResponse>) => void
     const hostState: DatabaseState = { provider: 'Host fixture', usesBusinessSections: false, businessSections: [], sources: [] }
     const postMessage = vi.fn((request: BridgeRequest) => {
       queueMicrotask(() => receive({ data: { id: request.id, ok: true, data: hostState } } as MessageEvent<BridgeResponse>))
     })
-    Object.assign(window, { chrome: { webview: { postMessage, addEventListener: (_: string, handler: typeof receive) => { receive = handler } } } })
+    Object.assign(window, { paHost: { postMessage, addEventListener: (_: string, handler: typeof receive) => { receive = handler } } })
     const { bridge } = await import('./index')
     await expect(bridge.invoke('database.getState')).resolves.toEqual(hostState)
-    expect(postMessage).toHaveBeenCalledWith({ id: expect.any(String), operation: 'database.getState', payload: undefined })
+    expect(postMessage).toHaveBeenCalledWith({ id: expect.any(String), operation: 'database.getState', payload: undefined, timeoutMs: 30000 })
   })
 })
 
@@ -170,7 +170,7 @@ describe('Electron bridge adapter in DEV', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.stubEnv('DEV', true)
-    Reflect.deleteProperty(window, 'chrome')
+    Reflect.deleteProperty(window, 'paHost')
   })
 
   afterEach(() => {

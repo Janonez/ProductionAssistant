@@ -5,30 +5,22 @@ export type ServiceState = { state: 'NotStarted' | 'Starting' | 'Initializing' |
 const serviceListeners = new Set<() => void>()
 let serviceState: ServiceState = { state: 'NotStarted' }
 const browserReady: ServiceState = { state: 'Ready' }
-const electronHost = () => {
-  const desktop = window as typeof window & { chrome?: { webview?: Host }; paHost?: Host }
-  return desktop.chrome?.webview ? undefined : desktop.paHost
-}
-export const getServiceState = () => electronHost() ? serviceState : browserReady
+const host = () => (window as typeof window & { paHost?: Host }).paHost
+export const getServiceState = () => host() ? serviceState : browserReady
 export const subscribeServiceState = (listener: () => void) => { serviceListeners.add(listener); return () => { serviceListeners.delete(listener) } }
-export const requestServiceState = () => electronHost()?.postMessage({ type: 'app.serviceState' })
-export const restartApplication = () => electronHost()?.postMessage({ type: 'app.restart' })
+export const requestServiceState = () => host()?.postMessage({ type: 'app.serviceState' })
+export const restartApplication = () => host()?.postMessage({ type: 'app.restart' })
 
 type Pending = { resolve: (value: unknown) => void; reject: (reason: Error) => void; timer: number; progress?: (value: unknown) => void }
 type Host = { postMessage(value: unknown): void; addEventListener(name: string, handler: (event: { data: unknown }) => void): void }
 
 const pending = new Map<string, Pending>()
 let nextId = 0
-const host = () => {
-  const desktop = window as typeof window & { chrome?: { webview?: Host }; paHost?: Host }
-  return desktop.chrome?.webview ?? desktop.paHost
-}
 export const hasHost = () => Boolean(host())
 
-// Electron shell preference only; never send this message to WinUI or the Sidecar.
+// Electron shell preference only; never send this message to the Sidecar.
 export function notifyTheme(theme: 'light' | 'dark' | 'system') {
-  const desktop = window as typeof window & { chrome?: { webview?: Host }; paHost?: Host }
-  if (!desktop.chrome?.webview) desktop.paHost?.postMessage({ type: 'app.theme', theme })
+  host()?.postMessage({ type: 'app.theme', theme })
 }
 
 export function receive(response: BridgeResponse) {
@@ -69,7 +61,7 @@ export function invoke<T>(operation: string, payload?: unknown, timeoutMs = 3000
       reject(new Error('操作超时，执行结果尚未确认，请先核对状态。'))
     }, timeoutMs)
     pending.set(id, { resolve: value => resolve(value as T), reject, timer, progress: onProgress })
-    desktop.postMessage({ id, operation, payload, ...(electronHost() ? { timeoutMs } : {}) } satisfies BridgeRequest)
+    desktop.postMessage({ id, operation, payload, timeoutMs } satisfies BridgeRequest)
   })
 }
 

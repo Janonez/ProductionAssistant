@@ -287,11 +287,11 @@ describe('App host navigation contracts', () => {
     const invoke = vi.fn().mockImplementation(defaultOperationResult)
     const notifyReady = vi.fn()
     vi.resetModules()
-    // 改为经真实适配层转发，去重属于适配层，不依赖 webview 传输内部实现。
+    // 改为经真实适配层转发，去重属于适配层，不依赖传输内部实现。
     const { notifyReady: sendReady } = await vi.importActual<typeof import('../bridge/index')>('../bridge/index')
-    const previousChrome = Object.getOwnPropertyDescriptor(window, 'chrome')
+    const previousPaHost = Object.getOwnPropertyDescriptor(window, 'paHost')
     const postMessage = vi.fn()
-    Object.assign(window, { chrome: { webview: { postMessage, addEventListener: () => undefined } } })
+    Object.assign(window, { paHost: { postMessage, addEventListener: () => undefined } })
     vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
     notifyReady.mockImplementation(sendReady)
     const readyMessages = () => postMessage.mock.calls.filter(([message]) => message.type === 'app.ready')
@@ -325,8 +325,8 @@ describe('App host navigation contracts', () => {
     } finally {
       await act(async () => root.unmount())
       container.remove()
-      if (previousChrome) Object.defineProperty(window, 'chrome', previousChrome)
-      else Reflect.deleteProperty(window, 'chrome')
+      if (previousPaHost) Object.defineProperty(window, 'paHost', previousPaHost)
+      else Reflect.deleteProperty(window, 'paHost')
     }
   })
 
@@ -541,13 +541,13 @@ describe('legacy navigation prefix host contract', () => {
     ['legacy to plain', 'navigation:plan-pdf', 'production-message', 'production-message', '生产消息', 'plan-pdf', 'production-message'],
   ] as const)('[nav-switch][legacy-prefix:display] updates on popstate from %s with one ready per token', async (_direction, firstRoute, nextRoute, displayRoute, label, firstReadyRoute, nextReadyRoute) => {
     const loadId = 'first'
-    const previousChrome = Object.getOwnPropertyDescriptor(window, 'chrome')
+    const previousPaHost = Object.getOwnPropertyDescriptor(window, 'paHost')
     const postMessage = vi.fn()
-    Object.assign(window, { chrome: { webview: { postMessage, addEventListener: () => undefined } } })
+    Object.assign(window, { paHost: { postMessage, addEventListener: () => undefined } })
 
     try {
       const { container, notifyReady } = await mountAppAt(`?route=${encodeURIComponent(firstRoute)}&loadId=${encodeURIComponent(loadId)}`)
-      // 改为经真实适配层转发，去重属于适配层，不依赖 webview 传输内部实现。
+      // 改为经真实适配层转发，去重属于适配层，不依赖传输内部实现。
       const { notifyReady: sendReady } = await vi.importActual<typeof import('../bridge/index')>('../bridge/index')
       // Forward the captured initial ready and later updates through the real token deduplication.
       for (const [route, token] of notifyReady.mock.calls) sendReady(route, token)
@@ -566,8 +566,8 @@ describe('legacy navigation prefix host contract', () => {
       expect(notifyReady.mock.calls).toEqual([[firstReadyRoute, loadId], [nextReadyRoute, loadId]])
       expect(postMessage.mock.calls).toEqual([[expect.objectContaining({ type: 'app.ready', route: firstReadyRoute, loadId })]])
     } finally {
-      if (previousChrome) Object.defineProperty(window, 'chrome', previousChrome)
-      else Reflect.deleteProperty(window, 'chrome')
+      if (previousPaHost) Object.defineProperty(window, 'paHost', previousPaHost)
+      else Reflect.deleteProperty(window, 'paHost')
     }
   })
 })
