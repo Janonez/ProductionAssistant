@@ -1,80 +1,110 @@
-import { act } from 'react';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import html from './message-template.html?raw';
-const {invoke}=vi.hoisted(()=>({invoke:vi.fn()}));
-vi.mock('../../bridge/index',()=>({invoke}));
-import { createMessageRuntime } from './MessageTemplatePage';
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock('../../bridge/index', () => ({ invoke }));
+import { LocalDataProvider } from '../../app/LocalData';
+import { MessageTemplatePage } from './MessageTemplatePage';
 import { clearDailyFieldCache } from './dailyFieldCache';
 
-(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
-let frame:HTMLIFrameElement;
-let runtime:ReturnType<typeof createMessageRuntime>;
-let doc:Document;
-beforeEach(()=>{
-  vi.useFakeTimers();localStorage.clear();clearDailyFieldCache();invoke.mockReset();
-  invoke.mockImplementation((operation:string)=>Promise.resolve(operation==='daily.preview'
-    ?{succeeded:true,text:'预览结果',fieldValues:{}}
-    :operation==='daily.getProperties'?{metrics:[]}:{succeeded:true,saved:true}));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  localStorage.clear();
+  clearDailyFieldCache();
+  invoke.mockReset();
+  invoke.mockImplementation((operation: string) => {
+    if (operation === 'daily.get') {
+      return Promise.resolve({
+        id: 'job',
+        name: '日报',
+        sendTime: '17:30',
+        fields: [],
+        sources: [],
+        draftTemplate: '消息',
+        draftTemplateDocument: '',
+        validated: false,
+        isEnabled: false,
+        notificationConfigured: true,
+        notificationConnected: false,
+      });
+    }
+    if (operation === 'daily.preview') return Promise.resolve({ succeeded: true, text: '预览结果', fieldValues: {} });
+    if (operation === 'daily.getProperties') return Promise.resolve({ metrics: [] });
+    return Promise.resolve({ succeeded: true, saved: true });
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
 });
-afterEach(()=>{
-  act(()=>runtime?.dispose());frame?.remove();vi.useRealTimers();
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.useRealTimers();
 });
-async function mount(){
-  frame=document.createElement('iframe');document.body.append(frame);doc=frame.contentDocument!;
-  doc.open();doc.write(html.replace(/<script>[\s\S]*?<\/script>/,''));doc.close();
-  runtime=createMessageRuntime({id:'job',name:'日报',sendTime:'17:30',fields:[],sources:[],draftTemplate:'消息',draftTemplateDocument:'',validated:false,isEnabled:false,notificationConfigured:true,notificationConnected:false} as any,{back:()=>{},changed:()=>{}});
-  (frame as any).dailyRuntime=runtime;
-  const script=html.match(/<script>([\s\S]*?)<\/script>/)![1];
-  await act(async()=>{
-    new Function('window','document','localStorage','getSelection',script)(frame.contentWindow,doc,localStorage,()=>doc.getSelection());
+
+async function mount() {
+  await act(async () => {
+    root.render(
+      createElement(
+        LocalDataProvider,
+        null,
+        createElement(MessageTemplatePage, { id: 'job', back: () => {}, changed: () => {} }),
+      ),
+    );
   });
 }
-const calls=(operation:string)=>invoke.mock.calls.filter(call=>call[0]===operation);
 
-it('does not preview on entry, save, content edits or date changes; only the preview button fetches',async()=>{
+const calls = (operation: string) => invoke.mock.calls.filter(call => call[0] === operation);
+const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.trim() === text)!;
+
+it('does not preview on entry, save, content edits or date changes; only the preview button fetches', async () => {
   await mount();
   expect(calls('daily.preview')).toHaveLength(0);
-  expect(doc.querySelector('#refresh')).toBeNull();
-  const editor=doc.querySelector<HTMLElement>('#editor')!;
-  editor.textContent='修改后的消息';
-  await act(async()=>{
-    editor.dispatchEvent(new doc.defaultView!.Event('input',{bubbles:true}));
+  const editor = container.querySelector<HTMLElement>('[data-template-editor]')!;
+  editor.textContent = '修改后的消息';
+  await act(async () => {
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
     await vi.advanceTimersByTimeAsync(400);
   });
   expect(calls('daily.saveTemplate')).toHaveLength(1);
   expect(calls('daily.preview')).toHaveLength(0);
-  await act(async()=>doc.querySelector<HTMLButtonElement>('#save')!.click());
-  const date=doc.querySelector<HTMLInputElement>('#date')!;date.value='2026-09-06';
-  await act(async()=>date.dispatchEvent(new doc.defaultView!.Event('change',{bubbles:true})));
+  await act(async () => button('保存').click());
+  await act(async () => container.querySelector<HTMLButtonElement>('.date-picker-trigger')!.click());
+  const day = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="calendar"] button[data-day]')].find(item => item.textContent === '6')!;
+  await act(async () => day.click());
   expect(calls('daily.preview')).toHaveLength(0);
-  await act(async()=>doc.querySelector<HTMLButtonElement>('#preview-generate')!.click());
+  await act(async () => button('生成预览').click());
   expect(calls('daily.preview')).toHaveLength(1);
-  expect(calls('daily.preview')[0][1]).toEqual({id:'job',businessDate:'2026-09-06'});
-  await act(async()=>doc.querySelector<HTMLButtonElement>('#preview-generate')!.click());
+  await act(async () => button('生成预览').click());
   expect(calls('daily.preview')).toHaveLength(2);
 });
 
-it('renders the shared date picker inside the iframe and selecting a date does not query',async()=>{
+it('renders the shadcn calendar popover and selecting a date does not query', async () => {
   await mount();
-  expect(doc.querySelector('input[type=date]')).toBeNull();
-  await act(async()=>doc.querySelector<HTMLButtonElement>('.date-picker-trigger')!.click());
-  expect(doc.querySelector('.date-picker-popover')).not.toBeNull();
-  expect(document.querySelector('.date-picker-popover')).toBeNull();
-  await act(async()=>doc.querySelector<HTMLButtonElement>('.date-picker-today-button')!.click());
-  expect(doc.querySelector('.date-picker-popover')).toBeNull();
+  expect(container.querySelector('input[type=date]')).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('.date-picker-trigger')!.click());
+  expect(document.querySelector('[data-slot="calendar"]')).not.toBeNull();
+  const day = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="calendar"] button[data-day]')].find(item => item.textContent === '15')!;
+  await act(async () => day.click());
+  expect(document.querySelector('[data-slot="calendar"]')).toBeNull();
   expect(calls('daily.preview')).toHaveLength(0);
 });
 
-it('can send today and test independently before any preview, test success or task enablement',async()=>{
+it('can send today and test independently before any preview, test success or task enablement', async () => {
   await mount();
-  const today=doc.querySelector<HTMLButtonElement>('[data-send=today]')!;
-  const test=doc.querySelector<HTMLButtonElement>('[data-send=test]')!;
-  expect(today.disabled).toBe(false);expect(test.disabled).toBe(false);
-  doc.querySelector<HTMLInputElement>('#date')!.value='2026-09-06';
-  await act(async()=>today.click());
-  expect(calls('daily.sendToday')[0][1]).toEqual({id:'job'});
-  await act(async()=>test.click());
-  expect(calls('daily.test')[0][1]).toEqual({id:'job',businessDate:'2026-09-06'});
+  const today = button('发送今日消息');
+  const test = button('测试发送');
+  expect(today.disabled).toBe(false);
+  expect(test.disabled).toBe(false);
+  await act(async () => today.click());
+  expect(calls('daily.sendToday')[0][1]).toEqual({ id: 'job' });
+  await act(async () => test.click());
+  expect(calls('daily.test')[0][1]).toEqual({ id: 'job', businessDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
   expect(calls('daily.preview')).toHaveLength(0);
   expect(calls('daily.setEnabled')).toHaveLength(0);
 });

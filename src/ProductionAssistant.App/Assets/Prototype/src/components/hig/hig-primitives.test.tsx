@@ -7,12 +7,9 @@ describe('Pure Apple HIG token and legacy orange cleanup contract', () => {
       readFileSync: (path: URL, encoding: 'utf8') => string
     }
     const expectedFiles = [
-      '../../styles.css',
       '../../operation-sidebar.css',
-      '../../polish.css',
-      '../../calendar.css',
-      '../../daily-report.css',
-      '../../notion-fill.css',
+      '../../field-pill.css',
+      '../../typography.css',
       '../../styles/shadcn-theme.css',
       '../../styles/shadcn-shell.css',
       '../../styles/hig-tokens.css',
@@ -27,11 +24,6 @@ describe('Pure Apple HIG token and legacy orange cleanup contract', () => {
       expect(content, `${file} should load as raw CSS`).toBeTruthy()
       expect(content, `${file} still contains a legacy orange hex literal`).not.toMatch(legacyOrangeRe)
     }
-
-    const stylesCss = cssSources['../../styles.css']
-    const rootBlock = stylesCss.match(/:root\s*\{([^}]*)\}/)?.[1] ?? ''
-    expect(rootBlock).not.toMatch(/--primary\s*:/)
-    expect(rootBlock).not.toMatch(/--border\s*:/)
 
     const higTokens = cssSources['../../styles/hig-tokens.css']
     expect(higTokens).toContain('--hig-bg-canvas: #F4F5F8;')

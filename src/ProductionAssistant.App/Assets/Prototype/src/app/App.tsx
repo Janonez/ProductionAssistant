@@ -55,7 +55,7 @@ export function App() {
         key={page.key}
         hidden={!active}
         style={active ? undefined : { display: 'none' }}
-        className={layout === 'legacy' ? 'pa-legacy-content app-shell' : 'min-w-0'}
+        className="min-w-0"
         data-shadcn-surface={layout === 'framed' ? '' : undefined}
         data-page-route={active ? page.route : undefined}
       >

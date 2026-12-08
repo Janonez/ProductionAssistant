@@ -1,6 +1,6 @@
 # ProductionAssistant（Metis）前端纯 Apple HIG 统一重构与 WinUI 剔除蓝图
 
-> **当前状态**：**重构中（Phase 1 基线已锁定）**  
+> **当前状态**：**Phase 2 已全部完成（P0 → P3.2 全站前端统一收官，待切入 Phase 3 WinUI / WebView2 剔除）**  
 > **路线决策**：经 Electron 真机决策，**彻底放弃 Liquid Glass（液态玻璃、SVG 折射滤镜、`backdrop-filter` 透镜、`liquid-glass-react`）特效**，转向 **「纯正 Apple HIG（表面明度分层 + 苹果系统蓝 + 弱发丝线边框 + 原装 shadcn/ui）+ 统一全站未重构前端模块 + 最终彻底剔除 WinUI / WebView2 残留」**。  
 > **核心技术栈**：Electron（`pa://app` 统一 Chromium 渲染内核）+ React 19 + Tailwind CSS v4 + shadcn/ui + `.NET 8 Sidecar`
 
@@ -22,7 +22,7 @@
 | 阶段 | 主题 | 核心目标 | 门禁 |
 | --- | --- | --- | --- |
 | **Phase 1（已完成）** | 去玻璃、锁基线、双盘点 | 卸载 `liquid-glass-react`，清除全部液态玻璃源码/CSS/令牌，锁死纯 HIG 基线，输出全仓两份盘点清单 | `verify.ps1 -SkipRestore` 全绿 |
-| **Phase 2（P0 → P3）** | 前端全站模块统一重构 | 按优先级消除“盒子套盒子”、重边框、硬编码色值与非 shadcn 控件；逐步消除 `.pa-legacy-content` 浅色隔离壳与遗留 CSS | 分批单页编码，浅/深色真机冒烟 + `verify.ps1` 全绿 |
+| **Phase 2（P0 → P3，已完成）** | 前端全站模块统一重构 | 按优先级消除“盒子套盒子”、重边框、硬编码色值与非 shadcn 控件；逐步消除 `.pa-legacy-content` 浅色隔离壳与遗留 CSS | 分批单页编码，浅/深色真机冒烟 + `verify.ps1` 全绿 |
 | **Phase 3（W1 → W5）** | WinUI / WebView2 彻底剔除 | 解耦前端与资产目录、补齐 Sidecar 白名单与打包脚本、切出纯 Electron 发布产物，最终安全删除 `src/ProductionAssistant.App/` 与 WebView2 残留 | 纯 Electron `Development` / `Production` 与 CI 全链路验收通过 |
 
 **Phase 2 通用设计红线**（同步遵守 [前端设计与组件复用规范](file:///d:/zhang/工作/ChatGPT/ProductionAssistant/docs/frontend-ui-standards.md)）：

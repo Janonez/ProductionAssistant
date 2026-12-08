@@ -1,9 +1,4 @@
 /* satnaing/shadcn-admin @ e16c87f; Copyright (c) 2024 Sat Naing; MIT. */
-.pa-shell-theme .pa-legacy-content [data-shadcn-surface] {
-  /* The legacy page overrides these tokens before they reach the control. */
-  --primary: var(--shadcn-primary);
-  --border: var(--shadcn-border);
-}
 
 @theme inline {
   --font-inter: 'Inter Variable', 'Noto Sans SC Variable', sans-serif;

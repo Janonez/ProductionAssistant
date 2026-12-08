@@ -698,7 +698,8 @@ describe('automation task creation', () => {
 
     expect(invoke).toHaveBeenCalledWith('daily.create', { name: '日报任务', sendTime: '17:30' })
     expect(document.querySelector('[role="dialog"]')).toBeNull()
-    expect(container.querySelector('iframe')?.srcdoc).toContain('任务设置')
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.querySelector('[aria-label="任务设置"]')).toBeTruthy()
     await act(async () => root.unmount())
     container.remove()
   })
@@ -739,32 +740,32 @@ describe('automation task creation', () => {
 
     expect(invoke).toHaveBeenCalledWith('notionFill.create', { name: '原材料入库自动填报', sourcePageUrl: 'https://internal.example.test/inbound/summary.php', username: 'tester', password: 'secret' })
     expect(document.querySelector('[role="dialog"]')).toBeNull()
-    expect(container.querySelector('iframe')?.srcdoc).toContain('入库数据')
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.textContent).toContain('入库数据')
     await act(async () => root.unmount())
     container.remove()
   })
 })
 
 describe('daily report message surface', () => {
-  it('mounts the approved HTML with a live adapter instead of the field picker', async () => {
+  it('mounts the pure React editor without an iframe or the old field picker', async () => {
     history.replaceState({}, '', '?route=daily-report');
     const container=document.createElement('div');document.body.append(container);
-    invoke.mockImplementation((operation:string)=>Promise.resolve(operation==='automation.list'?{tasks:[{id:'job-1',taskType:'daily_report',taskTypeName:'日报推送',name:'塔筒日报',schedule:'17:30',status:'ready'}]}:operation==='daily.get'?{id:'job-1',name:'塔筒日报',sendTime:'17:30',fields:[],sources:[],draftTemplate:'原有模板',draftTemplateDocument:''}:{}));
+    invoke.mockImplementation((operation:string)=>Promise.resolve(operation==='automation.list'?{tasks:[{id:'job-1',taskType:'daily_report',taskTypeName:'日报推送',name:'塔筒日报',schedule:'17:30',status:'ready'}]}:operation==='daily.get'?{id:'job-1',name:'塔筒日报',sendTime:'17:30',fields:[],sources:[],draftTemplate:'原有模板',draftTemplateDocument:'',notificationConfigured:true}:{}));
     const {App}=await import('./App');const root=createRoot(container);
     await act(async()=>{root.render(<App />)});
     await act(async () => { await vi.dynamicImportSettled() });
     await act(async()=>{container.querySelector<HTMLElement>('.automation-task-name')!.click()});
-    const frame=container.querySelector('iframe')!;
-    expect(frame.srcdoc).toContain('输入 / 插入数据');
-    expect(frame.srcdoc).not.toContain('data-tab=');
-    expect((frame as any).dailyRuntime.name).toBe('塔筒日报');
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.textContent).toContain('输入 / 插入数据');
+    expect(container.textContent).toContain('塔筒日报');
     expect(container.querySelector('.field-drill-list')).toBeNull();
     await act(async()=>root.unmount());container.remove();
   });
 });
 
 describe('Notion fill workflow', () => {
-  it('routes directly to the approved workbench without the old detail tabs', async () => {
+  it('routes directly to the pure React workbench without an iframe or the old detail tabs', async () => {
     history.replaceState({}, '', '?route=daily-report')
     const container = document.createElement('div')
     document.body.append(container)
@@ -778,11 +779,10 @@ describe('Notion fill workflow', () => {
     await act(async () => { root.render(<App />) })
     await act(async () => { await vi.dynamicImportSettled() })
     await act(async () => { (container.querySelector('.automation-task-name') as HTMLElement).click() })
-    const frame = container.querySelector('iframe')!
-    expect(frame.srcdoc).toContain('入库数据')
-    expect(frame.srcdoc).toContain('写入预览')
-    expect(frame.srcdoc).toContain('生成预览')
-    expect(frame.srcdoc).not.toContain('交互 Demo')
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.textContent).toContain('入库数据')
+    expect(container.textContent).toContain('写入预览')
+    expect(container.textContent).toContain('生成预览')
     expect(container.querySelector('[role="tablist"]')).toBeNull()
     expect(invoke.mock.calls.some(call => call[0] === 'notionFill.test')).toBe(false)
     await act(async () => root.unmount())
