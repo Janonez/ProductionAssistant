@@ -753,7 +753,7 @@ describe('daily report message surface', () => {
     const {App}=await import('./App');const root=createRoot(container);
     await act(async()=>{root.render(<App />)});
     await act(async () => { await vi.dynamicImportSettled() });
-    await act(async()=>{container.querySelector<HTMLElement>('.daily-job-card')!.click()});
+    await act(async()=>{container.querySelector<HTMLElement>('.automation-task-name')!.click()});
     const frame=container.querySelector('iframe')!;
     expect(frame.srcdoc).toContain('输入 / 插入数据');
     expect(frame.srcdoc).not.toContain('data-tab=');
@@ -777,7 +777,7 @@ describe('Notion fill workflow', () => {
     const root = createRoot(container)
     await act(async () => { root.render(<App />) })
     await act(async () => { await vi.dynamicImportSettled() })
-    await act(async () => { (container.querySelector('.daily-job-card') as HTMLElement).click() })
+    await act(async () => { (container.querySelector('.automation-task-name') as HTMLElement).click() })
     const frame = container.querySelector('iframe')!
     expect(frame.srcdoc).toContain('入库数据')
     expect(frame.srcdoc).toContain('写入预览')

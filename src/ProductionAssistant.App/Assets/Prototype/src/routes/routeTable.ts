@@ -22,6 +22,7 @@ const ROUTE_LAYOUTS: Partial<Record<RouteKey, RouteLayout>> = {
   [ROUTES.planPdf]: 'shell',
   [ROUTES.productionMeeting]: 'shell',
   [ROUTES.reportCenter]: 'shell',
+  [ROUTES.dailyReport]: 'shell',
 }
 const TASK_LAYOUTS: Partial<Record<Exclude<AutomationTaskFilter, ''>, RouteLayout>> = {
   tencent_sheet_fill: 'framed',

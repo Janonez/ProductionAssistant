@@ -15,10 +15,14 @@ describe('route table compatibility', () => {
   it('resolves shell, framed and legacy layout by route and task type', () => {
     expect(resolveRouteLayout(ROUTES.productionMessage)).toBe('shell')
     expect(resolveRouteLayout(ROUTES.dailyWeld)).toBe('shell')
+    expect(resolveRouteLayout(ROUTES.planPdf)).toBe('shell')
+    expect(resolveRouteLayout(ROUTES.productionMeeting)).toBe('shell')
+    expect(resolveRouteLayout(ROUTES.reportCenter)).toBe('shell')
     expect(resolveRouteLayout(ROUTES.dailyReport, 'tencent_sheet_fill')).toBe('framed')
-    for (const taskType of ['', 'daily_report', 'notion_fill', null] as const) {
-      expect(resolveRouteLayout(ROUTES.dailyReport, taskType)).toBe('legacy')
+    for (const taskType of ['', 'daily_report', 'notion_fill'] as const) {
+      expect(resolveRouteLayout(ROUTES.dailyReport, taskType)).toBe('shell')
     }
+    expect(resolveRouteLayout(ROUTES.dailyReport, null)).toBe('legacy')
     expect(resolveRouteLayout(ROUTES.databaseViewer, 'tencent_sheet_fill')).toBe('shell')
     expect(resolveRouteLayout(ROUTES.databaseViewer)).toBe('shell')
     expect(resolveRouteLayout('navigation:planned')).toBe('legacy')

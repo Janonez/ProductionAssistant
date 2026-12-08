@@ -107,28 +107,33 @@ it('switches categories through the real sidebar and restores the URL-selected c
   expect([...container.querySelectorAll('.sidebar-nav button')].map(button => button.textContent)).not.toEqual(expect.arrayContaining(['工作台', '项目台账', '项目计划', '风险管控', '内网同步']))
 }, 15000)
 
-it('shows a category-specific empty state and creates a Tencent task through its existing form and operation', async () => {
-  tasks = tasks.filter(task => task.taskType !== 'tencent_sheet_fill')
-  await act(async () => root.render(<AutomationPage taskType="tencent_sheet_fill" />))
-  expect(container.textContent).toContain('暂无集团填报任务')
+it('shows a category-specific empty state and creates a daily report task through its wizard', async () => {
+  tasks = tasks.filter(task => task.taskType !== 'daily_report')
+  invoke.mockImplementation(async (operation: string) => {
+    if (operation === 'automation.list') return { tasks: structuredClone(tasks), availableTaskTypes: ['daily_report', 'notion_fill'] }
+    if (operation === 'daily.create') {
+      tasks.push(summary('daily_report', 'created-daily', '新建日报任务'))
+      return { id: 'created-daily' }
+    }
+    if (operation === 'daily.get') return { id: 'created-daily', name: '新建日报任务', sendTime: '17:30', isEnabled: false, validated: false, draftTemplate: '', draftTemplateDocument: '', notificationConfigured: true, notificationConnected: true, notificationStatus: '全局通知正常', businessSections: [], sources: [], fields: [], runs: [] }
+    return {}
+  })
+  await act(async () => root.render(<AutomationPage taskType="daily_report" />))
+  expect(container.textContent).toContain('暂无生产日报任务')
   expect(names()).toEqual([])
   await act(async () => button('新建任务').click())
   expect(document.querySelector('.automation-create-types')).toBeNull()
-  expect(document.body.textContent).not.toContain('93 系统连接')
-  await input('input[type=url]', 'https://docs.qq.com/sheet/fixture')
-  await act(async () => button('创建并配置').click())
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.create', { documentUrl: 'https://docs.qq.com/sheet/fixture' })
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.get', { id: 'created' })
-  expect(container.querySelector('[role=tablist]')?.textContent).toContain('网页控件')
-  expect(container.querySelector('[role=tablist]')?.textContent).toContain('执行规则')
+  await act(async () => button('下一步').click())
+  await act(async () => button('创建任务').click())
+  expect(invoke).toHaveBeenCalledWith('daily.create', { name: '日报任务', sendTime: '17:30' })
 })
 
 it('keeps enable and disable addressed to the selected task type and prevents repeated actions while busy', async () => {
   await act(async () => root.render(<AutomationPage taskType="daily_report" />))
-  const toggle = () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!
+  const toggle = () => container.querySelector<HTMLButtonElement>('[role="switch"]')!
   await act(async () => toggle().click())
   expect(invoke).toHaveBeenCalledWith('automation.setEnabled', { taskType: 'daily_report', id: 'daily', enabled: true }, 60000)
-  expect(toggle().checked).toBe(true)
+  expect(toggle().getAttribute('aria-checked')).toBe('true')
   let finish!: (value: unknown) => void
   invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   await act(async () => toggle().click())
@@ -139,7 +144,7 @@ it('keeps enable and disable addressed to the selected task type and prevents re
   tasks[0].isEnabled = false
   await act(async () => finish({ enabled: false }))
   expect(invoke).toHaveBeenCalledWith('automation.setEnabled', { taskType: 'daily_report', id: 'daily', enabled: false }, 60000)
-  expect(toggle().checked).toBe(false)
+  expect(toggle().getAttribute('aria-checked')).toBe('false')
 })
 
 it.each(['unknown', 'DAILY_REPORT', ' daily_report '])('rejects an invalid URL category %s without querying or displaying other tasks', async value => {

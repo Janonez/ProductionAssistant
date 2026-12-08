@@ -77,7 +77,7 @@ describe('transplanted shadcn application shell', () => {
       expect(breadcrumbItems()).toEqual([module.category, module.name])
       const content = container.querySelector('[data-page-route]')!
       expect(content.getAttribute('data-page-route')).toBe(module.route)
-      const isShell = module.route === 'production-message' || module.route === 'daily-weld' || module.route === 'database-viewer' || module.route === 'plan-pdf' || module.route === 'production-meeting' || module.route === 'report-center'
+      const isShell = module.route === 'production-message' || module.route === 'daily-weld' || module.route === 'database-viewer' || module.route === 'plan-pdf' || module.route === 'production-meeting' || module.route === 'report-center' || (module.route === 'daily-report' && module.taskType !== 'tencent_sheet_fill')
       expect(content.parentElement?.classList.contains('p-0')).toBe(isShell)
       if (module.taskType === 'tencent_sheet_fill') {
         expect(content.parentElement?.classList.contains('px-4')).toBe(true)
@@ -226,11 +226,10 @@ describe('transplanted shadcn application shell', () => {
     expect(navButton('集团填报').getAttribute('aria-current')).toBe('page')
     expect(notifyReady).toHaveBeenLastCalledWith('daily-report', 'group-document')
     await act(async () => { navButton('任务清单').click(); await vi.dynamicImportSettled() })
-    const legacy = container.querySelector('.pa-legacy-content')!
-    expect(legacy).not.toBeNull()
-    expect(legacy.getAttribute('data-page-route')).toBe('daily-report')
-    expect(legacy.hasAttribute('data-shadcn-surface')).toBe(false)
-    expect(legacy.querySelector('[data-business-page="daily-report"]')).not.toBeNull()
+    const taskList = container.querySelector('[data-page-route="daily-report"]:not([hidden])')!
+    expect(taskList).not.toBeNull()
+    expect(taskList.classList.contains('pa-legacy-content')).toBe(false)
+    expect(taskList.querySelector('[data-business-page="daily-report"]')).not.toBeNull()
     expect(container.querySelector('[data-page-route] [aria-label="集团填报工作台"]')).toBeNull()
     expect(content.hasAttribute('hidden')).toBe(true)
     expect(new URLSearchParams(location.search).get('taskType')).toBeNull()

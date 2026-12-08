@@ -4,7 +4,6 @@ import { MessageTemplatePage } from "./MessageTemplatePage";
 import { NotionFillPage } from "./notion-fill/NotionFillPage";
 import { DailyReportCreateWizard } from "./DailyReportCreateWizard";
 import { NotionFillCreateWizard } from "./notion-fill/NotionFillCreateWizard";
-import { TencentSheetCreate, TencentSheetPage } from "./tencent-sheet/TencentSheetPage";
 import type { DailyRun, NotionFillRun } from "../../lib/types";
 
 export type AutomationTaskEditorProps = {
@@ -45,18 +44,6 @@ export type AutomationTaskTypeDefinition = {
 };
 
 export const automationTaskTypes: AutomationTaskTypeDefinition[] = [
-  {
-    taskType: "tencent_sheet_fill",
-    name: "腾讯文档填报",
-    includeBasics: false,
-    description: "录制文档控件与业务位置，按执行规则从 Teable 取数填报。",
-    renderCreate: props => <TencentSheetCreate {...props} />,
-    taskTabs: [{ id: "configuration", label: "配置与填报" }],
-    resolveSection: () => "configuration",
-    issueTitle: () => "请完成文档连接与位置检查",
-    renderEditor: props => <TencentSheetPage key={props.id} id={props.id} changed={props.changed} />,
-    loadRuns: id => invoke<{ runs: { id: string; time: string; source: string; status: string; businessDate: string; message?: string; error?: string }[] }>("tencentSheet.runs", { id }).then(({ runs }) => runs.map(run => ({ ...run, source: run.source === "background-test" ? "后台自动测试" : run.source === "automatic" ? "定时填报" : "前台测试", title: run.businessDate, details: run.message ? [run.message] : [] }))),
-  },
   {
     taskType: "daily_report",
     name: "日报推送",

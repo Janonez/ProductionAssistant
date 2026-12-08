@@ -6,7 +6,37 @@ import { Item, ItemMedia, ItemContent, ItemTitle, ItemActions } from '../../comp
 import { Spinner } from '../../components/ui/spinner'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../../components/ui/tooltip'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '../../components/ui/dropdown-menu'
-import type { TencentSessionStatus } from '../daily-report/tencent-sheet/TencentSessionPanel'
+
+export type TencentSessionStatus = {
+  state: 'closed' | 'login-required' | 'authenticated' | 'access-denied' | 'loading' | 'unverified' | 'unavailable' | 'profile-busy'
+  browserOpen: boolean
+  authentication: 'unknown' | 'required' | 'authenticated'
+  documentAccess: 'unknown' | 'allowed' | 'denied'
+  editPermission: 'unknown' | 'read-only' | 'editable'
+  verifiedAt: string | null
+  message: string
+  code?: string | null
+  recoveryHint?: string | null
+  sessionGeneration?: number
+  sessionScope?: string | null
+  targetDocumentUrl?: string | null
+  configRevision?: number | null
+  authenticationSource?: 'server' | null
+  authenticationObservedAt?: string | null
+  authenticationReason?: string | null
+  authenticationStale?: boolean
+  authenticationPreviouslyConfirmed?: boolean
+  documentIdentity?: string | null
+  documentType?: string
+  documentName?: string | null
+  documentCheckedAt?: string | null
+  interaction?: 'none' | 'qr' | 'manual'
+  loginState?: 'starting-browser' | 'getting-qr' | 'consent' | 'waiting' | 'scanned' | 'confirming' | 'expired' | 'rejected' | 'authenticated' | 'failed' | 'timeout' | 'cancelled'
+  loginOperationId?: string | null
+  loginWaitUntil?: string | null
+  qrImage?: string | null
+  pageGeneration?: number
+}
 
 // Account, document permission and target eligibility remain separate facts.
 export type DocumentSessionEvidence = Omit<TencentSessionStatus, 'editPermission'> & {
