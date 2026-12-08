@@ -97,7 +97,7 @@ export function TableDateRangePicker({
           )}
         >
           <CalendarIcon className="size-4 text-muted-foreground" />
-          <span>{formatTriggerLabel(value)}</span>
+          <span className="tabular-nums">{formatTriggerLabel(value)}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">

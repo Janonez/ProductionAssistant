@@ -256,10 +256,16 @@ describe('settings Dialog behavior and data contracts', () => {
     await click('发送测试')
     expect(invoke).toHaveBeenLastCalledWith('settings.testNotification', { enabled: true, channelName: '测试群', webhook: '', secret: '' }, 60000)
   })
-  it('saves notification rule identities, levels and changed enablement', async () => {
+  it('saves notification rule identities, levels and changed enablement using shadcn Switch', async () => {
     await open()
     await click('通知')
-    await act(async () => modal().querySelector<HTMLButtonElement>('[aria-label="通知规则：任务失败"]')!.click())
+    expect(modal().querySelector('.settings-switch')).toBeNull()
+    const masterSwitch = modal().querySelector<HTMLButtonElement>('[data-slot="switch"][aria-label="启用通知"]')!
+    const ruleSwitch = modal().querySelector<HTMLButtonElement>('[data-slot="switch"][aria-label="通知规则：任务失败"]')!
+    expect(masterSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(ruleSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(async () => ruleSwitch.click())
+    expect(ruleSwitch.getAttribute('aria-checked')).toBe('false')
     invoke.mockResolvedValueOnce({ state: storedSettings, message: '规则已保存' })
     await click('保存通知规则')
     expect(invoke).toHaveBeenLastCalledWith('settings.saveNotificationRules', { rules: [{ eventType: 'daily.failed', name: '任务失败', enabled: false, level: 'error' }] }, 60000)
@@ -282,10 +288,17 @@ describe('settings Dialog behavior and data contracts', () => {
     expect(modal().textContent).toContain('没有匹配的设置')
     expect(invoke).toHaveBeenCalledTimes(1)
   })
-  it('retains the about information loaded by settings.open', async () => {
+  it('retains the about information loaded by settings.open and reflects Electron host', async () => {
     await open()
+    const search = modal().querySelector<HTMLInputElement>('[aria-label="搜索设置"]')!
+    await change(search, 'Electron')
+    expect([...modal().querySelectorAll('.settings-nav-item')].map(item => item.textContent)).toEqual(['关于'])
+    await change(search, '')
     await click('关于')
     expect(modal().textContent).toContain('test-version')
+    expect(modal().textContent).toContain('Electron + .NET Sidecar')
+    expect(modal().textContent).not.toContain('WinUI 3')
+    expect(modal().textContent).not.toContain('WebView2')
     expect(modal().textContent).toContain('Windows 当前用户加密')
     expect(invoke).toHaveBeenCalledTimes(1)
   })

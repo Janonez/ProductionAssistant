@@ -314,7 +314,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
         actions={
           <>
             {tableOptions.length > 0 && (
-              <Badge variant="outline">已接入 {tableOptions.length} 张表</Badge>
+              <Badge variant="secondary" className="font-normal tabular-nums">已接入 {tableOptions.length} 张表</Badge>
             )}
             <Button
               type="button"
@@ -343,7 +343,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
       />
 
       {configured === false ? (
-        <Card>
+        <Card className="shadow-xs">
           <CardContent className="p-6">
             <Empty>
               <EmptyHeader>
@@ -366,7 +366,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
         </Card>
       ) : (
         <>
-          <Card className="py-5">
+          <Card className="py-5 shadow-xs">
             <CardContent className="space-y-4 px-5">
               <Tabs value={mode} onValueChange={value => { if (value === 'keyword' || value === 'date') setMode(value) }}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -400,14 +400,16 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
                         onChange={event => setKeyword(event.target.value)}
                       />
                       {keyword && (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon"
                           aria-label="清空关键词"
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          className="absolute right-1.5 top-1/2 size-6 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                           onClick={() => setKeyword('')}
                         >
-                          <X className="size-4" />
-                        </button>
+                          <X className="size-3.5" />
+                        </Button>
                       )}
                     </div>
 
@@ -496,7 +498,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
               </Tabs>
 
               {recentQueries.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+                <div className="flex flex-wrap items-center gap-2 border-t border-border/80 pt-3">
                   <span className="text-xs text-muted-foreground">最近查询：</span>
                   {recentQueries.map(item => (
                     <Button
@@ -504,7 +506,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
                       type="button"
                       variant="secondary"
                       size="sm"
-                      className="h-7 px-2.5 text-xs font-normal"
+                      className="h-7 px-2.5 text-xs font-normal tabular-nums"
                       onClick={() => handleRecentClick(item)}
                     >
                       {item.label}
@@ -555,7 +557,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
 
           {result ? (
             result.groups.length === 0 ? (
-              <Card>
+              <Card className="shadow-xs">
                 <CardContent className="p-6">
                   <Empty>
                     <EmptyHeader>
@@ -573,7 +575,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
             ) : (
               <section className="space-y-4" aria-label="查询结果">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-                  <span>
+                  <span className="tabular-nums">
                     找到 <strong className="font-semibold text-foreground">{result.matchedRecordCount}</strong> 条记录
                     （来自 {result.matchedTableCount} 张表 · 扫描 {result.scannedTableCount} 张表 · {result.elapsedMilliseconds} ms）
                   </span>
@@ -611,7 +613,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
             )
           ) : (
             !queryError && (
-              <Card>
+              <Card className="shadow-xs">
                 <CardContent className="p-6">
                   <Empty>
                     <EmptyHeader>

@@ -77,6 +77,10 @@ export function buildRecordKeyValueLines(
     .join('\n')
 }
 
+function isLongFieldValue(column: DataFieldSchema, displayValue: string, empty: boolean): boolean {
+  return !empty && (column.rawType === 'longText' || displayValue.includes('\n') || displayValue.length >= 48)
+}
+
 export function RecordLookupCard({
   tableName,
   namespaceName,
@@ -135,33 +139,37 @@ export function RecordLookupCard({
   }
 
   return (
-    <Card className="gap-4 py-4">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 px-5 pb-0">
+    <Card className="gap-0 overflow-hidden py-0 shadow-xs">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border/80 px-5 py-3.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <CardTitle className="truncate text-base font-semibold">{title}</CardTitle>
-          <Badge variant="secondary">{tableName}</Badge>
+          <CardTitle className="truncate text-[15px] font-semibold leading-snug tabular-nums">{title}</CardTitle>
+          <Badge variant="secondary" className="font-normal">{tableName}</Badge>
           {namespaceName && (
             <span className="text-xs text-muted-foreground">{namespaceName}</span>
           )}
         </div>
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="sm"
+          className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
           onClick={() => void handleCopyAll()}
           aria-label={`复制整条记录：${title}`}
         >
-          {copiedKey === '__all__' ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+          {copiedKey === '__all__'
+            ? <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+            : <Copy className="size-3.5" />}
           <span>{copiedKey === '__all__' ? '已复制' : '复制整条'}</span>
         </Button>
       </CardHeader>
-      <CardContent className="space-y-3 px-5">
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <CardContent className="px-5 py-4">
+        <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
           {visibleColumns.map(col => {
             const rawValue = record[col.fieldId]
             const empty = isRecordValueEmpty(rawValue)
             const displayValue = formatRecordValue(rawValue)
             const isCopied = copiedKey === col.fieldId
+            const isLong = isLongFieldValue(col, displayValue, empty)
 
             return (
               <button
@@ -171,21 +179,22 @@ export function RecordLookupCard({
                 onClick={() => void handleCopyField(col, rawValue)}
                 aria-label={empty ? `${col.displayName}：空值` : `复制字段 ${col.displayName}：${displayValue}`}
                 className={cn(
-                  'group flex min-w-0 flex-col items-start gap-1 rounded-lg border px-3 py-2 text-left transition-colors',
+                  'group -mx-2 flex min-w-0 flex-col items-start gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+                  isLong && 'sm:col-span-2 lg:col-span-3',
                   empty
-                    ? 'cursor-default border-dashed bg-muted/20 text-muted-foreground'
-                    : 'cursor-pointer bg-background hover:border-primary/40 hover:bg-accent/50',
+                    ? 'cursor-default opacity-60'
+                    : 'cursor-pointer bg-transparent hover:bg-muted/80 focus-visible:bg-muted/80',
                 )}
               >
-                <span className="flex w-full items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="flex w-full items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
                   <span className="truncate">{col.displayName}</span>
                   {!empty && (
                     isCopied
-                      ? <Check className="size-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                      ? <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                       : <Copy className="size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
                   )}
                 </span>
-                <span className={cn('w-full break-words text-sm font-medium', empty && 'font-normal text-muted-foreground')}>
+                <span className={cn('w-full break-words text-sm leading-5 font-medium text-foreground tabular-nums', empty && 'font-normal text-muted-foreground')}>
                   {displayValue}
                 </span>
               </button>
@@ -194,12 +203,12 @@ export function RecordLookupCard({
         </div>
 
         {!globalShowEmpty && emptyCount > 0 && (
-          <div className="flex items-center justify-end">
+          <div className="mt-3 flex items-center justify-end border-t border-border/60 pt-2.5">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 px-2 text-xs text-muted-foreground"
+              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
               onClick={() => setExpandedEmpty(current => !current)}
             >
               {expandedEmpty ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}

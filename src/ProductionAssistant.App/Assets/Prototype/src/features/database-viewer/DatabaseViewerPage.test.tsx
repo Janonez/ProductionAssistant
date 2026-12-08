@@ -105,6 +105,35 @@ const keywordResultFixture: QuickLookupResult = {
   warnings: [],
 }
 
+const longTextResultFixture: QuickLookupResult = {
+  mode: 'keyword',
+  connectionId: 'teable-default',
+  scannedTableCount: 2,
+  matchedTableCount: 1,
+  matchedRecordCount: 1,
+  elapsedMilliseconds: 28,
+  groups: [
+    {
+      tableId: 'tblProj001',
+      tableName: '项目台账',
+      namespaceName: '生产管理',
+      dateFieldName: null,
+      rowCount: 1,
+      truncated: false,
+      columns: mockCatalog.namespaces[0].tables[0].fields,
+      records: [
+        {
+          fldName: '新疆新业气化炉',
+          fldCode: 'PRJ-2026-018',
+          fldOwner: '张三',
+          fldNote: '这是一段超过四十八个字符的详细备注说明，用于验证长文本字段在响应式中自动跨全列展示的效果与复制能力。',
+        },
+      ],
+    },
+  ],
+  warnings: [],
+}
+
 const dateResultFixture: QuickLookupResult = {
   mode: 'date',
   connectionId: 'teable-default',
@@ -343,5 +372,33 @@ describe('DatabaseViewerPage (数据查询)', () => {
     const goBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('前往连接设置'))!
     await act(async () => { goBtn.click() })
     expect(openSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders borderless field buttons with tabular-nums values and spans columns for long text', async () => {
+    invoke.mockImplementation((operation: string) => {
+      if (operation === 'data.listConnections') return Promise.resolve(mockConnections)
+      if (operation === 'data.getCatalog') return Promise.resolve(mockCatalog)
+      if (operation === 'data.quickLookup') return Promise.resolve(longTextResultFixture)
+      return Promise.resolve({})
+    })
+
+    await act(async () => { root.render(<DatabaseViewerPage />) })
+    await flushUi()
+
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="查询关键词"]')!
+    await setInputValue(input, '新业气化炉')
+    const submit = [...container.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(b => b.textContent?.includes('查询'))!
+    await act(async () => { submit.click() })
+    await flushUi()
+
+    const codeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="复制字段 项目编号：PRJ-2026-018"]')!
+    const noteBtn = [...container.querySelectorAll<HTMLButtonElement>('button[aria-label^="复制字段 备注说明："]')][0]!
+
+    expect(codeBtn.className).not.toMatch(/\bborder(?:-dashed)?\b/)
+    expect(codeBtn.className).not.toContain('lg:col-span-3')
+    expect(codeBtn.querySelector('.tabular-nums')?.textContent).toBe('PRJ-2026-018')
+
+    expect(noteBtn.className).not.toMatch(/\bborder(?:-dashed)?\b/)
+    expect(noteBtn.className).toContain('lg:col-span-3')
   })
 })
