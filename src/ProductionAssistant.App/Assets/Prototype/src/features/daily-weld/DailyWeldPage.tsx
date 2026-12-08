@@ -43,7 +43,7 @@ function WeldSelect({ label, ariaLabel, value, options, placeholder, disabled, o
   return <div className="grid min-w-0 gap-2">
     <Label htmlFor={id}>{label}</Label>
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger id={id} aria-label={ariaLabel} className="w-full"><SelectValue placeholder={placeholder} /></SelectTrigger>
+      <SelectTrigger id={id} aria-label={ariaLabel} className="w-full tabular-nums"><SelectValue placeholder={placeholder} /></SelectTrigger>
       <SelectContent position="popper" className="min-w-(--radix-select-trigger-width)">
         {options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
       </SelectContent>
@@ -59,7 +59,7 @@ function TonnesInput({ value, disabled, label, id, onChange }: {
   onChange: (value: string) => void
 }) {
   return <InputGroup data-disabled={disabled}>
-    <InputGroupInput id={id} aria-label={label} value={value} disabled={disabled} inputMode="numeric" onChange={event => {
+    <InputGroupInput id={id} aria-label={label} value={value} disabled={disabled} inputMode="numeric" className="tabular-nums" onChange={event => {
       const next = event.target.value
       if (next === '' || /^\d+$/.test(next)) onChange(next)
     }} />
@@ -226,9 +226,9 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
 
   return <PageShell data-shadcn-surface="">
     <PageHeader title="每日焊接数据模拟" actions={<>
-      <Badge variant="secondary" role="status" aria-label="焊接计划拆分进度">第 {step} 步 · {WELD_STEPS[step - 1]}</Badge>
+      <Badge variant="secondary" role="status" aria-label="焊接计划拆分进度" className="font-normal tabular-nums">第 {step} 步 · {WELD_STEPS[step - 1]}</Badge>
       <Dialog open={bindingOpen} onOpenChange={changeBindingOpen}>
-        <DialogTrigger asChild><Button variant="outline" disabled={locked}><Settings2 />焊接设置</Button></DialogTrigger>
+        <DialogTrigger asChild><Button variant="outline" size="sm" disabled={locked}><Settings2 />焊接设置</Button></DialogTrigger>
         <DialogContent aria-modal="true" closeLabel="关闭焊接设置" showCloseButton={busy !== 'binding'} className="max-h-[calc(100svh-2rem)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>焊接设置</DialogTitle>
@@ -241,18 +241,18 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
             </TabsList>
             <TabsContent value="rules" className="space-y-3 pt-2">
               <p className="text-sm text-muted-foreground">修改每日数值后仍需保证月度合计一致。</p>
-              <dl className="space-y-2 text-sm">
-                <div className="flex flex-wrap justify-between gap-2"><dt>分配周期</dt><dd>按所选月份的全部自然日</dd></div>
-                <div className="flex flex-wrap justify-between gap-2"><dt>产量浮动</dt><dd>基准量叠加 22% 随机波动</dd></div>
-                <div className="flex flex-wrap justify-between gap-2"><dt>周末权重</dt><dd>周六、周日自动降低计划权重</dd></div>
-                <div className="flex flex-wrap justify-between gap-2"><dt>总量配平</dt><dd>每日取整后自动配平至月度计划</dd></div>
+              <dl className="divide-y divide-border/80 border-y border-border/80 text-sm">
+                <div className="flex flex-wrap justify-between gap-2 py-2.5"><dt className="text-muted-foreground">分配周期</dt><dd className="font-medium tabular-nums">按所选月份的全部自然日</dd></div>
+                <div className="flex flex-wrap justify-between gap-2 py-2.5"><dt className="text-muted-foreground">产量浮动</dt><dd className="font-medium tabular-nums">基准量叠加 22% 随机波动</dd></div>
+                <div className="flex flex-wrap justify-between gap-2 py-2.5"><dt className="text-muted-foreground">周末权重</dt><dd className="font-medium tabular-nums">周六、周日自动降低计划权重</dd></div>
+                <div className="flex flex-wrap justify-between gap-2 py-2.5"><dt className="text-muted-foreground">总量配平</dt><dd className="font-medium tabular-nums">每日取整后自动配平至月度计划</dd></div>
               </dl>
             </TabsContent>
             <TabsContent value="database" className="space-y-4 pt-2">
               {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-medium">焊接业务</h3>
-                <Badge variant={state.binding.bound ? 'secondary' : 'outline'}>{state.binding.bound ? '已绑定' : '未绑定'}</Badge>
+                <Badge variant={state.binding.bound ? 'secondary' : 'outline'} className="font-normal">{state.binding.bound ? '已绑定' : '未绑定'}</Badge>
               </div>
               {!state.configured || !state.sources.length
                 ? <p className="text-sm text-muted-foreground">请先在系统设置中完成数据库连接并刷新数据源。</p>
@@ -275,12 +275,12 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
       </Dialog>
     </>} />
 
-    {busy === 'state' && <p role="status">正在读取焊接配置…</p>}
+    {busy === 'state' && <p role="status" className="text-sm text-muted-foreground tabular-nums">正在读取焊接配置…</p>}
     {error && !bindingOpen && !overwriteOpen && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
 
-    {step === 1 && <Card className="w-full max-w-3xl">
-      <CardHeader><CardTitle><h2>计划信息</h2></CardTitle></CardHeader>
-      <CardContent className="space-y-6">
+    {step === 1 && <Card className="w-full max-w-3xl gap-0 overflow-hidden py-0 shadow-xs">
+      <CardHeader className="border-b border-border/80 px-5 py-3.5"><CardTitle className="text-[15px] font-semibold leading-snug"><h2>计划信息</h2></CardTitle></CardHeader>
+      <CardContent className="space-y-6 px-5 py-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <div role="group" aria-labelledby={monthLabelId} className="min-w-0 space-y-2">
             <p id={monthLabelId} className="text-sm font-medium">计划月份</p>
@@ -300,41 +300,41 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
       </CardContent>
     </Card>}
 
-    {step === 2 && <Card className="w-full max-w-3xl">
-      <CardHeader className="gap-3 sm:flex sm:items-start sm:justify-between">
-        <div className="space-y-2">
-          <CardTitle><h2>{month.replace('-', ' 年 ')} 月每日拆分详情</h2></CardTitle>
+    {step === 2 && <Card className="w-full max-w-3xl gap-0 overflow-hidden py-0 shadow-xs">
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 border-b border-border/80 px-5 py-4">
+        <div className="space-y-1.5">
+          <CardTitle className="text-[15px] font-semibold leading-snug tabular-nums"><h2>{month.replace('-', ' 年 ')} 月每日拆分详情</h2></CardTitle>
           <CardDescription>可直接修改任意一天的数值；不满意本次浮动效果可重新模拟。</CardDescription>
         </div>
-        <Button variant="outline" disabled={locked} onClick={generate}><RefreshCw />重新模拟浮动</Button>
+        <Button variant="outline" size="sm" disabled={locked} onClick={generate}><RefreshCw />重新模拟浮动</Button>
       </CardHeader>
-      <CardContent className="min-w-0 space-y-4">
-        <div className="min-w-0 rounded-md border border-border [&>[data-slot=table-container]]:max-h-[450px] [&>[data-slot=table-container]]:overflow-auto">
+      <CardContent className="min-w-0 space-y-4 px-5 py-5">
+        <div className="min-w-0 overflow-hidden rounded-lg border border-border/80 [&>[data-slot=table-container]]:max-h-[450px] [&>[data-slot=table-container]]:overflow-auto">
           <Table className="tabular-nums">
             <TableHeader className="sticky top-0 z-10 bg-card">
-              <TableRow>
+              <TableRow className="border-border/80">
                 <TableHead>日期</TableHead><TableHead>星期</TableHead><TableHead>类型</TableHead><TableHead>计划量（吨）</TableHead>
                 {checked && <TableHead>数据库检查</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>{rows.map((row, index) => {
               const item = checkItems.get(row.date)
-              return <TableRow key={row.date}>
-                <TableCell>{row.date}</TableCell>
+              return <TableRow key={row.date} className="border-border/80">
+                <TableCell className="tabular-nums">{row.date}</TableCell>
                 <TableCell>{row.weekday}</TableCell>
-                <TableCell><Badge variant={row.isWeekend ? 'outline' : 'secondary'}>{row.isWeekend ? '休息日' : '工作日'}</Badge></TableCell>
+                <TableCell><Badge variant={row.isWeekend ? 'outline' : 'secondary'} className="font-normal">{row.isWeekend ? '休息日' : '工作日'}</Badge></TableCell>
                 <TableCell className="w-32 min-w-28">
                   <TonnesInput value={row.qty} disabled={locked} label={`${row.date} 计划量`} onChange={qty => {
                     setChecked(undefined)
                     setRows(current => current.map((item, rowIndex) => rowIndex === index ? { ...item, qty } : item))
                   }} />
                 </TableCell>
-                {checked && <TableCell>{item?.existingQuantity != null ? `${item.existingQuantity} 吨` : item ? CHECK_STATUSES[item.status] ?? '—' : '—'}</TableCell>}
+                {checked && <TableCell className="tabular-nums">{item?.existingQuantity != null ? `${item.existingQuantity} 吨` : item ? CHECK_STATUSES[item.status] ?? '—' : '—'}</TableCell>}
               </TableRow>
             })}</TableBody>
           </Table>
         </div>
-        <div className="flex flex-wrap justify-between gap-2 text-sm">
+        <div className="flex flex-wrap justify-between gap-2 border-t border-border/80 pt-3 text-sm tabular-nums">
           <span>共 {rows.length} 天 · 计划总量 <strong>{total}</strong> 吨</span>
           <span>拆分合计 <strong>{sum}</strong> 吨 <span className={diff === 0 ? 'text-muted-foreground' : 'text-destructive'}>{diff === 0 ? '与计划总量一致' : `偏差 ${diff > 0 ? '+' : ''}${diff} 吨，可手动调整`}</span></span>
         </div>
@@ -342,7 +342,7 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
           <AlertTitle>检查完成</AlertTitle>
           <AlertDescription>{checked.hasExistingData ? '目标月份已有产量。' : '目标月份暂无产量。'}</AlertDescription>
         </Alert>}
-        {busy === 'write' && !overwriteOpen && <p role="status">{progressText}</p>}
+        {busy === 'write' && !overwriteOpen && <p role="status" className="text-sm text-muted-foreground tabular-nums">{progressText}</p>}
         {!state.binding.bound && <p className="text-sm text-muted-foreground">检查数据库需要已有的主库绑定。</p>}
         {!canWrite && <p id={writeHintId} className="text-sm text-muted-foreground">当前版本尚未开放写入数据库。</p>}
         <div className="flex flex-wrap justify-between gap-2">
@@ -361,11 +361,13 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
       </CardContent>
     </Card>}
 
-    {step === 3 && <Card className="w-full max-w-3xl text-center">
+    {step === 3 && <Card className="w-full max-w-3xl py-6 text-center shadow-xs">
       <CardHeader>
-        <Check aria-hidden="true" className="mx-auto size-8" />
+        <div className="mx-auto mb-1 flex size-11 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+          <Check aria-hidden="true" className="size-5" />
+        </div>
         <CardTitle><h2>入库完成</h2></CardTitle>
-        <CardDescription>{message || `${month} 共 ${rows.length} 天的焊接计划数据已写入数据库。`}</CardDescription>
+        <CardDescription className="tabular-nums">{message || `${month} 共 ${rows.length} 天的焊接计划数据已写入数据库。`}</CardDescription>
       </CardHeader>
       <CardContent><Button onClick={reset}>拆分下一个月</Button></CardContent>
     </Card>}

@@ -91,6 +91,9 @@ function enableWriteForTest() {
 describe('daily weld workflow', () => {
   it('shows the planning phase and uses tonnes', async () => {
     await renderPage()
+    const step1Card = container.querySelector('[data-slot="card"]')!
+    expect(step1Card.className).toContain('shadow-xs')
+    expect(step1Card.querySelector('[data-slot="card-header"]')?.className).toContain('border-border/80')
     expect(progress()).toBe('第 1 步 · 录入计划')
     const label = [...container.querySelectorAll('label')].find(item => item.textContent === '计划焊接总量')
     expect(label?.control?.getAttribute('aria-label')).toBe('计划焊接总量')
@@ -148,6 +151,9 @@ describe('daily weld workflow', () => {
     const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
     expect(invoke).toHaveBeenCalledWith('weld.generate', { month, total: '16' })
     expect(container.querySelector('[data-slot="table"]')?.closest('[data-shadcn-surface]')).not.toBeNull()
+    expect(container.querySelector('[data-slot="table"]')?.className).toContain('tabular-nums')
+    expect(container.querySelector('[data-slot="card"]')?.className).toContain('shadow-xs')
+    expect(container.querySelector('[data-slot="card-header"]')?.className).toContain('border-border/80')
     expect(container.querySelectorAll('tbody tr')).toHaveLength(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate())
     expect(container.querySelector<HTMLInputElement>(`input[aria-label="${month}-01 计划量"]`)?.disabled).toBe(false)
     expect(container.textContent).toContain('拆分合计 16 吨')
