@@ -8,8 +8,8 @@ static class Program
     static async Task<int> Main(string[] args)
     {
         var utf8 = new UTF8Encoding(false);
-        Console.InputEncoding = utf8;
-        Console.OutputEncoding = utf8;
+        try { Console.InputEncoding = utf8; } catch (IOException) { }
+        try { Console.OutputEncoding = utf8; } catch (IOException) { }
         using var output = new StreamWriter(Console.OpenStandardOutput(), utf8);
         // From this point all ordinary application logging goes to stderr.
         Console.SetOut(Console.Error);

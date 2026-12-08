@@ -1,5 +1,6 @@
 using ProductionAssistant.Services;
 using ProductionAssistant.Models;
+using ProductionAssistant.Sidecar;
 using Xunit;
 
 namespace ProductionAssistant.Tests;
@@ -126,7 +127,19 @@ public sealed class ArchitectureTests
         Assert.True(PrototypeBridgeProtocol.IsAllowed("weld.write"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("app.navigateNative"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("automation.list"));
-        Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSheet.backgroundTest"));
+        Assert.Equal(91, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.True(StdioHost.AllowedOperations.SetEquals(PrototypeBridgeProtocol.AllowedOperations));
+        var repoRoot = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repoRoot is not null && !File.Exists(Path.Combine(repoRoot.FullName, "ProductionAssistant.sln")))
+            repoRoot = repoRoot.Parent;
+        Assert.NotNull(repoRoot);
+        var dispatcherSource = File.ReadAllText(Path.Combine(repoRoot!.FullName, "src", "ProductionAssistant.Bridge", "OperationDispatcher.cs"));
+        foreach (var operation in PrototypeBridgeProtocol.AllowedOperations)
+            Assert.Contains($"\"{operation}\"", dispatcherSource, StringComparison.Ordinal);
+        Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.backgroundTest"));
+        Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.write"));
+        Assert.False(PrototypeBridgeProtocol.IsAllowed("daily.setEnabled"));
+        Assert.False(PrototypeBridgeProtocol.IsAllowed("daily.delete"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.close"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.open"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.login"));
@@ -135,9 +148,9 @@ public sealed class ArchitectureTests
             Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSheet.session" + action));
         foreach (var op in new[] { "positionRecordStart", "positionRecordStatus", "positionRecordAction", "positionRecordCancel", "positionPreview" })
             Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSheet." + op));
-        Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSite.pick"));
-        Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSite.testSheet"));
-        Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSite.captureCell"));
+        Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSite.pick"));
+        Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSite.testSheet"));
+        Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSite.captureCell"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.defaults"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.pick"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.captureSheet"));
@@ -188,7 +201,7 @@ public sealed class ArchitectureTests
         Assert.Contains("groupSubmission.prepareRun", PrototypeBridgeProtocol.AllowedOperations);
         Assert.Contains("groupSubmission.executeRun", PrototypeBridgeProtocol.AllowedOperations);
         Assert.Contains("groupSubmission.authorizeConflict", PrototypeBridgeProtocol.AllowedOperations);
-        Assert.Equal(108, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Equal(91, PrototypeBridgeProtocol.AllowedOperations.Count);
     }
 
     [Fact]

@@ -26,11 +26,11 @@ public static class NotionFillTaskScheduler
     public static async Task<(bool Succeeded, string Message)> InstallAsync(string jobId, string runTime)
     {
         if (!IsSchedulingAvailable) return (false, "Development 环境默认不启用定时填报。");
-        var executable = Environment.ProcessPath;
+        var executable = ScheduledTaskExecutable.Resolve();
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
             return (false, "无法确定生产助手程序路径。");
         var result = await RunSchtasksAsync(CreateArguments(jobId, executable, runTime), $"定时任务已安装；每天 {runTime} 填报前一天数据。");
-        if (result.Succeeded) EnableWakeAndCatchUp(jobId);
+        if (result.Succeeded) EnableWakeAndCatchUp(jobId, Path.GetDirectoryName(executable));
         return result;
     }
 
@@ -94,7 +94,7 @@ public static class NotionFillTaskScheduler
         }
     }
 
-    private static void EnableWakeAndCatchUp(string jobId)
+    private static void EnableWakeAndCatchUp(string jobId, string? workingDirectory)
     {
         try
         {
@@ -107,6 +107,11 @@ public static class NotionFillTaskScheduler
             dynamic definition = task.Definition;
             definition.Settings.WakeToRun = true;
             definition.Settings.StartWhenAvailable = true;
+            if (!string.IsNullOrWhiteSpace(workingDirectory))
+            {
+                foreach (dynamic action in definition.Actions)
+                    if (action.Type == 0) action.WorkingDirectory = workingDirectory;
+            }
             folder.RegisterTaskDefinition(TaskName(jobId), definition, 6, null, null, 3, null);
         }
         catch

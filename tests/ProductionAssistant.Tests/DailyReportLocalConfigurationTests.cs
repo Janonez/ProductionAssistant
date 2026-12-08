@@ -37,15 +37,13 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
     public async Task Real_host_only_allows_migrated_operations_and_rejects_unmigrated_and_retired_operations()
     {
         var expected = SidecarLocalConfigurationTests.ExpectedAllowedOperations;
+        Assert.Equal(91, expected.Length);
         Assert.True(StdioHost.AllowedOperations.SetEquals(expected));
         Assert.Equal(expected.Length, StdioHost.AllowedOperations.Count);
         var blocked = PrototypeBridgeProtocol.AllowedOperations.Except(expected).ToArray();
-        Assert.Equal(SidecarLocalConfigurationTests.ExpectedUnmigratedOperations.Length, blocked.Length);
-        Assert.True(blocked.ToHashSet(StringComparer.Ordinal).SetEquals(SidecarLocalConfigurationTests.ExpectedUnmigratedOperations));
-        foreach (var operation in new[] { "daily.saveBasics", "daily.setEnabled", "daily.delete", "daily.sendToday" })
-            Assert.Contains(operation, blocked);
+        Assert.Empty(blocked);
         await using var host = new HostSession();
-        foreach (var operation in blocked.Concat(SidecarLocalConfigurationTests.RetiredLoginOperations).Append("unknown.operation"))
+        foreach (var operation in SidecarLocalConfigurationTests.RetiredLoginOperations.Append("unknown.operation"))
         {
             var response = await host.SendAsync(operation);
             Assert.False(response.GetProperty("ok").GetBoolean());
@@ -789,8 +787,10 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
         Assert.Equal(saved.DraftTemplateDocument, saved.ActiveTemplateDocument);
         Assert.Equal(1, Job(rightId).ActiveTemplateVersion);
         Assert.False(saved.IsEnabled);
-        var blocked = await first.SendAsync("daily.setEnabled", new { id = leftId, enabled = true });
-        Assert.False(blocked.GetProperty("ok").GetBoolean());
+        var retired = await first.SendAsync("daily.setEnabled", new { id = leftId, enabled = true });
+        Assert.False(retired.GetProperty("ok").GetBoolean());
+        var disabledByEnv = await first.SendAsync("automation.setEnabled", new { id = leftId, taskType = "daily_report", enabled = true });
+        Assert.False(disabledByEnv.GetProperty("ok").GetBoolean());
     }
 
     [Fact]

@@ -193,32 +193,11 @@ async function main(){
           }
         }
         if(request.operation==='tencentSheet.save'){Object.assign(config,request.payload.config);window.savedConfig=request.payload.config;data={id:'fixture',config,businessDate:'2026-08-31'};}
-        if(request.operation==='tencentSite.open')data={message:'已打开本地模拟文档'};
-        if(request.operation==='tencentSite.pick')data={controls:{...request.payload.controls,[request.payload.key]:{frame:[],strategies:[{}],sampleText:'示例工作表'}},message:request.payload.key==='sheetTab'?'已识别 12 个同类 Sheet 标签。':'已录制单元格名称框。'};
-        if(request.operation==='tencentSite.pick' && request.payload.key==='cellAddressBox')data.testCell={sheet:'下料/装焊（26年9月）',address:'Z9'};
-        if(request.operation==='tencentSite.captureCell')data={testCell:{sheet:'下料/装焊（26年9月）',address:'AA20'},message:'已读取临时测试格'};
-        if(request.operation==='tencentSite.testSheet')data={controls:request.payload.controls,passed:true,steps:[{label:'找到 Sheet 标签集合',detail:'2 个标签',names:['下料/装焊（26年8月）','下料/装焊（26年9月）']},{label:'本月匹配与选中状态',detail:'下料/装焊（26年9月）；已选中，无需再次点击'}],message:'Sheet 检验通过，请继续配置单元格控件。'};
-        if(request.operation==='tencentSite.test')data={token:'test-receipt',steps:['找到 Sheet 标签集合','按名称找到并切换工作表','找到单元格名称框','名称框定位 Y9','核对名称框地址'].map(label=>({label,detail:'本地模拟通过'})),message:'5 项适配测试全部通过，可以保存。'};
-        if(request.operation==='tencentSite.save'){window.controlsTask=request.payload.id;config.webControls=request.payload.controls;data={message:'已保存本任务控件'};}
-        if(request.operation==='tencentSheet.addField'){config.fields.push({id:'custom',name:request.payload.name,unit:request.payload.unit});data={id:'fixture',config,businessDate:'2026-08-31'};}
         if(request.operation==='tencentSheet.sources')data={sources:[{id:'source',name:'质量数据库'}]};
         if(request.operation==='tencentSheet.schema')data={fields:[{id:'value',name:'合格件数',type:'number'},{id:'date',name:'生产日期',type:'date'}]};
-        if(request.operation==='tencentSheet.updateField'){Object.assign(config.fields[0],{notion:request.payload.notion});data={id:'fixture',config,businessDate:'2026-08-31'};}
-        if(request.operation==='tencentSheet.fetch')data={dataToken:'notion-proof',date:'2026-08-31',values:{custom:12},rows:[{id:'custom',name:'合格数量',unit:'件',value:12,source:'质量数据库',period:'2026-08-31',recordCount:2}]};
-        if(request.operation==='tencentSheet.inspect')data={date:'2026-08-31',sheet:'质量月报',token:'write-proof',conflict:false,rows:[{label:'合格数量',address:'F30',value:12,current:''}],message:'本地位置检查通过'};
-        if(request.operation==='tencentSheet.write'){window.written=request.payload;data={message:'本地模拟填报完成'};}
-        if(request.operation==='tencentSheet.backgroundTest'){window.backgroundTest=request.payload;data={message:'后台模拟填报完成'};}
-        if(request.operation==='tencentSheet.teach') {
-          const {stage,slot}=request.payload,order=['firstTarget','secondTarget','dateHeader','label'];
-          if(stage==='start'){window.teachingDate=request.payload.firstDate;data={sessionToken:'fixture-session',step:'firstTarget',sheetMode:'monthly'};}
-          if(stage==='capture')data={step:order[order.indexOf(slot)+1]||'preview',slot,capture:{address:{firstTarget:'F9',secondTarget:'F12',dateHeader:'A9',label:'F2'}[slot],value:'本地测试'}};
-          if(stage==='preview')data={step:'confirm',previewToken:'fixture-proof',prediction:{date:'2026-08-03',address:'F15'},rule:{rowStep:3,columnStep:0,dateAnchor:{format:'{yyyy}/{M}/{d}'},labelAnchor:{expected:'合格数量'}}};
-          if(stage==='confirm'){config.rules.custom={rowStep:3,columnStep:0};data={step:'done',message:'已保存位置'};}
-        }
         queueMicrotask(()=>{
           const response={id:request.id,ok:true,data};
           receive({data:response});
-          if(request.operation==='tencentSheet.backgroundTest')window.backgroundResponse=response;
         });
       }}};
     });
@@ -328,7 +307,7 @@ async function main(){
     await page.locator('[aria-label="页面工具栏"]').screenshot({path:path.resolve(__dirname,'../../artifacts/global-breadcrumb-desktop.png')});
     console.log('PASS: official global Breadcrumb updates on navigation, ignores page tabs and fits 390/720/960/1100/1200px Headers with expanded/collapsed sidebar');
     await workbench.screenshot({path:path.resolve(__dirname,'../../artifacts/group-submission-workbench.png')});
-    assert.equal((await page.evaluate(()=>window.operations)).some(operation=>['tencentSheet.fetch','tencentSheet.inspect','tencentSheet.write','tencentSheet.backgroundTest','automation.setEnabled'].includes(operation)),false);
+    assert.equal((await page.evaluate(()=>window.operations)).some(operation=>operation==='automation.setEnabled'),false);
     console.log('PASS: independent group business route, real-operation link save contract, draft retention, existing history snapshot and responsive shadcn surface');
     await require('./check-business-configuration.cjs')(page);
     assert.deepEqual(pageErrors,[]);

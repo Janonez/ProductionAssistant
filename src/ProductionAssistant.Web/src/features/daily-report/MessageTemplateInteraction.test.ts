@@ -106,5 +106,5 @@ it('can send today and test independently before any preview, test success or ta
   await act(async () => test.click());
   expect(calls('daily.test')[0][1]).toEqual({ id: 'job', businessDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
   expect(calls('daily.preview')).toHaveLength(0);
-  expect(calls('daily.setEnabled')).toHaveLength(0);
+  expect(calls('automation.setEnabled')).toHaveLength(0);
 });
