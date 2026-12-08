@@ -2,11 +2,11 @@
 // Isolated fixture and in-memory faults only; never opens a real business document/profile.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const frameGuard = require('../../src/ProductionAssistant.App/Assets/TencentSheet/frame-guard.cjs');
-const site = require('../../src/ProductionAssistant.App/Assets/TencentSheet/site-adapter.cjs');
-const gridSnapshot = require('../../src/ProductionAssistant.App/Assets/TencentSheet/grid-snapshot.cjs');
-const { PositionRecorder } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/position-recorder.cjs');
-const { TencentPermissions } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/permissions.cjs');
+const frameGuard = require('../../src/ProductionAssistant.Assets/TencentSheet/frame-guard.cjs');
+const site = require('../../src/ProductionAssistant.Assets/TencentSheet/site-adapter.cjs');
+const gridSnapshot = require('../../src/ProductionAssistant.Assets/TencentSheet/grid-snapshot.cjs');
+const { PositionRecorder } = require('../../src/ProductionAssistant.Assets/TencentSheet/position-recorder.cjs');
+const { TencentPermissions } = require('../../src/ProductionAssistant.Assets/TencentSheet/permissions.cjs');
 
 const detachedError = (msg = 'frame.frameElement: Frame has been detached.') => Error(msg);
 const destroyedError = () => Error('frame.evaluate: Execution context was destroyed, most likely because of a navigation.');

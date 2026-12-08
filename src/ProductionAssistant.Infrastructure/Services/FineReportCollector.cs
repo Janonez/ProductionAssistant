@@ -93,7 +93,7 @@ public sealed class FineReportCollector
         var candidates = new[]
         {
             Path.Combine(AppContext.BaseDirectory, "Assets", "ReportCenter", "finereport-runner.cjs"),
-            root is null ? string.Empty : Path.Combine(root, "src", "ProductionAssistant.App", "Assets", "ReportCenter", "finereport-runner.cjs")
+            root is null ? string.Empty : Path.Combine(root, "src", "ProductionAssistant.Assets", "ReportCenter", "finereport-runner.cjs")
         };
         return candidates.FirstOrDefault(File.Exists) ?? throw new InvalidOperationException("未找到 FineReport 自动化脚本。");
     }

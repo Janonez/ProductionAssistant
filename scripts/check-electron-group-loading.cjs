@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { _electron } = require('../src/ProductionAssistant.App/Assets/TencentSheet/node_modules/playwright');
+const { _electron } = require('../src/ProductionAssistant.Assets/TencentSheet/node_modules/playwright');
 const { requireRuntime } = require('../src/ProductionAssistant.Desktop/lib/electron-runtime');
 const { resolveRendererBuild } = require('../src/ProductionAssistant.Desktop/lib/renderer-build');
 const root = path.resolve(__dirname, '..');

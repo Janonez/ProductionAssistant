@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {TencentSession,closed,documentUrl}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/session.cjs');
+const {TencentSession,closed,documentUrl}=require('../../src/ProductionAssistant.Assets/TencentSheet/session.cjs');
 
 async function unitChecks() {
   for(const value of ['http://docs.qq.com/a','https://docs.qq.com.evil.invalid/a','https://user:password@docs.qq.com/a','https://docs.qq.com:8080/a'])assert.throws(()=>documentUrl(value));
@@ -90,8 +90,8 @@ async function verifyFreshnessChecks() {await require('./check-permissions.cjs')
 async function browserOptionChecks() {
   const {readFileSync}=require('node:fs'),{runInNewContext}=require('node:vm'),{EventEmitter}=require('node:events');
   const launches=[],module={exports:{}};
-  runInNewContext(readFileSync(require.resolve('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs'),'utf8'),{
-    module,require:name=>name==='./authentication.cjs'?require('../../src/ProductionAssistant.App/Assets/TencentSheet/authentication.cjs'):name==='./permissions.cjs'?require('../../src/ProductionAssistant.App/Assets/TencentSheet/permissions.cjs'):({chromium:{launchPersistentContext:async(profile,options)=>{
+  runInNewContext(readFileSync(require.resolve('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs'),'utf8'),{
+    module,require:name=>name==='./authentication.cjs'?require('../../src/ProductionAssistant.Assets/TencentSheet/authentication.cjs'):name==='./permissions.cjs'?require('../../src/ProductionAssistant.Assets/TencentSheet/permissions.cjs'):({chromium:{launchPersistentContext:async(profile,options)=>{
       const context=new EventEmitter(),record={profile,options,focuses:0,closed:false};
       context.pages=()=>[{isClosed:()=>record.closed,setDefaultTimeout(){},async goto(){},async bringToFront(){record.focuses++;}}];
       context.close=async()=>{record.closed=true;context.emit('close');};launches.push(record);return context;
@@ -132,8 +132,8 @@ async function browserRaceChecks() {
       async bringToFront(){if(phase==='focus'){entered.resolve();await continueOpen.promise;}}};
     context.pages=()=>[page];context.close=async()=>{closed=true;context.emit('close');};
     const module={exports:{}};
-    runInNewContext(readFileSync(require.resolve('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs'),'utf8'),{
-      module,require:name=>name==='./authentication.cjs'?require('../../src/ProductionAssistant.App/Assets/TencentSheet/authentication.cjs'):name==='./permissions.cjs'?require('../../src/ProductionAssistant.App/Assets/TencentSheet/permissions.cjs'):({chromium:{launchPersistentContext:()=>{launches++;return launch.promise;}}})
+    runInNewContext(readFileSync(require.resolve('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs'),'utf8'),{
+      module,require:name=>name==='./authentication.cjs'?require('../../src/ProductionAssistant.Assets/TencentSheet/authentication.cjs'):name==='./permissions.cjs'?require('../../src/ProductionAssistant.Assets/TencentSheet/permissions.cjs'):({chromium:{launchPersistentContext:()=>{launches++;return launch.promise;}}})
     });
     const browser=new module.exports.TencentDocsBrowser('test-only-profile');
     const opening=browser.open({documentUrl:'https://docs.qq.com/sheet/fixture',timeout:5})
@@ -158,7 +158,7 @@ async function installFixture(browser) {
     return loggedIn?{login:true,ret:0,uid:'synthetic-user',domain_id:'synthetic-domain',uid_source:1}:{ret:12100};
   };
   // APIRequestContext bypasses BrowserContext.route; intercept the read-only recheck as well.
-  context.request.post=async url=>{assert.equal(url,require('../../src/ProductionAssistant.App/Assets/TencentSheet/authentication.cjs').endpoint);const body=await authBody();return {status:()=>200,json:async()=>body,dispose:async()=>{}};};
+  context.request.post=async url=>{assert.equal(url,require('../../src/ProductionAssistant.Assets/TencentSheet/authentication.cjs').endpoint);const body=await authBody();return {status:()=>200,json:async()=>body,dispose:async()=>{}};};
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if(url.origin!=='https://docs.qq.com'){await route.abort();return;}
@@ -183,7 +183,7 @@ async function installFixture(browser) {
 async function browserChecks() {
   const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
   const {execFile}=require('node:child_process'),{promisify}=require('node:util');
-  const {TencentDocsBrowser}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
+  const {TencentDocsBrowser}=require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
   const folder=await fs.mkdtemp(path.join(os.tmpdir(),'metis-session-'));
   const profile=path.join(folder,'profile'),browser=new TencentDocsBrowser(profile,{headless:true});
   const config={documentUrl:'https://docs.qq.com/sheet/fixture',timeout:5,webControls:require('./fixture-config.cjs')().webControls};
@@ -227,7 +227,7 @@ async function browserChecks() {
   }
 }
 async function childCheck() {
-  const {TencentDocsBrowser}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
+  const {TencentDocsBrowser}=require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
   const browser=new TencentDocsBrowser(process.argv[3],{headless:true});
   try {await installFixture(browser);process.stdout.write(JSON.stringify(await new TencentSession(browser).run('sessionVerify',{documentUrl:'https://docs.qq.com/sheet/fixture',timeout:5})));}
   finally {await browser.close();}

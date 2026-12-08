@@ -2,7 +2,7 @@
 // Real production renderer; all connection evidence here is an isolated UI fixture.
 const {chromium,_electron}=require('playwright');
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),http=require('node:http'),assert=require('node:assert/strict');
-const root=path.resolve(__dirname,'../..'),dist=path.join(root,'src/ProductionAssistant.App/Assets/Prototype/dist');
+const root=path.resolve(__dirname,'../..'),dist=path.join(root,'src/ProductionAssistant.Web/dist');
 const output=path.join(root,'artifacts/document-connection-ui');
 const states={unconfigured:['','连接'],notConnected:['未连接','连接'],checking:['检测中…',null],connected:['已连接','打开文档'],restored:['已连接','打开文档'],notLoggedIn:['需要重新登录','扫码登录'],invalidLink:['不是表格链接','更换文档'],readOnly:['只读','打开文档'],accessDenied:['无编辑权限','重新检测']};
 function installFixture(checkedAt) {

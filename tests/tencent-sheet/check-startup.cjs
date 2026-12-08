@@ -1,10 +1,10 @@
 'use strict';
 // Full cold-start path against a local page with the same nested tab structure as the recorded binding.
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs/promises'),path=require('node:path');
-const core=require('../../src/ProductionAssistant.App/Assets/TencentSheet/core.js');
-const {TencentDocsBrowser}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
-const {TencentSheetClient}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/client.cjs');
-const site=require('../../src/ProductionAssistant.App/Assets/TencentSheet/site-adapter.cjs');
+const core=require('../../src/ProductionAssistant.Assets/TencentSheet/core.js');
+const {TencentDocsBrowser}=require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
+const {TencentSheetClient}=require('../../src/ProductionAssistant.Assets/TencentSheet/client.cjs');
+const site=require('../../src/ProductionAssistant.Assets/TencentSheet/site-adapter.cjs');
 const sheet='下料、装焊（26年9月）';
 async function main(){
  const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<!doctype html><meta charset="utf-8"><div id="root"><input class="bar-label" value="A1"><div class="formula-input" contenteditable="true"></div></div><script>(()=>{

@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-const { fileManifest } = createRequire(import.meta.url)('../../../ProductionAssistant.Desktop/lib/renderer-build.js')
+const { fileManifest } = createRequire(import.meta.url)('../ProductionAssistant.Desktop/lib/renderer-build.js')
 
 const isolateStyles: Plugin = {
   postcssPlugin: 'production-assistant-style-boundaries',

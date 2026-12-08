@@ -1,7 +1,7 @@
 'use strict';
 const {chromium}=require('playwright');
 const http=require('node:http'),fs=require('node:fs/promises'),path=require('node:path'),assert=require('node:assert/strict');
-const dist=path.resolve(__dirname,'../../src/ProductionAssistant.App/Assets/Prototype/dist');
+const dist=path.resolve(__dirname,'../../src/ProductionAssistant.Web/dist');
 async function checkBreadcrumbLayout(page){
   const layout=await page.evaluate(()=>{
     const header=document.querySelector('[aria-label="页面工具栏"]'),breadcrumb=header.querySelector('[data-slot="breadcrumb"]'),current=breadcrumb.querySelector('[data-slot="breadcrumb-page"]'),group=breadcrumb.querySelector('[data-slot="breadcrumb-item"] span'),actions=header.querySelector('[aria-label="打开设置"]').parentElement,style=getComputedStyle(breadcrumb);

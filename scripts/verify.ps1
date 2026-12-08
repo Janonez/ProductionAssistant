@@ -6,8 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$prototype = Join-Path $root 'src\ProductionAssistant.App\Assets\Prototype'
-$tencent = Join-Path $root 'src\ProductionAssistant.App\Assets\TencentSheet'
+$prototype = Join-Path $root 'src\ProductionAssistant.Web'
+$tencent = Join-Path $root 'src\ProductionAssistant.Assets\TencentSheet'
 $desktop = Join-Path $root 'src\ProductionAssistant.Desktop'
 $debugPublish = Join-Path $root 'deployments\development'
 $releasePublish = Join-Path $root 'deployments\production'

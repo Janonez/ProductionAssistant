@@ -2,8 +2,8 @@
 // Fresh local DOM on every case; no real document, login profile or business writes.
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const site=require('../../src/ProductionAssistant.App/Assets/TencentSheet/site-adapter.cjs');
-const {TencentSheetClient}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/client.cjs');
+const site=require('../../src/ProductionAssistant.Assets/TencentSheet/site-adapter.cjs');
+const {TencentSheetClient}=require('../../src/ProductionAssistant.Assets/TencentSheet/client.cjs');
 async function fixture(page,styleOnly=false,stuck=false) {
  await page.setContent(`<style>#sheets button{padding:16px}</style><div id="sheets"><button role="tab"><span>9月</span></button><button role="tab"><span>8月</span></button></div><input id="address" value="A1"><input id="editor" value=""><script>(()=>{
  const loaded=new Set(['9月']);let busy=false;window.events=[];

@@ -1,8 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict');
-const site=require('../../src/ProductionAssistant.App/Assets/TencentSheet/site-adapter.cjs');
-const {TencentDocsBrowser}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
-const {dispatch}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/runner.cjs');
+const site=require('../../src/ProductionAssistant.Assets/TencentSheet/site-adapter.cjs');
+const {TencentDocsBrowser}=require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
+const {dispatch}=require('../../src/ProductionAssistant.Assets/TencentSheet/runner.cjs');
 const controls={
   sheetTab:{frame:[],sampleText:'测试工作表',strategies:[{type:'collection',parentSelector:'#tabs',itemSelector:':scope > div',selectedSelector:'[aria-selected="true"]'}]},
   cellAddressBox:{frame:[],sampleText:'',strategies:[{type:'css',value:'#address'}]},

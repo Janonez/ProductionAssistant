@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {TencentSession}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/session.cjs');
-const {captureEnterpriseQr,openEnterpriseLogin,readEnterpriseLogin,selectEnterpriseLogin}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/login.cjs');
+const {TencentSession}=require('../../src/ProductionAssistant.Assets/TencentSheet/session.cjs');
+const {captureEnterpriseQr,openEnterpriseLogin,readEnterpriseLogin,selectEnterpriseLogin}=require('../../src/ProductionAssistant.Assets/TencentSheet/login.cjs');
 
 async function loginChecks() {
   const target='https://docs.qq.com/sheet/fixture',config={documentUrl:target,configRevision:1};
@@ -142,7 +142,7 @@ async function loginChecks() {
   console.log('PASS enterprise QR: active session reuse, explicit consent, same-dialog agreement refresh, page cleanup, shared image/expiry, scanned/home/authenticated and independent permissions, retry and timeout');
 }
 async function loginPageSelectorChecks() {
-  const {chromium}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/node_modules/playwright');
+  const {chromium}=require('../../src/ProductionAssistant.Assets/TencentSheet/node_modules/playwright');
   const fs=require('node:fs/promises'),path=require('node:path');
   const html=await fs.readFile(path.join(__dirname,'fixtures','enterprise-login.html'),'utf8');
   const browser=await chromium.launch({channel:'msedge',headless:true});

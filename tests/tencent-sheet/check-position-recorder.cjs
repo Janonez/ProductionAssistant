@@ -14,10 +14,10 @@ const {
   locateFixedPosition,
   choosePreviewDate,
   mapTargetPermission,
-} = require('../../src/ProductionAssistant.App/Assets/TencentSheet/position-recorder.cjs');
-const { TencentPermissions } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/permissions.cjs');
-const { ERROR_CODES } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/position-engine.cjs');
-const { dispatch } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/runner.cjs');
+} = require('../../src/ProductionAssistant.Assets/TencentSheet/position-recorder.cjs');
+const { TencentPermissions } = require('../../src/ProductionAssistant.Assets/TencentSheet/permissions.cjs');
+const { ERROR_CODES } = require('../../src/ProductionAssistant.Assets/TencentSheet/position-engine.cjs');
+const { dispatch } = require('../../src/ProductionAssistant.Assets/TencentSheet/runner.cjs');
 
 function buildSyntheticSheetHtml() {
   const days = 5;

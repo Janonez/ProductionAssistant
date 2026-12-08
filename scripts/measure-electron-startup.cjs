@@ -98,7 +98,7 @@ function medians(samples) {
 }
 
 async function main() {
-  const { _electron } = require('../src/ProductionAssistant.App/Assets/TencentSheet/node_modules/playwright');
+  const { _electron } = require('../src/ProductionAssistant.Assets/TencentSheet/node_modules/playwright');
   const executablePath = path.join(electronPackage, 'dist', fs.readFileSync(path.join(electronPackage, 'path.txt'), 'utf8').trim());
   const output = path.resolve(process.argv[2] || path.join(root, 'artifacts/startup/measurement.json'));
   const count = Number(process.argv[3] || 5);

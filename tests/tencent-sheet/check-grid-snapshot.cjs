@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
-const { TencentDocsBrowser } = require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
+const { TencentDocsBrowser } = require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
 const {
   readGridPage,
   readSheetSnapshot,
@@ -11,7 +11,7 @@ const {
   effectiveCell,
   effectiveText,
   anonymizeSnapshot,
-} = require('../../src/ProductionAssistant.App/Assets/TencentSheet/grid-snapshot.cjs');
+} = require('../../src/ProductionAssistant.Assets/TencentSheet/grid-snapshot.cjs');
 
 function createSyntheticRealm(options = {}) {
   const {

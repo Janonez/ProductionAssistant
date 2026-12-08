@@ -1,8 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const site=require('../../src/ProductionAssistant.App/Assets/TencentSheet/site-adapter.cjs');
-const {TencentSheetClient}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/client.cjs');
+const site=require('../../src/ProductionAssistant.Assets/TencentSheet/site-adapter.cjs');
+const {TencentSheetClient}=require('../../src/ProductionAssistant.Assets/TencentSheet/client.cjs');
 
 function fixture(custom=false) {
   return `<style>body{font-family:sans-serif}button,.leaf{display:inline-block;padding:15px}input{padding:10px}</style>

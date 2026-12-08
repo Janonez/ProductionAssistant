@@ -6,7 +6,7 @@
     <RootNamespace>ProductionAssistant</RootNamespace>
     <AssemblyName>ProductionAssistant</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>Assets\production-assistant-logo.ico</ApplicationIcon>
+    <ApplicationIcon>..\ProductionAssistant.Assets\production-assistant-logo.ico</ApplicationIcon>
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
@@ -19,11 +19,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Content Include="Assets\TencentSheet\*.cjs;Assets\TencentSheet\*.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="Assets\TencentSheet\node_modules\playwright\**"
+    <Content Include="..\ProductionAssistant.Assets\TencentSheet\*.cjs;..\ProductionAssistant.Assets\TencentSheet\*.js"
+             Link="Assets\TencentSheet\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\ProductionAssistant.Assets\TencentSheet\node_modules\playwright\**"
              Link="Assets\TencentSheet\node_modules\playwright\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="Assets\TencentSheet\node_modules\playwright-core\**"
+    <None Include="..\ProductionAssistant.Assets\TencentSheet\node_modules\playwright-core\**"
              Link="Assets\TencentSheet\node_modules\playwright-core\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.250907003" />
@@ -36,21 +37,21 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="appsettings.Development.json;appsettings.Production.json"
+    <None Include="..\ProductionAssistant.Assets\appsettings.Development.json;..\ProductionAssistant.Assets\appsettings.Production.json"
+          Link="%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
-    <Content Remove="Assets\TencentSheet\node_modules\**;Assets\TencentSheet\package.json;Assets\TencentSheet\package-lock.json;Assets\Prototype\src\**;Assets\Prototype\node_modules\**;Assets\Prototype\package.json;Assets\Prototype\package-lock.json;Assets\Prototype\tsconfig*.json;Assets\Prototype\vite.config.ts;Assets\Prototype\vitest.config.ts" />
-    <Content Remove="Assets\Prototype\dist.builds\**" />
-    <None Remove="Assets\Prototype\dist.builds\**" />
-    <Content Include="Assets\Fonts\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="Assets\production-assistant-logo.png"
+    <Content Include="..\ProductionAssistant.Assets\Fonts\**"
+             Link="Assets\Fonts\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\ProductionAssistant.Assets\production-assistant-logo.png;..\ProductionAssistant.Assets\production-assistant-logo.ico"
+             Link="Assets\%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\production-assistant-logo.ico"
-             CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\Prototype\dist\**"
+    <Content Include="..\ProductionAssistant.Web\dist\**"
              Link="Assets\Prototype\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\ReportCenter\finereport-runner.cjs"
+    <Content Include="..\ProductionAssistant.Assets\ReportCenter\finereport-runner.cjs"
+             Link="Assets\ReportCenter\finereport-runner.cjs"
              CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
@@ -59,8 +60,8 @@
   </PropertyGroup>
 
   <Target Name="ValidateRuntimeEnvironment" BeforeTargets="Publish">
-    <Error Condition="!Exists('Assets\TencentSheet\node_modules\playwright\package.json') or !Exists('Assets\TencentSheet\node_modules\playwright-core\package.json')"
-           Text="Restore TencentSheet dependencies with npm ci in Assets/TencentSheet before publishing." />
+    <Error Condition="!Exists('..\ProductionAssistant.Assets\TencentSheet\node_modules\playwright\package.json') or !Exists('..\ProductionAssistant.Assets\TencentSheet\node_modules\playwright-core\package.json')"
+           Text="Restore TencentSheet dependencies with npm ci in src/ProductionAssistant.Assets/TencentSheet before publishing." />
     <Error Condition="'$(RuntimeEnvironment)' != 'Development' and '$(RuntimeEnvironment)' != 'Production'"
            Text="RuntimeEnvironment must be Development or Production." />
   </Target>

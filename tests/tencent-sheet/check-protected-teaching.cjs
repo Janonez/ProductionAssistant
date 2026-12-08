@@ -2,10 +2,10 @@
 // Exercise the real teaching dispatcher/client against a disposable protected-sheet DOM.
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const core=require('../../src/ProductionAssistant.App/Assets/TencentSheet/core.js');
-const {TencentDocsBrowser}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/browser.cjs');
-const {TencentSheetClient}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/client.cjs');
-const {dispatch}=require('../../src/ProductionAssistant.App/Assets/TencentSheet/runner.cjs');
+const core=require('../../src/ProductionAssistant.Assets/TencentSheet/core.js');
+const {TencentDocsBrowser}=require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
+const {TencentSheetClient}=require('../../src/ProductionAssistant.Assets/TencentSheet/client.cjs');
+const {dispatch}=require('../../src/ProductionAssistant.Assets/TencentSheet/runner.cjs');
 async function main() {
   const browser=await chromium.launch({channel:'msedge',headless:true});
   try {

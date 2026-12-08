@@ -4,17 +4,30 @@
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <AssemblyName>ProductionAssistant.Sidecar</AssemblyName>
     <RootNamespace>ProductionAssistant.Sidecar</RootNamespace>
+    <RuntimeEnvironment Condition="'$(RuntimeEnvironment)' == ''">Production</RuntimeEnvironment>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ProductionAssistant.Bridge\ProductionAssistant.Bridge.csproj" />
     <InternalsVisibleTo Include="ProductionAssistant.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="..\ProductionAssistant.App\Assets\TencentSheet\*.cjs;..\ProductionAssistant.App\Assets\TencentSheet\*.js"
+    <Content Include="..\ProductionAssistant.Assets\TencentSheet\*.cjs;..\ProductionAssistant.Assets\TencentSheet\*.js"
              Link="Assets\TencentSheet\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\ProductionAssistant.App\Assets\TencentSheet\node_modules\playwright\**\*"
+    <Content Include="..\ProductionAssistant.Assets\TencentSheet\node_modules\playwright\**\*"
              Link="Assets\TencentSheet\node_modules\playwright\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\ProductionAssistant.App\Assets\TencentSheet\node_modules\playwright-core\**\*"
+    <Content Include="..\ProductionAssistant.Assets\TencentSheet\node_modules\playwright-core\**\*"
              Link="Assets\TencentSheet\node_modules\playwright-core\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\ProductionAssistant.Assets\ReportCenter\finereport-runner.cjs"
+             Link="Assets\ReportCenter\finereport-runner.cjs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\ProductionAssistant.Assets\production-assistant-logo.png;..\ProductionAssistant.Assets\production-assistant-logo.ico"
+             Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\ProductionAssistant.Assets\appsettings.Development.json;..\ProductionAssistant.Assets\appsettings.Production.json"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="WriteRuntimeEnvironmentMarker" AfterTargets="Publish">
+    <WriteLinesToFile File="$(PublishDir)runtime-environment.json"
+                      Lines="{ &quot;environment&quot;: &quot;$(RuntimeEnvironment)&quot; }"
+                      Overwrite="true"
+                      Encoding="UTF-8" />
+  </Target>
 </Project>
