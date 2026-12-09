@@ -386,7 +386,7 @@ describe('production message Demo UI', () => {
     expect(route?.querySelector('[data-slot=card] [data-slot=separator]')).toBeTruthy()
     const progress = container.querySelector('[data-slot="badge"][role="status"][aria-label="生产消息入库进度"]')
     expect(progress?.textContent).toBe('第 1 步 · 录入消息')
-    const templateConfig = [...container.querySelectorAll('header button')].find(button => button.textContent === '数据库绑定') as HTMLButtonElement
+    const templateConfig = [...container.querySelectorAll('main button')].find(button => button.textContent === '数据库绑定') as HTMLButtonElement
     expect(templateConfig.getAttribute('aria-haspopup')).toBe('dialog')
     expect(templateConfig.disabled).toBe(false)
     expect(container.querySelector<HTMLTextAreaElement>('textarea[data-slot="textarea"][aria-label="原始消息"]')?.value).toBe('')
@@ -423,7 +423,7 @@ describe('production message Demo UI', () => {
     const root = createRoot(container)
     await act(async () => { root.render(<App />) })
     await act(async () => { await vi.dynamicImportSettled() })
-    await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('header button')].find(button => button.textContent === '数据库绑定')!.click() })
+    await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('main button')].find(button => button.textContent === '数据库绑定')!.click() })
 
     expect(document.querySelectorAll('.pm-binding-dialog [data-slot="select-trigger"]')).toHaveLength(2)
     expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('下料业务板块')

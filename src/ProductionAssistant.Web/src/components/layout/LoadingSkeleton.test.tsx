@@ -20,7 +20,7 @@ it('keeps fixed task controls without skeletons and shows empty only after local
     expect(container.querySelectorAll('.daily-job-card')).toHaveLength(0)
     expect(container.querySelectorAll('.skeleton-block, [data-slot=skeleton]')).toHaveLength(0)
     expect(container.querySelector('[aria-label="任务列表"]')).not.toBeNull()
-    expect(container.querySelector('[data-slot="header-actions"] button')?.textContent).toContain('新建任务')
+    expect(container.querySelector('button')?.textContent).toContain('新建任务')
     expect(container.textContent).not.toContain('还没有自动化任务')
     expect(container.querySelector('button')?.disabled).toBe(true)
     await act(async () => resolve({ tasks: [] }))

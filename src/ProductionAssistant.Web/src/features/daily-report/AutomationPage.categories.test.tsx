@@ -65,7 +65,7 @@ it.each([
   ['', '任务清单', ['集团填报（仅任务名称）', '原材料任务', '自定义填报任务']],
 ] satisfies [AutomationTaskFilter, string, string[]][] )('filters %s using the actual taskType, independently of task names', async (taskType, _title, expected) => {
   await act(async () => root.render(<AutomationPage taskType={taskType} />))
-  expect(container.querySelector('[data-slot="header-actions"] button')?.textContent).toContain('新建任务')
+  expect([...container.querySelectorAll('button')].some(button => button.textContent?.includes('新建任务'))).toBe(true)
   expect(names()).toEqual(expected)
 })
 

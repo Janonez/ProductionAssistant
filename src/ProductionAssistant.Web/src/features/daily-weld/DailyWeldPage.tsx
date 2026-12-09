@@ -3,7 +3,6 @@ import { Check, Database, RefreshCw, Settings2, SlidersHorizontal } from 'lucide
 import { invoke } from '../../bridge/index'
 import { useLocalData } from '../../app/LocalData'
 import { isOperationAvailable } from '../../app/operationAvailability'
-import { HeaderActions } from '../../components/layout/HeaderActionsContext'
 import { PageShell } from '../../components/layout/PageShell'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog'
@@ -226,10 +225,10 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
   }
 
   return <PageShell data-shadcn-surface="">
-    <HeaderActions>
+    <div className="flex flex-wrap items-center justify-end gap-2">
       <Badge variant="secondary" role="status" aria-label="焊接计划拆分进度" className="font-normal tabular-nums">第 {step} 步 · {WELD_STEPS[step - 1]}</Badge>
       <Button type="button" variant="outline" size="sm" aria-haspopup="dialog" disabled={locked} onClick={() => changeBindingOpen(true)}><Settings2 />焊接设置</Button>
-    </HeaderActions>
+    </div>
     <Dialog open={bindingOpen} onOpenChange={changeBindingOpen}>
       <DialogContent aria-modal="true" closeLabel="关闭焊接设置" showCloseButton={busy !== 'binding'} className="max-h-[calc(100svh-2rem)] overflow-y-auto">
           <DialogHeader>

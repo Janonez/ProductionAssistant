@@ -3,7 +3,6 @@ import { CalendarIcon, Copy, FileSpreadsheet, LoaderCircle, Settings2 } from 'lu
 import { zhCN } from 'date-fns/locale/zh-CN'
 import { invoke } from '../../bridge/index'
 import { useLocalData } from '../../app/LocalData'
-import { HeaderActions } from '../../components/layout/HeaderActionsContext'
 import { PageShell } from '../../components/layout/PageShell'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
@@ -160,19 +159,19 @@ export function ReportCenterPage() {
   }
 
   return <PageShell data-shadcn-surface="">
-    <HeaderActions>
+    <div className="flex flex-wrap items-center justify-end gap-2">
       <Badge variant={state?.authenticated ? 'secondary' : 'outline'} className="font-normal">
         {busy === 'load' ? '加载中' : state?.authenticated ? '已验证登录' : '未验证登录'}
       </Badge>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="outline" size="icon" aria-label="报表设置" disabled={!!busy || !state} onClick={() => changeSettings(true)}>
+          <Button variant="outline" size="icon" className="size-8" aria-label="报表设置" disabled={!!busy || !state} onClick={() => changeSettings(true)}>
             <Settings2 className="size-4" />
           </Button>
         </TooltipTrigger>
         <TooltipContent>报表设置</TooltipContent>
       </Tooltip>
-    </HeaderActions>
+    </div>
 
     {error && (
       <Alert variant="destructive" role="alert">

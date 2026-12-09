@@ -148,7 +148,7 @@ test('window enables official native controls overlay with immediate display and
   const { options } = await fixture();
   for (const key of ['frame', 'show']) assert.equal(options[key], undefined);
   assert.equal(options.titleBarStyle, 'hidden');
-  assert.deepEqual(JSON.parse(JSON.stringify(options.titleBarOverlay)), { color: '#00000000', symbolColor: '#1D1D1F', height: 32 });
+  assert.deepEqual(JSON.parse(JSON.stringify(options.titleBarOverlay)), { color: '#00000000', symbolColor: '#1D1D1F', height: 44 });
   assert.equal(options.backgroundColor, '#F4F5F8');
   assert.equal(options.autoHideMenuBar, true);
   assert.equal(options.webPreferences.contextIsolation, true);

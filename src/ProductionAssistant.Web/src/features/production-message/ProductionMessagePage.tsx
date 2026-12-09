@@ -4,7 +4,6 @@ import { zhCN } from "date-fns/locale/zh-CN";
 import { invoke } from "../../bridge/index";
 import { isOperationAvailable } from "../../app/operationAvailability";
 import { useLocalData } from "../../app/LocalData";
-import { HeaderActions } from "../../components/layout/HeaderActionsContext";
 import { PageShell } from "../../components/layout/PageShell";
 import { cn } from "../../components/layout/utils";
 import { Alert, AlertDescription } from "../../components/ui/alert";
@@ -226,10 +225,10 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
   const step = completed ? 3 : parsed ? 2 : 1;
 
   return <PageShell data-shadcn-surface="">
-    <HeaderActions>
+    <div className="flex flex-wrap items-center justify-end gap-2">
       <Badge variant="secondary" role="status" aria-label="生产消息入库进度" className="font-normal tabular-nums">第 {step} 步 · {PRODUCTION_STEPS[step - 1]}</Badge>
       <Button type="button" variant="outline" size="sm" aria-haspopup="dialog" disabled={locked} onClick={openBindings}>数据库绑定</Button>
-    </HeaderActions>
+    </div>
 
     {completed ? <Card className="w-full max-w-3xl border-border/80 py-6 text-center shadow-xs">
       <CardHeader>

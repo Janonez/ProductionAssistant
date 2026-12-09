@@ -310,9 +310,39 @@ describe('transplanted shadcn application shell', () => {
     expect(notifyReady).toHaveBeenLastCalledWith('plan-pdf', 'document-two')
     expect(container.querySelector('.pa-shell-theme')?.classList.contains('dark')).toBe(true)
   })
-  it('reserves the native title-bar inset only for Electron', async () => {
+  it('uses native Split View (variant="sidebar") with full-bleed SidebarInset and aligned unified header', async () => {
     expect(container.querySelector('[data-electron]')?.getAttribute('data-electron')).toBe('false')
     expect(container.querySelector('.pa-electron-titlebar')).toBeNull()
+    const sidebar = container.querySelector('[data-slot="sidebar"]')!
+    expect(sidebar.getAttribute('data-variant')).toBe('sidebar')
+    const header = container.querySelector('[aria-label="页面工具栏"]')!
+    expect(header.className).toContain('h-11')
+    expect(header.className).toContain('bg-background')
+    expect(header.className).toContain('border-b')
+    expect(header.querySelector('[data-slot="separator"]')).toBeNull()
+    expect(container.querySelector('[data-slot="sidebar-inset"]')?.contains(header)).toBe(false)
+    const wrapper = container.querySelector('[data-slot="sidebar-wrapper"]')!
+    expect(wrapper.className).toContain('h-svh')
+    expect(wrapper.className).toContain('overflow-hidden')
+    const inset = container.querySelector('[data-slot="sidebar-inset"]')!
+    expect(inset.className).toContain('overflow-hidden')
+    expect(inset.className).toContain('bg-background')
+    const insetTokens = inset.className.split(/\s+/)
+    expect(insetTokens).not.toContain('rounded-xl')
+    expect(insetTokens).not.toContain('mr-2')
+    expect(insetTokens).not.toContain('mb-2')
+    expect(insetTokens).not.toContain('shadow-xs')
+    const leftBrand = header.querySelector('[data-slot="header-sidebar-brand"]')!
+    expect(leftBrand.className).toContain('bg-sidebar')
+    expect(leftBrand.className).toContain('border-r')
+    expect(leftBrand.querySelector('[data-slot="app-logo"]')).not.toBeNull()
+    expect(leftBrand.querySelector('[data-slot="sidebar-trigger"]')).not.toBeNull()
+    const rightBar = header.querySelector('[data-slot="header-content-bar"]')!
+    expect(rightBar.className).toContain('bg-background')
+    expect(rightBar.querySelector('[data-slot="breadcrumb"]')).not.toBeNull()
+    expect(leftBrand.contains(rightBar.querySelector('[data-slot="breadcrumb"]'))).toBe(false)
+    const actionsSlot = rightBar.querySelector('[data-slot="header-actions"]')!
+    expect(actionsSlot.childElementCount).toBe(0)
     expect(hasElectronTitleBar({ protocol: 'pa:', hostname: 'app' })).toBe(true)
     expect(hasElectronTitleBar({ protocol: 'http:', hostname: 'localhost' })).toBe(false)
     expect(hasElectronTitleBar({ protocol: 'https:', hostname: 'example.com' })).toBe(false)

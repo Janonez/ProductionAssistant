@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileCheck2, FolderOpen, LoaderCircle } from 'lucide-react'
 import { invoke } from '../../bridge/index'
-import { HeaderActions } from '../../components/layout/HeaderActionsContext'
 import { PageShell } from '../../components/layout/PageShell'
 import { cn } from '../../components/layout/utils'
 import { Alert, AlertDescription } from '../../components/ui/alert'
@@ -81,9 +80,9 @@ export function PlanPdfPage() {
   const filteredIssues = audit?.issues.filter(issue => filter === '全部' || issue.severity === filter) ?? []
 
   return <PageShell data-shadcn-surface="">
-    <HeaderActions>
+    <div className="flex flex-wrap items-center justify-end gap-2">
       <Badge variant="secondary" className="font-normal tabular-nums">{status}</Badge>
-    </HeaderActions>
+    </div>
 
     <Card className="gap-0 border-border/80 py-0 shadow-xs">
       <CardContent className="space-y-4 p-6">

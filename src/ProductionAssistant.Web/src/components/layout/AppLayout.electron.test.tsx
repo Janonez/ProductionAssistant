@@ -36,13 +36,18 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-it('reserves one Electron drag strip outside all existing React controls', async () => {
+it('uses a single unified 44px Electron drag header outside sidebar/inset and keeps controls no-drag', async () => {
   const shell = container.querySelector('[data-electron="true"]')!
-  const titleBar = shell.querySelector('.pa-electron-titlebar')!
-  expect(titleBar.parentElement).toBe(shell)
-  expect(titleBar.querySelector('button, input, a')).toBeNull()
-  expect(titleBar.contains(shell.querySelector('[aria-label="页面工具栏"]'))).toBe(false)
-  expect(titleBar.contains(shell.querySelector('[data-slot="sidebar"]'))).toBe(false)
+  const header = shell.querySelector<HTMLElement>('[aria-label="页面工具栏"]')!
+  expect(shell.querySelector('.pa-electron-titlebar')).toBeNull()
+  expect(header.parentElement).toBe(shell)
+  expect(shell.querySelector('[data-slot="sidebar-inset"]')?.contains(header)).toBe(false)
+  expect(shell.querySelector('[data-slot="sidebar"]')?.contains(header)).toBe(false)
+  expect(shell.querySelector('[data-slot="sidebar"]')?.getAttribute('data-variant')).toBe('sidebar')
+  expect(header.querySelector('[data-slot="header-sidebar-brand"] [data-slot="app-logo"]')).not.toBeNull()
+  expect(header.querySelector('[data-slot="header-sidebar-brand"] [data-slot="sidebar-trigger"]')).not.toBeNull()
+  expect(header.querySelector('[data-slot="header-content-bar"] [data-slot="breadcrumb"]')).not.toBeNull()
+  expect(header.querySelector('[data-slot="header-content-bar"] [data-slot="header-actions"]')?.childElementCount).toBe(0)
   await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-haspopup="dialog"]')!.click())
   expect(openSettings).toHaveBeenCalledTimes(1)
   const trigger = container.querySelector<HTMLButtonElement>('[data-slot="sidebar-trigger"]')!
@@ -52,26 +57,32 @@ it('reserves one Electron drag strip outside all existing React controls', async
   expect(navigate).toHaveBeenCalledWith('database-viewer')
 })
 
-it('shares the shell theme with its drag strip for manual and system changes', async () => {
+it('shares the shell theme with the unified header for manual and system changes', async () => {
   const shell = container.querySelector('.pa-shell-theme')!
-  const titleBar = shell.querySelector('.pa-electron-titlebar')!
+  const header = shell.querySelector('[aria-label="页面工具栏"]')!
   for (const [theme, dark] of [['dark', true], ['light', false], ['system', false]] as const) {
     const target = container.querySelector<HTMLButtonElement>(`[data-test-theme="${theme}"]`)
     expect(target).not.toBeNull()
     await act(async () => target!.click())
     expect(shell.classList.contains('dark')).toBe(dark)
-    expect(titleBar.closest('.pa-shell-theme')).toBe(shell)
+    expect(header.closest('.pa-shell-theme')).toBe(shell)
   }
   await act(async () => { Reflect.set(media, 'matches', true); media.dispatchEvent(new Event('change')) })
   expect(shell.classList.contains('dark')).toBe(true)
 })
 
-it('limits dragging to the reserved strip and uses overlay geometry and shared color tokens', () => {
-  expect(hostStyles).toContain(".pa-shell-theme[data-electron='true'] { --host-titlebar: env(titlebar-area-height, 32px); }")
-  const strip = hostStyles.match(/\.pa-shell-theme\[data-electron='true'\] \.pa-electron-titlebar\s*\{([^}]+)\}/)![1]
-  expect(strip).toContain('width: env(titlebar-area-width, 100%)')
-  expect(strip).toContain('background: var(--background)')
-  expect(strip).toContain('color: var(--foreground)')
-  expect(strip).toContain('-webkit-app-region: drag')
-  expect(hostStyles.match(/-webkit-app-region:/g)).toHaveLength(1)
+it('limits dragging to the unified Electron header, avoids titlebar-area, and marks interactive controls no-drag', () => {
+  expect(hostStyles).toContain("--host-titlebar: 44px;")
+  expect(hostStyles).toContain(".pa-shell-theme[data-electron='true'] { --host-titlebar: env(titlebar-area-height, 44px); }")
+  const dragBlock = hostStyles.match(/\.pa-shell-theme\[data-electron='true'\] \.pa-unified-header\s*\{([^}]+)\}/)![1]
+  expect(dragBlock).toContain('top: env(titlebar-area-y, 0px)')
+  expect(dragBlock).toContain('-webkit-app-region: drag')
+  const rowBlock = hostStyles.match(/\.pa-shell-theme\[data-electron='true'\] \.pa-unified-header-row\s*\{([^}]+)\}/)![1]
+  expect(rowBlock).toContain('margin-left: env(titlebar-area-x, 0px)')
+  expect(rowBlock).toContain('width: env(titlebar-area-width, 100%)')
+  const noDragBlock = hostStyles.match(/\.pa-shell-theme\[data-electron='true'\] \.pa-unified-header :is\([^)]+\)\s*\{([^}]+)\}/)![1]
+  expect(noDragBlock).toContain('-webkit-app-region: no-drag')
+  expect(noDragBlock.match(/-webkit-app-region: no-drag/g)).toHaveLength(1)
+  expect(hostStyles).toContain("[data-slot='sidebar-trigger']")
+  expect(hostStyles).toContain("[data-slot='header-actions']")
 })

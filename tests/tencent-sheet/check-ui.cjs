@@ -7,10 +7,41 @@ async function checkBreadcrumbLayout(page){
     const header=document.querySelector('[aria-label="页面工具栏"]'),breadcrumb=header.querySelector('[data-slot="breadcrumb"]'),current=breadcrumb.querySelector('[data-slot="breadcrumb-page"]'),group=breadcrumb.querySelector('[data-slot="breadcrumb-item"] span'),actions=header.querySelector('[data-slot="header-actions"]'),style=getComputedStyle(breadcrumb);
     return {count:header.querySelectorAll('[data-slot="breadcrumb"]').length,height:header.getBoundingClientRect().height,overflow:header.scrollWidth>header.clientWidth,breadcrumbRight:breadcrumb.getBoundingClientRect().right,actionsLeft:actions?actions.getBoundingClientRect().left:header.getBoundingClientRect().right,border:parseFloat(style.borderTopWidth)+parseFloat(style.borderRightWidth)+parseFloat(style.borderBottomWidth)+parseFloat(style.borderLeftWidth),background:style.backgroundColor,shadow:style.boxShadow,currentColor:getComputedStyle(current).color,groupColor:getComputedStyle(group).color};
   });
-  assert.equal(layout.count,1);assert.equal(layout.height,64);assert.equal(layout.overflow,false);
+  assert.equal(layout.count,1);assert.equal(layout.height,44);assert.equal(layout.overflow,false);
   assert.ok(layout.breadcrumbRight<=layout.actionsLeft+1,'breadcrumb must not overlap Header actions');
   assert.equal(layout.border,0);assert.equal(layout.background,'rgba(0, 0, 0, 0)');assert.equal(layout.shadow,'none');
   assert.notEqual(layout.currentColor,layout.groupColor);
+}
+async function checkSidebarInsetGeometry(page,label){
+  const metrics=await page.evaluate(()=>{
+    const inset=document.querySelector('[data-slot="sidebar-inset"]');
+    const sidebar=document.querySelector('[data-slot="sidebar-container"]');
+    const rect=inset.getBoundingClientRect();
+    const cs=getComputedStyle(inset);
+    const sidebarCs=getComputedStyle(sidebar);
+    return {
+      viewportHeight:window.innerHeight,
+      viewportWidth:window.innerWidth,
+      top:rect.top,
+      bottom:rect.bottom,
+      right:rect.right,
+      bottomGap:window.innerHeight-rect.bottom,
+      rightGap:window.innerWidth-rect.right,
+      borderBottomLeftRadius:parseFloat(cs.borderBottomLeftRadius),
+      borderBottomRightRadius:parseFloat(cs.borderBottomRightRadius),
+      boxShadow:cs.boxShadow,
+      sidebarBorderRightWidth:parseFloat(sidebarCs.borderRightWidth),
+    };
+  });
+  console.log(`SplitView geometry (${label}):`,JSON.stringify(metrics));
+  assert.ok(metrics.top>=40,`inset top (${metrics.top}) must be >= 40`);
+  assert.ok(Math.abs(metrics.bottomGap)<=1,`inset bottomGap (${metrics.bottomGap}) must be <= 1`);
+  assert.ok(Math.abs(metrics.rightGap)<=1,`inset rightGap (${metrics.rightGap}) must be <= 1`);
+  assert.equal(metrics.borderBottomLeftRadius,0,`inset borderBottomLeftRadius must be 0`);
+  assert.equal(metrics.borderBottomRightRadius,0,`inset borderBottomRightRadius must be 0`);
+  assert.equal(metrics.boxShadow,'none','inset must have no boxShadow');
+  assert.equal(metrics.sidebarBorderRightWidth,1,'sidebar right hairline border must be 1px');
+  return metrics;
 }
 async function groupLayout(page){
   await page.evaluate(()=>document.fonts.ready);
@@ -229,8 +260,10 @@ async function main(){
     assert.deepEqual(await page.evaluate(()=>{window.groupObserver.disconnect();return window.groupFlashes;}),[],'no automation task content while entering the cold group route');
     await page.setViewportSize({width:1600,height:900});
     const shortLayout=await groupLayout(page);
+    await checkSidebarInsetGeometry(page,'short');
     await workbench.getByRole('tab',{name:'设置',exact:true}).click();
     const tallLayout=await groupLayout(page);
+    await checkSidebarInsetGeometry(page,'tall');
     console.log('Group layout measurement:',JSON.stringify({shortLayout,tallLayout}));
     assert.equal(shortLayout.gutter,'stable');assert.equal(tallLayout.gutter,'stable');
     assert.equal(shortLayout.overflow,false);

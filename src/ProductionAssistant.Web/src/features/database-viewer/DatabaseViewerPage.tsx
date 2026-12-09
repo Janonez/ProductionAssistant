@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Calendar as CalendarIcon, Database, ExternalLink, RefreshCw, Search, Settings2, X } from 'lucide-react'
 import { toast } from 'sonner'
-import { HeaderActions } from '../../components/layout/HeaderActionsContext'
 import { PageShell } from '../../components/layout/PageShell'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
@@ -309,7 +308,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
 
   return (
     <PageShell data-page="database-viewer" data-shadcn-surface="">
-      <HeaderActions>
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {tableOptions.length > 0 && (
           <Badge variant="secondary" className="font-normal tabular-nums">已接入 {tableOptions.length} 张表</Badge>
         )}
@@ -335,7 +334,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
             <span>{openingExternal ? '正在打开…' : '打开 Teable'}</span>
           </Button>
         )}
-      </HeaderActions>
+      </div>
 
       {configured === false ? (
         <Card className="shadow-xs">

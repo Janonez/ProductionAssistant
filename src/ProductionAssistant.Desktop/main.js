@@ -266,7 +266,7 @@ function start() {
     window = new BrowserWindow({
       width: 1400, height: 860, minWidth: 960, minHeight: 600, title: '生产助手',
       titleBarStyle: 'hidden',
-      titleBarOverlay: { ...titleBarOverlayColors(), height: 32 },
+      titleBarOverlay: { ...titleBarOverlayColors(), height: 44 },
       backgroundColor: windowBackgroundColor(),
       autoHideMenuBar: true,
       webPreferences: {

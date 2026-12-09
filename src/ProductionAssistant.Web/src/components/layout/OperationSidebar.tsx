@@ -24,7 +24,7 @@ const categories = [...new Set(modules.map(module => module.category))]
 export function OperationSidebar({ active, navigate, openSettings }: {
   active: string; navigate: (tag: string) => void; openSettings: () => void
 }) {
-  return <Sidebar collapsible="icon" variant="inset" aria-label="应用导航">
+  return <Sidebar collapsible="icon" variant="sidebar" className="border-border/80" aria-label="应用导航">
     <SidebarContent id="business-navigation" className="sidebar-nav pt-2" role="navigation" aria-label="业务模块">
       {categories.map(category => <NavGroup key={category} title={category} active={active} navigate={navigate}
         items={modules.filter(module => module.category === category).map(module => {
