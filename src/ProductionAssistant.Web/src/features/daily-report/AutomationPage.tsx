@@ -2,6 +2,7 @@ import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from "r
 import { AlertTriangle, ArrowLeft, ArrowRight, Ellipsis, FileText, LoaderCircle, Plus, RotateCw, Trash2 } from "lucide-react";
 import { invoke } from "../../bridge/index";
 import { useLocalData } from "../../app/LocalData";
+import { HeaderActions } from "../../components/layout/HeaderActionsContext";
 import { PageHeader, PageShell } from "../../components/layout/PageShell";
 import { cn } from "../../components/layout/utils";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
@@ -114,11 +115,9 @@ export function AutomationPage({ openSettings, taskType = "" }: { openSettings?:
   return <>
     <div hidden={!!selected} style={selected ? { display: "none" } : undefined}>
       <PageShell data-shadcn-surface="">
-        <PageHeader
-          title={title}
-          description="管理定时推送与自动填报，查看任务配置和运行情况。"
-          actions={<Button disabled={loading || !creatableTypes.length} onClick={() => { setCreateType(taskType); setCreateOpen(true); }}><Plus className="size-4" />新建任务</Button>}
-        />
+        <HeaderActions active={!selected}>
+          <Button disabled={loading || !creatableTypes.length} onClick={() => { setCreateType(taskType); setCreateOpen(true); }}><Plus className="size-4" />新建任务</Button>
+        </HeaderActions>
 
         {notice && <Alert variant={notice.tone === "error" ? "destructive" : "default"} role="status"><AlertTitle>{notice.title}</AlertTitle><AlertDescription>{notice.message}</AlertDescription></Alert>}
 

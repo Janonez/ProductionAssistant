@@ -43,7 +43,7 @@ it('reserves one Electron drag strip outside all existing React controls', async
   expect(titleBar.querySelector('button, input, a')).toBeNull()
   expect(titleBar.contains(shell.querySelector('[aria-label="页面工具栏"]'))).toBe(false)
   expect(titleBar.contains(shell.querySelector('[data-slot="sidebar"]'))).toBe(false)
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-haspopup="dialog"]')!.click())
   expect(openSettings).toHaveBeenCalledTimes(1)
   const trigger = container.querySelector<HTMLButtonElement>('[data-slot="sidebar-trigger"]')!
   await act(async () => trigger.click())

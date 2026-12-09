@@ -63,9 +63,9 @@ it.each([
   ['notion_fill', '原材料入库', ['原材料任务']],
   ['tencent_sheet_fill', '集团填报', ['自定义填报任务']],
   ['', '任务清单', ['集团填报（仅任务名称）', '原材料任务', '自定义填报任务']],
-] satisfies [AutomationTaskFilter, string, string[]][] )('filters %s using the actual taskType, independently of task names', async (taskType, title, expected) => {
+] satisfies [AutomationTaskFilter, string, string[]][] )('filters %s using the actual taskType, independently of task names', async (taskType, _title, expected) => {
   await act(async () => root.render(<AutomationPage taskType={taskType} />))
-  expect(container.querySelector('h1')?.textContent).toBe(title)
+  expect(container.querySelector('[data-slot="header-actions"] button')?.textContent).toContain('新建任务')
   expect(names()).toEqual(expected)
 })
 
@@ -82,7 +82,6 @@ it('switches categories through the real sidebar and restores the URL-selected c
     expect(query.get('route')).toBe('daily-report')
     expect(query.get('taskType') ?? '').toBe(taskType)
     expect(query.get('loadId')).toBe('category-test')
-    expect(container.querySelector('h1')?.textContent).toBe(name)
     expect(container.querySelector('[data-current-page-title]')?.textContent).toBe(name)
     expect(container.querySelector('[aria-current=page]')?.textContent).toBe(name)
     await vi.waitFor(() => expect(names()).toEqual(expected))
@@ -99,7 +98,7 @@ it('switches categories through the real sidebar and restores the URL-selected c
   root = createRoot(container)
   await mountApp()
   expect(location.search).toBe(query)
-  expect(container.querySelector('h1')?.textContent).toBe('集团填报')
+  expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('集团填报')
   expect(names()).toEqual([])
   expect(container.querySelector('[aria-label="集团填报工作台"]')).not.toBeNull()
   expect(notifyReady).toHaveBeenLastCalledWith('daily-report', 'category-test')
@@ -176,6 +175,6 @@ it('rejects ambiguous repeated category parameters', async () => {
 it.each(['?route=daily-report', '?route=daily-report&taskType='])('keeps the unfiltered task list for %s', async query => {
   history.replaceState({}, '', query)
   await mountApp()
-  expect(container.querySelector('h1')?.textContent).toBe('任务清单')
+  expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('任务清单')
   await vi.waitFor(() => expect(names()).toEqual(['集团填报（仅任务名称）', '原材料任务', '自定义填报任务']))
 })

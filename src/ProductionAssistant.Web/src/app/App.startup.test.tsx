@@ -120,16 +120,16 @@ it('[nav-switch] keeps one host readiness message across synchronous route switc
     expect(container.querySelector('.sidebar-nav button')?.textContent).toContain('生产消息')
     expect(readyMessages()).toEqual([[expect.objectContaining({ type: 'app.ready', route: 'production-message', loadId: 'start' })]])
 
-    for (const [label, route, title] of [
-      ['每日焊接', 'daily-weld', '每日焊接数据模拟'],
-      ['生产消息', 'production-message', '生产消息入库'],
-      ['每日焊接', 'daily-weld', '每日焊接数据模拟'],
+    for (const [label, route, pageLabel] of [
+      ['每日焊接', 'daily-weld', '每日焊接'],
+      ['生产消息', 'production-message', '生产消息'],
+      ['每日焊接', 'daily-weld', '每日焊接'],
     ]) {
       await act(async () => clickSidebar(container, label))
       const params = new URLSearchParams(window.location.search)
       expect(params.get('route')).toBe(route)
       expect(params.get('loadId')).toBe('start')
-      expect(container.querySelector('h1')?.textContent).toBe(title)
+      expect(container.querySelector('[data-current-page-title]')?.textContent).toBe(pageLabel)
       expect(readyMessages()).toHaveLength(1)
       expect(invoke.mock.calls.some(([operation]) => operation === 'app.navigateNative')).toBe(false)
     }

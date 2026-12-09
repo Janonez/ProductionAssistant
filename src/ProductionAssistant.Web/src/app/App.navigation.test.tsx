@@ -139,7 +139,7 @@ describe('App host navigation compatibility', () => {
     })
 
     expect(container.querySelector('[data-page-route]')?.getAttribute('data-page-route')).toBe('daily-report')
-    expect(container.querySelector('h1')?.textContent).toBe('任务清单')
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('任务清单')
     expect(sidebarButton('任务清单').getAttribute('aria-current')).toBe('page')
     expect(navigationCalls()).toEqual([])
   })

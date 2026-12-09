@@ -64,7 +64,7 @@ describe('connected production message workflow', () => {
   })
 
   it('keeps field edits local and only rechecks after the target date changes', async () => {
-    expect(container.querySelector('main header h1')?.textContent).toBe('生产消息入库')
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
     expect(container.querySelectorAll('.desktop-shell > .desktop-shell-navigation .sidebar')).toHaveLength(1)
     expect(container.querySelector('[aria-current="page"]')?.textContent).toContain('生产消息')
     expect(container.querySelector('[data-slot=card]')).toBeTruthy()
@@ -380,7 +380,7 @@ describe('production message Demo UI', () => {
 
     expect(container.querySelectorAll('.desktop-shell > .desktop-shell-navigation .sidebar')).toHaveLength(1)
     const route = container.querySelector('[data-page-route="production-message"]')
-    expect(route?.querySelector('main header h1')?.textContent).toBe('生产消息入库')
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
     expect(route?.matches('.pa-legacy-content')).toBe(false)
     expect(route?.querySelector('.pa-legacy-content')).toBeNull()
     expect(route?.querySelector('[data-slot=card] [data-slot=separator]')).toBeTruthy()
@@ -472,7 +472,8 @@ describe('shared operation sidebar', () => {
     await act(async () => { await vi.dynamicImportSettled() })
 
     const weldRoute = container.querySelector('[data-page-route="daily-weld"]')
-    expect(weldRoute?.querySelector('h1')?.textContent).toBe('每日焊接数据模拟')
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('每日焊接')
+    expect(weldRoute?.querySelector('h2')?.textContent).toBe('计划信息')
     expect(weldRoute?.matches('.pa-legacy-content')).toBe(false)
     expect(weldRoute?.querySelector('.production-message-demo')).toBeNull()
     expect(weldRoute?.parentElement?.classList.contains('p-0')).toBe(true)

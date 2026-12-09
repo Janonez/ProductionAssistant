@@ -25,7 +25,7 @@ const ROUTE_LAYOUTS: Partial<Record<RouteKey, RouteLayout>> = {
   [ROUTES.dailyReport]: 'shell',
 }
 const TASK_LAYOUTS: Partial<Record<Exclude<AutomationTaskFilter, ''>, RouteLayout>> = {
-  tencent_sheet_fill: 'framed',
+  tencent_sheet_fill: 'shell',
 }
 
 export function resolveRouteLayout(route: string, taskType: AutomationTaskFilter | null = ''): RouteLayout {

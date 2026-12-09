@@ -29,4 +29,4 @@ body:has([data-slot='sidebar-wrapper']) { margin: 0; min-width: 0; overflow: hid
   top: var(--host-titlebar);
   height: calc(100svh - var(--host-titlebar));
 }
-.pa-page-scroll { container-type: inline-size; overscroll-behavior: contain; }
+.pa-page-scroll { container-type: inline-size; overscroll-behavior: contain; scrollbar-gutter: stable; }

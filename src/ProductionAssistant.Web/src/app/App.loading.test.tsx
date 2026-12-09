@@ -78,7 +78,7 @@ it('reports renderer readiness while local service initialization still gates bu
     await act(async () => root.render(<App />))
     expect(notifyReady).toHaveBeenCalledWith('production-message', 'service-pending')
     expect(invoke).not.toHaveBeenCalled()
-    expect(container.querySelector('h1')?.textContent).toBe('生产消息入库')
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
     expect(container.querySelector<HTMLTextAreaElement>('.message-textarea')?.disabled).toBe(false)
     expect([...container.querySelectorAll<HTMLButtonElement>('.message-pane button')].find(button => button.textContent?.trim() === '解析消息')?.disabled).toBe(true)
     expect(container.textContent).not.toContain('正在初始化本地服务')
@@ -97,26 +97,30 @@ it('renders fixed content on the first commit for every sidebar destination whil
   document.body.append(container)
   const root = createRoot(container)
   const destinations = [
-    ['每日焊接', 'daily-weld', '每日焊接数据模拟'],
-    ['数据查询', 'database-viewer', '数据查询'],
-    ['挂网计划', 'plan-pdf', '挂网计划导出'],
-    ['生产会资料', 'production-meeting', '生产会资料拆分'],
-    ['机加工统计', 'report-center', '文件统计汇总'],
-    ['生产日报', 'daily-report', '生产日报'],
-    ['原材料入库', 'daily-report', '原材料入库'],
-    ['集团填报', 'daily-report', '集团填报'],
-    ['任务清单', 'daily-report', '任务清单'],
-    ['生产消息', 'production-message', '生产消息入库'],
+    ['每日焊接', 'daily-weld', 'h2', '计划信息'],
+    ['数据查询', 'database-viewer', 'input[aria-label="查询关键词"]', null],
+    ['挂网计划', 'plan-pdf', 'label[for="plan-folder"]', '月度目录'],
+    ['生产会资料', 'production-meeting', 'h2', '源文件'],
+    ['机加工统计', 'report-center', 'h2', '统计范围'],
+    ['生产日报', 'daily-report', '[aria-label="任务列表"]', null],
+    ['原材料入库', 'daily-report', '[aria-label="任务列表"]', null],
+    ['集团填报', 'daily-report', '[aria-label="集团填报工作台"]', null],
+    ['任务清单', 'daily-report', '[aria-label="任务列表"]', null],
+    ['生产消息', 'production-message', 'h2', '原始消息'],
   ] as const
   try {
     act(() => root.render(<App />))
     expect(notifyReady).toHaveBeenCalledWith('production-message', 'static-routes')
-    expect(container.querySelector('[data-page-route="production-message"] h1')?.textContent).toBe('生产消息入库')
-    for (const [label, name, title] of destinations) {
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
+    expect(container.querySelector('[data-page-route="production-message"] h2')?.textContent).toBe('原始消息')
+    for (const [label, name, selector, expectedText] of destinations) {
       const link = container.querySelector<HTMLButtonElement>(`.sidebar-nav button[aria-label="${label}"]`)!
       act(() => link.click())
-      const route = container.querySelector(`[data-page-route="${name}"]`)!
-      expect(route?.querySelector('h1')?.textContent, label).toBe(title)
+      const route = container.querySelector(`[data-page-route="${name}"]:not([hidden])`)!
+      expect(container.querySelector('[data-current-page-title]')?.textContent, label).toBe(label)
+      const marker = route?.querySelector(selector)
+      expect(marker, label).not.toBeNull()
+      if (expectedText !== null) expect(marker?.textContent, label).toBe(expectedText)
       expect(route.querySelector('[aria-label="正在加载页面"], [data-slot="skeleton"]'), label).toBeNull()
       expect(notifyReady).toHaveBeenLastCalledWith(name, 'static-routes')
     }

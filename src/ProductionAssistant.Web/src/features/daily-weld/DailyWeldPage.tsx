@@ -3,13 +3,14 @@ import { Check, Database, RefreshCw, Settings2, SlidersHorizontal } from 'lucide
 import { invoke } from '../../bridge/index'
 import { useLocalData } from '../../app/LocalData'
 import { isOperationAvailable } from '../../app/operationAvailability'
-import { PageHeader, PageShell } from '../../components/layout/PageShell'
+import { HeaderActions } from '../../components/layout/HeaderActionsContext'
+import { PageShell } from '../../components/layout/PageShell'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '../../components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '../../components/ui/input-group'
 import { Label } from '../../components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select'
@@ -225,11 +226,12 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
   }
 
   return <PageShell data-shadcn-surface="">
-    <PageHeader title="每日焊接数据模拟" actions={<>
+    <HeaderActions>
       <Badge variant="secondary" role="status" aria-label="焊接计划拆分进度" className="font-normal tabular-nums">第 {step} 步 · {WELD_STEPS[step - 1]}</Badge>
-      <Dialog open={bindingOpen} onOpenChange={changeBindingOpen}>
-        <DialogTrigger asChild><Button variant="outline" size="sm" disabled={locked}><Settings2 />焊接设置</Button></DialogTrigger>
-        <DialogContent aria-modal="true" closeLabel="关闭焊接设置" showCloseButton={busy !== 'binding'} className="max-h-[calc(100svh-2rem)] overflow-y-auto">
+      <Button type="button" variant="outline" size="sm" aria-haspopup="dialog" disabled={locked} onClick={() => changeBindingOpen(true)}><Settings2 />焊接设置</Button>
+    </HeaderActions>
+    <Dialog open={bindingOpen} onOpenChange={changeBindingOpen}>
+      <DialogContent aria-modal="true" closeLabel="关闭焊接设置" showCloseButton={busy !== 'binding'} className="max-h-[calc(100svh-2rem)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>焊接设置</DialogTitle>
             <DialogDescription>查看拆分规则和数据库绑定。</DialogDescription>
@@ -273,7 +275,6 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
           </Tabs>
         </DialogContent>
       </Dialog>
-    </>} />
 
     {busy === 'state' && <p role="status" className="text-sm text-muted-foreground tabular-nums">正在读取焊接配置…</p>}
     {error && !bindingOpen && !overwriteOpen && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
