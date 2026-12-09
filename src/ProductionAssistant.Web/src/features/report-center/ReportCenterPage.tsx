@@ -3,7 +3,7 @@ import { CalendarIcon, Copy, FileSpreadsheet, LoaderCircle, Settings2 } from 'lu
 import { zhCN } from 'date-fns/locale/zh-CN'
 import { invoke } from '../../bridge/index'
 import { useLocalData } from '../../app/LocalData'
-import { PageHeader, PageShell } from '../../components/layout/PageShell'
+import { PageShell } from '../../components/layout/PageShell'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -14,6 +14,7 @@ import { Input } from '../../components/ui/input'
 import { Label } from '../../components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
 import { Separator } from '../../components/ui/separator'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { formatDate } from '../../lib/calendar'
 import type { ReportCenterState, ReportRunProgress, ReportRunSummary } from '../../lib/types'
 
@@ -158,17 +159,19 @@ export function ReportCenterPage() {
   }
 
   return <PageShell data-shadcn-surface="">
-    <PageHeader
-      title="文件统计汇总"
-      actions={<>
-        <Badge variant={state?.authenticated ? 'secondary' : 'outline'} className="font-normal">
-          {busy === 'load' ? '加载中' : state?.authenticated ? '已验证登录' : '未验证登录'}
-        </Badge>
-        <Button variant="outline" size="icon" aria-label="报表设置" title="报表设置" disabled={!!busy || !state} onClick={() => changeSettings(true)}>
-          <Settings2 className="size-4" />
-        </Button>
-      </>}
-    />
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Badge variant={state?.authenticated ? 'secondary' : 'outline'} className="font-normal">
+        {busy === 'load' ? '加载中' : state?.authenticated ? '已验证登录' : '未验证登录'}
+      </Badge>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="outline" size="icon" className="size-8" aria-label="报表设置" disabled={!!busy || !state} onClick={() => changeSettings(true)}>
+            <Settings2 className="size-4" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>报表设置</TooltipContent>
+      </Tooltip>
+    </div>
 
     {error && (
       <Alert variant="destructive" role="alert">

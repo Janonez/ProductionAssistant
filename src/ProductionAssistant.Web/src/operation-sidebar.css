@@ -3,30 +3,38 @@
 body:has([data-slot='sidebar-wrapper']) { margin: 0; min-width: 0; overflow: hidden; }
 
 .pa-shell-theme[data-slot='sidebar-wrapper'] {
-  --host-titlebar: 0px;
+  --host-titlebar: 44px;
+  box-sizing: border-box;
+  height: 100svh;
+  min-height: 0;
+  overflow: hidden;
   padding-top: var(--host-titlebar);
-  background: var(--sidebar);
-}
-.pa-shell-theme[data-electron='true'] { --host-titlebar: env(titlebar-area-height, 32px); }
-/* Only this reserved strip drags the window. All React controls stay below it;
-   Electron owns hit-testing and Snap Layouts for the native window buttons. */
-.pa-shell-theme[data-electron='true'] .pa-electron-titlebar {
-  position: fixed;
-  top: env(titlebar-area-y, 0px);
-  left: env(titlebar-area-x, 0px);
-  width: env(titlebar-area-width, 100%);
-  height: var(--host-titlebar);
-  display: flex;
-  align-items: center;
-  padding-inline: 12px;
   background: var(--background);
-  color: var(--foreground);
-  font-size: 12px;
-  user-select: none;
+}
+.pa-shell-theme [data-slot='sidebar-inset'] {
+  min-height: 0 !important;
+  height: auto !important;
+}
+.pa-shell-theme[data-electron='true'] { --host-titlebar: env(titlebar-area-height, 44px); }
+.pa-shell-theme .pa-unified-header {
+  top: 0;
+  height: var(--host-titlebar);
+}
+/* Only the unified top bar drags the window in Electron; interactive controls stay no-drag. */
+.pa-shell-theme[data-electron='true'] .pa-unified-header {
+  top: env(titlebar-area-y, 0px);
   -webkit-app-region: drag;
+}
+.pa-shell-theme[data-electron='true'] .pa-unified-header-row {
+  margin-left: env(titlebar-area-x, 0px);
+  width: env(titlebar-area-width, 100%);
+  padding-right: 0.5rem;
+}
+.pa-shell-theme[data-electron='true'] .pa-unified-header :is(button, a, input, select, textarea, [role='button'], [data-slot='app-logo'], [data-slot='sidebar-trigger'], [data-slot='breadcrumb'], [data-slot='header-actions'], [data-slot='header-actions'] *) {
+  -webkit-app-region: no-drag;
 }
 .pa-shell-theme [data-slot='sidebar-container'] {
   top: var(--host-titlebar);
   height: calc(100svh - var(--host-titlebar));
 }
-.pa-page-scroll { container-type: inline-size; overscroll-behavior: contain; }
+.pa-page-scroll { container-type: inline-size; overscroll-behavior: contain; scrollbar-gutter: stable; }

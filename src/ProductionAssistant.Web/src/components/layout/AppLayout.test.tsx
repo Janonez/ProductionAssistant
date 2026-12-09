@@ -5,6 +5,7 @@ import { App } from '../../app/App'
 import { SIDEBAR_MODULES } from '../../routes/routeTable'
 import * as routeTable from '../../routes/routeTable'
 import { AppLayout, hasElectronTitleBar } from './AppLayout'
+import { HeaderActions } from './HeaderActionsContext'
 import { ThemeProvider } from './ThemeProvider'
 
 const { invoke, notifyReady } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady: vi.fn() }))
@@ -27,7 +28,7 @@ describe('transplanted shadcn application shell', () => {
   const navButton = (name: string) => container.querySelector<HTMLButtonElement>(`[data-sidebar="content"] button[aria-label="${name}"]`)!
   const breadcrumbItems = () => [...container.querySelectorAll('[data-slot="breadcrumb"] [data-slot="breadcrumb-item"]')].map(item => item.textContent)
   const openThemeMenu = async () => {
-    await act(async () => container.querySelector('[data-slot="dropdown-menu-trigger"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    await act(async () => container.querySelector('[aria-label="切换主题"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
   }
   const settings = {
     notion: { configured: false, rootPageId: '', dataSourceCount: 0, lastSyncedAt: '', sources: [] },
@@ -77,25 +78,21 @@ describe('transplanted shadcn application shell', () => {
       expect(breadcrumbItems()).toEqual([module.category, module.name])
       const content = container.querySelector('[data-page-route]')!
       expect(content.getAttribute('data-page-route')).toBe(module.route)
-      const isShell = module.route === 'production-message' || module.route === 'daily-weld' || module.route === 'database-viewer' || module.route === 'plan-pdf' || module.route === 'production-meeting' || module.route === 'report-center' || (module.route === 'daily-report' && module.taskType !== 'tencent_sheet_fill')
+      const isShell = true
       expect(content.parentElement?.classList.contains('p-0')).toBe(isShell)
       if (module.taskType === 'tencent_sheet_fill') {
-        expect(content.parentElement?.classList.contains('px-4')).toBe(true)
-        expect(content.parentElement?.classList.contains('py-6')).toBe(true)
-        expect(container.querySelector<HTMLDivElement>('.pa-page-scroll')!.style.scrollbarGutter).toBe('stable')
         expect(content.classList.contains('pa-legacy-content')).toBe(false)
-        expect(content.hasAttribute('data-shadcn-surface')).toBe(true)
+        expect(content.hasAttribute('data-shadcn-surface')).toBe(false)
         expect(content.closest('.pa-shell-theme')).toBe(shell)
         expect(content.querySelector('[aria-label="集团填报工作台"]')).not.toBeNull()
       } else {
-        expect(container.querySelector<HTMLDivElement>('.pa-page-scroll')!.style.scrollbarGutter).toBe('')
-        expect(content.classList.contains('pa-legacy-content')).toBe(!isShell)
+        expect(content.classList.contains('pa-legacy-content')).toBe(false)
         expect(content.hasAttribute('data-shadcn-surface')).toBe(false)
       }
       expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
     }
     const query = location.search
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click())
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-haspopup="dialog"]')!.click())
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.closest('.pa-shell-theme')?.classList.contains('dark')).toBe(true)
     expect(dialog.closest('[data-shadcn-surface]')).not.toBeNull()
@@ -143,7 +140,6 @@ describe('transplanted shadcn application shell', () => {
       if (module.taskType === 'tencent_sheet_fill') {
         const workbench = container.querySelector('[aria-label="集团填报工作台"]')!
         expect(workbench).not.toBeNull()
-        expect(workbench.querySelector('h1')!.textContent).toBe('集团填报')
         expect([...workbench.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(['概览', '记录', '设置'])
         expect(container.querySelector('[data-page-route] [data-business-page]')).toBeNull()
       } else {
@@ -220,7 +216,8 @@ describe('transplanted shadcn application shell', () => {
     const sidebar = container.querySelector('[data-slot="sidebar"]')!
     const content = container.querySelector('[data-page-route]')!
     expect(content.getAttribute('data-page-route')).toBe('daily-report')
-    expect(content.hasAttribute('data-shadcn-surface')).toBe(true)
+    expect(content.hasAttribute('data-shadcn-surface')).toBe(false)
+    expect(content.querySelector('main[data-shadcn-surface]')).not.toBeNull()
     expect(container.querySelector('.pa-legacy-content')).toBeNull()
     expect(container.querySelector('[aria-label="集团填报工作台"]')).not.toBeNull()
     expect(navButton('集团填报').getAttribute('aria-current')).toBe('page')
@@ -257,28 +254,41 @@ describe('transplanted shadcn application shell', () => {
     expect(navButton('数据查询').getAttribute('aria-current')).toBe('page')
     expect(breadcrumbItems()).toEqual([module.category, module.name])
   })
-  it('opens the existing SettingsModal from Header and sidebar without changing the route', async () => {
+  it('opens the existing SettingsModal from sidebar without changing the route', async () => {
     const updated = vi.fn()
     window.addEventListener('production-settings-updated', updated)
     try {
-      for (const selector of ['[aria-label="打开设置"]', '.sidebar-bottom button']) {
-        const trigger = container.querySelector<HTMLButtonElement>(selector)!
-        await act(async () => { trigger.focus(); trigger.click() })
-        const dialog = document.querySelector('[role="dialog"]')!
-        expect(container.getAttribute('aria-hidden')).toBe('true')
-        expect(dialog.closest('[aria-hidden="true"]')).toBeNull()
-        expect(dialog.contains(document.activeElement)).toBe(true)
-        expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('设置')
-        await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click())
-        await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-        expect(document.querySelector('[role="dialog"]')).toBeNull()
-        expect(document.activeElement).toBe(trigger)
-        expect(container.hasAttribute('aria-hidden')).toBe(false)
-        expect(location.search).toBe('?loadId=document-one')
-      }
+      expect(container.querySelector('[aria-label="页面工具栏"] [aria-label="打开设置"]')).toBeNull()
+      expect(container.querySelector('[aria-label="页面工具栏"] [aria-label="切换主题"]')).toBeNull()
+      const trigger = container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-haspopup="dialog"]')!
+      await act(async () => { trigger.focus(); trigger.click() })
+      const dialog = document.querySelector('[role="dialog"]')!
+      expect(container.getAttribute('aria-hidden')).toBe('true')
+      expect(dialog.closest('[aria-hidden="true"]')).toBeNull()
+      expect(dialog.contains(document.activeElement)).toBe(true)
+      expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('设置')
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click())
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+      expect(container.hasAttribute('aria-hidden')).toBe(false)
+      expect(location.search).toBe('?loadId=document-one')
       expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.open')).toHaveLength(1)
-      expect(updated).toHaveBeenCalledTimes(2)
+      expect(updated).toHaveBeenCalledTimes(1)
     } finally { window.removeEventListener('production-settings-updated', updated) }
+  })
+  it('portals HeaderActions into the AppHeader slot when inside AppLayout', async () => {
+    await act(async () => root.render(
+      <ThemeProvider>
+        <AppLayout route="production-message" layout="shell" navigate={vi.fn()} openSettings={vi.fn()}>
+          <HeaderActions><button type="button">页面操作</button></HeaderActions>
+        </AppLayout>
+      </ThemeProvider>
+    ))
+    const headerSlot = container.querySelector('[aria-label="页面工具栏"] [data-slot="header-actions"]')!
+    expect(headerSlot).not.toBeNull()
+    expect(headerSlot.querySelector('button')?.textContent).toBe('页面操作')
+    expect(container.querySelectorAll('[data-slot="header-actions"]')).toHaveLength(1)
   })
   it('does not consume editor/form Ctrl+B shortcuts', async () => {
     const editor = document.createElement('textarea')
@@ -300,9 +310,39 @@ describe('transplanted shadcn application shell', () => {
     expect(notifyReady).toHaveBeenLastCalledWith('plan-pdf', 'document-two')
     expect(container.querySelector('.pa-shell-theme')?.classList.contains('dark')).toBe(true)
   })
-  it('reserves the native title-bar inset only for Electron', async () => {
+  it('uses native Split View (variant="sidebar") with full-bleed SidebarInset and aligned unified header', async () => {
     expect(container.querySelector('[data-electron]')?.getAttribute('data-electron')).toBe('false')
     expect(container.querySelector('.pa-electron-titlebar')).toBeNull()
+    const sidebar = container.querySelector('[data-slot="sidebar"]')!
+    expect(sidebar.getAttribute('data-variant')).toBe('sidebar')
+    const header = container.querySelector('[aria-label="页面工具栏"]')!
+    expect(header.className).toContain('h-11')
+    expect(header.className).toContain('bg-background')
+    expect(header.className).toContain('border-b')
+    expect(header.querySelector('[data-slot="separator"]')).toBeNull()
+    expect(container.querySelector('[data-slot="sidebar-inset"]')?.contains(header)).toBe(false)
+    const wrapper = container.querySelector('[data-slot="sidebar-wrapper"]')!
+    expect(wrapper.className).toContain('h-svh')
+    expect(wrapper.className).toContain('overflow-hidden')
+    const inset = container.querySelector('[data-slot="sidebar-inset"]')!
+    expect(inset.className).toContain('overflow-hidden')
+    expect(inset.className).toContain('bg-background')
+    const insetTokens = inset.className.split(/\s+/)
+    expect(insetTokens).not.toContain('rounded-xl')
+    expect(insetTokens).not.toContain('mr-2')
+    expect(insetTokens).not.toContain('mb-2')
+    expect(insetTokens).not.toContain('shadow-xs')
+    const leftBrand = header.querySelector('[data-slot="header-sidebar-brand"]')!
+    expect(leftBrand.className).toContain('bg-sidebar')
+    expect(leftBrand.className).toContain('border-r')
+    expect(leftBrand.querySelector('[data-slot="app-logo"]')).not.toBeNull()
+    expect(leftBrand.querySelector('[data-slot="sidebar-trigger"]')).not.toBeNull()
+    const rightBar = header.querySelector('[data-slot="header-content-bar"]')!
+    expect(rightBar.className).toContain('bg-background')
+    expect(rightBar.querySelector('[data-slot="breadcrumb"]')).not.toBeNull()
+    expect(leftBrand.contains(rightBar.querySelector('[data-slot="breadcrumb"]'))).toBe(false)
+    const actionsSlot = rightBar.querySelector('[data-slot="header-actions"]')!
+    expect(actionsSlot.childElementCount).toBe(0)
     expect(hasElectronTitleBar({ protocol: 'pa:', hostname: 'app' })).toBe(true)
     expect(hasElectronTitleBar({ protocol: 'http:', hostname: 'localhost' })).toBe(false)
     expect(hasElectronTitleBar({ protocol: 'https:', hostname: 'example.com' })).toBe(false)

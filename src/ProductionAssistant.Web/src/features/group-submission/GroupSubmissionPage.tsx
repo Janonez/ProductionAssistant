@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLocalData } from '../../app/LocalData'
+import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/button'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs'
@@ -50,15 +51,16 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
   const configurationError = listError
     ? <Alert variant="destructive"><AlertDescription>{listError}<Button variant="outline" onClick={() => setListReload(value => value + 1)}>重新读取连接列表</Button></AlertDescription></Alert>
     : jobError ? <Alert variant="destructive"><AlertDescription>{jobError}<Button variant="outline" onClick={() => setJobReload(value => value + 1)}>重新读取文档配置</Button></AlertDescription></Alert> : undefined
-  return <section aria-label="集团填报工作台" className="mx-auto w-full max-w-5xl space-y-6">
-    <header><h1 className="text-2xl font-semibold tracking-tight">集团填报</h1></header>
-    <Tabs value={tab} onValueChange={value => { if (value === 'settings') setSettingsOpened(true); if (value === 'history') setHistoryOpened(true); setTab(value) }} className="gap-5">
-      <TabsList aria-label="集团填报"><TabsTrigger value="submission">概览</TabsTrigger><TabsTrigger value="history">记录</TabsTrigger><TabsTrigger value="settings">设置</TabsTrigger></TabsList>
-      <TabsContent value="submission" forceMount hidden={tab !== 'submission'}><SubmissionWorkbench key={job?.id ?? 'new'} businessDate={job?.businessDate} connected={ready && !!job} loading={!ready && !configurationError} error={configurationError} configure={() => { setSettingsOpened(true); setTab('settings') }} /></TabsContent>
-      <TabsContent value="history" forceMount hidden={tab !== 'history'}>{listError ? configurationError : listReady && historyOpened && <SubmissionHistory key={selectedId || 'new'} id={selectedId || undefined} />}</TabsContent>
-      <TabsContent value="settings" forceMount hidden={tab !== 'settings'}>{settingsOpened &&
-        <SubmissionSettings configurationLoading={!ready && !job} configurationError={configurationError} job={job} onSaved={value => { local.set('tencentSheet.get', value, { id: value.id }); setJob(value) }} onCreated={setSelectedId} openSettings={openSettings} />
-      }</TabsContent>
-    </Tabs>
-  </section>
+  return <PageShell data-shadcn-surface="">
+    <section aria-label="集团填报工作台" className="mx-auto w-full max-w-5xl space-y-6">
+      <Tabs value={tab} onValueChange={value => { if (value === 'settings') setSettingsOpened(true); if (value === 'history') setHistoryOpened(true); setTab(value) }} className="gap-5">
+        <TabsList aria-label="集团填报"><TabsTrigger value="submission">概览</TabsTrigger><TabsTrigger value="history">记录</TabsTrigger><TabsTrigger value="settings">设置</TabsTrigger></TabsList>
+        <TabsContent value="submission" forceMount hidden={tab !== 'submission'}><SubmissionWorkbench key={job?.id ?? 'new'} businessDate={job?.businessDate} connected={ready && !!job} loading={!ready && !configurationError} error={configurationError} configure={() => { setSettingsOpened(true); setTab('settings') }} /></TabsContent>
+        <TabsContent value="history" forceMount hidden={tab !== 'history'}>{listError ? configurationError : listReady && historyOpened && <SubmissionHistory key={selectedId || 'new'} id={selectedId || undefined} />}</TabsContent>
+        <TabsContent value="settings" forceMount hidden={tab !== 'settings'}>{settingsOpened &&
+          <SubmissionSettings configurationLoading={!ready && !job} configurationError={configurationError} job={job} onSaved={value => { local.set('tencentSheet.get', value, { id: value.id }); setJob(value) }} onCreated={setSelectedId} openSettings={openSettings} />
+        }</TabsContent>
+      </Tabs>
+    </section>
+  </PageShell>
 }

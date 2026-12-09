@@ -64,7 +64,7 @@ describe('connected production message workflow', () => {
   })
 
   it('keeps field edits local and only rechecks after the target date changes', async () => {
-    expect(container.querySelector('main header h1')?.textContent).toBe('生产消息入库')
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
     expect(container.querySelectorAll('.desktop-shell > .desktop-shell-navigation .sidebar')).toHaveLength(1)
     expect(container.querySelector('[aria-current="page"]')?.textContent).toContain('生产消息')
     expect(container.querySelector('[data-slot=card]')).toBeTruthy()
@@ -380,13 +380,13 @@ describe('production message Demo UI', () => {
 
     expect(container.querySelectorAll('.desktop-shell > .desktop-shell-navigation .sidebar')).toHaveLength(1)
     const route = container.querySelector('[data-page-route="production-message"]')
-    expect(route?.querySelector('main header h1')?.textContent).toBe('生产消息入库')
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
     expect(route?.matches('.pa-legacy-content')).toBe(false)
     expect(route?.querySelector('.pa-legacy-content')).toBeNull()
     expect(route?.querySelector('[data-slot=card] [data-slot=separator]')).toBeTruthy()
     const progress = container.querySelector('[data-slot="badge"][role="status"][aria-label="生产消息入库进度"]')
     expect(progress?.textContent).toBe('第 1 步 · 录入消息')
-    const templateConfig = [...container.querySelectorAll('header button')].find(button => button.textContent === '数据库绑定') as HTMLButtonElement
+    const templateConfig = [...container.querySelectorAll('main button')].find(button => button.textContent === '数据库绑定') as HTMLButtonElement
     expect(templateConfig.getAttribute('aria-haspopup')).toBe('dialog')
     expect(templateConfig.disabled).toBe(false)
     expect(container.querySelector<HTMLTextAreaElement>('textarea[data-slot="textarea"][aria-label="原始消息"]')?.value).toBe('')
@@ -423,7 +423,7 @@ describe('production message Demo UI', () => {
     const root = createRoot(container)
     await act(async () => { root.render(<App />) })
     await act(async () => { await vi.dynamicImportSettled() })
-    await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('header button')].find(button => button.textContent === '数据库绑定')!.click() })
+    await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('main button')].find(button => button.textContent === '数据库绑定')!.click() })
 
     expect(document.querySelectorAll('.pm-binding-dialog [data-slot="select-trigger"]')).toHaveLength(2)
     expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('下料业务板块')
@@ -472,7 +472,8 @@ describe('shared operation sidebar', () => {
     await act(async () => { await vi.dynamicImportSettled() })
 
     const weldRoute = container.querySelector('[data-page-route="daily-weld"]')
-    expect(weldRoute?.querySelector('h1')?.textContent).toBe('每日焊接数据模拟')
+    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('每日焊接')
+    expect(weldRoute?.querySelector('h2')?.textContent).toBe('计划信息')
     expect(weldRoute?.matches('.pa-legacy-content')).toBe(false)
     expect(weldRoute?.querySelector('.production-message-demo')).toBeNull()
     expect(weldRoute?.parentElement?.classList.contains('p-0')).toBe(true)

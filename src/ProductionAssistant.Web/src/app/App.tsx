@@ -5,6 +5,7 @@ import { useHostRoute } from '../hooks/useHostRoute'
 import { RouteReady } from '../routes/RouteReady'
 import { ROUTES, resolveRouteLayout } from '../routes/routeTable'
 import { AppLayout } from '../components/layout/AppLayout'
+import { PageActiveProvider } from '../components/layout/HeaderActionsContext'
 import { LocalServiceBoundary } from '../components/layout/LocalServiceBoundary'
 import { ThemeProvider } from '../components/layout/ThemeProvider'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../components/ui/dialog'
@@ -59,14 +60,16 @@ export function App() {
         data-shadcn-surface={layout === 'framed' ? '' : undefined}
         data-page-route={active ? page.route : undefined}
       >
-        <LoadBoundary>
-          {active && <RouteReady route={page.route} loadId={loadId} />}
-          {productionMessage && page.taskType !== null
-            ? <LocalServiceBoundary>{ready => <ProductionMessagePage serviceReady={ready} />}</LocalServiceBoundary>
-            : <LocalServiceBoundary>
-              {page.taskType === null ? <p role="alert">任务分类无效，请从左侧重新选择业务分类。</p> : page.route === ROUTES.dailyWeld ? <DailyWeldPage openSettings={() => setSettingsOpen(true)} /> : page.route === ROUTES.databaseViewer ? <DatabaseViewerPage openSettings={() => setSettingsOpen(true)} /> : page.route === ROUTES.productionMeeting ? <ProductionMeetingPage /> : page.route === ROUTES.planPdf ? <PlanPdfPage /> : page.route === ROUTES.reportCenter ? <ReportCenterPage /> : group ? <main><GroupSubmissionPage openSettings={() => setSettingsOpen(true)} /></main> : <AutomationPage taskType={page.taskType} openSettings={() => setSettingsOpen(true)} />}
-            </LocalServiceBoundary>}
-        </LoadBoundary>
+        <PageActiveProvider active={active}>
+          <LoadBoundary>
+            {active && <RouteReady route={page.route} loadId={loadId} />}
+            {productionMessage && page.taskType !== null
+              ? <LocalServiceBoundary>{ready => <ProductionMessagePage serviceReady={ready} />}</LocalServiceBoundary>
+              : <LocalServiceBoundary>
+                {page.taskType === null ? <p role="alert">任务分类无效，请从左侧重新选择业务分类。</p> : page.route === ROUTES.dailyWeld ? <DailyWeldPage openSettings={() => setSettingsOpen(true)} /> : page.route === ROUTES.databaseViewer ? <DatabaseViewerPage openSettings={() => setSettingsOpen(true)} /> : page.route === ROUTES.productionMeeting ? <ProductionMeetingPage /> : page.route === ROUTES.planPdf ? <PlanPdfPage /> : page.route === ROUTES.reportCenter ? <ReportCenterPage /> : group ? <GroupSubmissionPage openSettings={() => setSettingsOpen(true)} /> : <AutomationPage taskType={page.taskType} openSettings={() => setSettingsOpen(true)} />}
+              </LocalServiceBoundary>}
+          </LoadBoundary>
+        </PageActiveProvider>
       </div>})}
     </AppLayout>
     {settingsOpen && <LoadBoundary onClose={closeSettings}><SettingsModal open onClose={closeSettings} /></LoadBoundary>}

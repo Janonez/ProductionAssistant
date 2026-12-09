@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { OperationSidebar } from './OperationSidebar'
 import { SidebarProvider } from '../ui/sidebar'
+import { ThemeProvider } from './ThemeProvider'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -13,7 +14,7 @@ describe('operation sidebar compatibility', () => {
     const navigate = vi.fn()
     const openSettings = vi.fn()
     try {
-      await act(async () => root.render(createElement(SidebarProvider, null, createElement(OperationSidebar, { active: 'daily-weld', navigate, openSettings }))))
+      await act(async () => root.render(createElement(ThemeProvider, null, createElement(SidebarProvider, null, createElement(OperationSidebar, { active: 'daily-weld', navigate, openSettings })))))
       const sections = Array.from(container.querySelectorAll('.sidebar-section'))
       expect(sections.map(section => ({
         category: section.querySelector('.sidebar-section-label')?.textContent,
@@ -45,7 +46,7 @@ describe('operation sidebar compatibility', () => {
     const container = document.createElement('div')
     const root = createRoot(container)
     try {
-      await act(async () => root.render(createElement(SidebarProvider, null, createElement(OperationSidebar, { active: 'daily-weld', navigate: vi.fn(), openSettings: vi.fn() }))))
+      await act(async () => root.render(createElement(ThemeProvider, null, createElement(SidebarProvider, null, createElement(OperationSidebar, { active: 'daily-weld', navigate: vi.fn(), openSettings: vi.fn() })))))
       const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('.sidebar-nav button'))
       const iconClasses = buttons.map(button => {
         const svg = button.querySelector('svg')
@@ -67,6 +68,24 @@ describe('operation sidebar compatibility', () => {
         'lucide-database',
       ])
       expect(new Set(iconClasses).size).toBe(10)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('removes the brand header and lays out settings and theme switch responsively in footer', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(createElement(ThemeProvider, null, createElement(SidebarProvider, { defaultOpen: false }, createElement(OperationSidebar, { active: 'production-message', navigate: vi.fn(), openSettings: vi.fn() })))))
+      expect(container.querySelector('[data-slot="sidebar-header"]')).toBeNull()
+      const footerItem = container.querySelector('.sidebar-bottom [data-slot="sidebar-menu-item"]')!
+      expect(footerItem.className).toContain('flex')
+      expect(footerItem.className).toContain('group-data-[collapsible=icon]:flex-col')
+      const settingsBtn = footerItem.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+      const themeBtn = footerItem.querySelector<HTMLButtonElement>('button[aria-label="切换主题"]')!
+      expect(settingsBtn.getAttribute('aria-label')).toBe('设置')
+      expect(themeBtn.className).toContain('size-8')
     } finally {
       await act(async () => root.unmount())
     }

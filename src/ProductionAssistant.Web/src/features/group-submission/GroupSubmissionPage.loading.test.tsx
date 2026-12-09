@@ -26,7 +26,7 @@ it('renders settings on the first click and confines config reads and failures t
   const headings = () => [...panel().querySelectorAll('h2')].map(node => node.textContent)
   try {
     await act(async () => root.render(<GroupSubmissionPage />))
-    expect(container.querySelector('h1')?.textContent).toBe('集团填报')
+    expect(container.querySelector('[aria-label="集团填报工作台"]')).not.toBeNull()
     expect(panel().textContent).toContain('获取数据 → 检查目标 → 确认填报')
     expect(panel().querySelector('[aria-label="本次填报数据"]')).not.toBeNull()
     expect(panel().querySelectorAll('tbody tr')).toHaveLength(4)

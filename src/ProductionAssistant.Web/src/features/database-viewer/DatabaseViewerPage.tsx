@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Calendar as CalendarIcon, Database, ExternalLink, RefreshCw, Search, Settings2, X } from 'lucide-react'
 import { toast } from 'sonner'
-import { PageHeader, PageShell } from '../../components/layout/PageShell'
+import { PageShell } from '../../components/layout/PageShell'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -308,39 +308,33 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
 
   return (
     <PageShell data-page="database-viewer" data-shadcn-surface="">
-      <PageHeader
-        title="数据查询"
-        description="按关键词查项目或业务信息，或按日期查当日业务，点击字段值即可复制。"
-        actions={
-          <>
-            {tableOptions.length > 0 && (
-              <Badge variant="secondary" className="font-normal tabular-nums">已接入 {tableOptions.length} 张表</Badge>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={catalogLoading}
-              onClick={() => void refreshCatalogState()}
-            >
-              <RefreshCw className={catalogLoading ? 'size-4 animate-spin' : 'size-4'} />
-              <span>{catalogLoading ? '刷新中…' : '刷新目录'}</span>
-            </Button>
-            {teableExternalUrl && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={openingExternal}
-                onClick={() => void handleOpenTeable()}
-              >
-                <ExternalLink className="size-4" />
-                <span>{openingExternal ? '正在打开…' : '打开 Teable'}</span>
-              </Button>
-            )}
-          </>
-        }
-      />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {tableOptions.length > 0 && (
+          <Badge variant="secondary" className="font-normal tabular-nums">已接入 {tableOptions.length} 张表</Badge>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={catalogLoading}
+          onClick={() => void refreshCatalogState()}
+        >
+          <RefreshCw className={catalogLoading ? 'size-4 animate-spin' : 'size-4'} />
+          <span>{catalogLoading ? '刷新中…' : '刷新目录'}</span>
+        </Button>
+        {teableExternalUrl && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={openingExternal}
+            onClick={() => void handleOpenTeable()}
+          >
+            <ExternalLink className="size-4" />
+            <span>{openingExternal ? '正在打开…' : '打开 Teable'}</span>
+          </Button>
+        )}
+      </div>
 
       {configured === false ? (
         <Card className="shadow-xs">

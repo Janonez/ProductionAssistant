@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileSpreadsheet, FolderOpen, LoaderCircle } from 'lucide-react'
 import { invoke } from '../../bridge/index'
-import { PageHeader, PageShell } from '../../components/layout/PageShell'
+import { PageShell } from '../../components/layout/PageShell'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -44,10 +44,9 @@ export function ProductionMeetingPage() {
   }
 
   return <PageShell data-shadcn-surface="">
-    <PageHeader
-      title="生产会资料拆分"
-      actions={<Badge variant="secondary" className="font-normal">{busy === 'export' ? '正在拆分' : result ? '拆分完成' : '等待拆分'}</Badge>}
-    />
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Badge variant="secondary" className="font-normal">{busy === 'export' ? '正在拆分' : result ? '拆分完成' : '等待拆分'}</Badge>
+    </div>
 
     {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
 

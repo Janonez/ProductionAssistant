@@ -18,7 +18,7 @@ describe('route table compatibility', () => {
     expect(resolveRouteLayout(ROUTES.planPdf)).toBe('shell')
     expect(resolveRouteLayout(ROUTES.productionMeeting)).toBe('shell')
     expect(resolveRouteLayout(ROUTES.reportCenter)).toBe('shell')
-    expect(resolveRouteLayout(ROUTES.dailyReport, 'tencent_sheet_fill')).toBe('framed')
+    expect(resolveRouteLayout(ROUTES.dailyReport, 'tencent_sheet_fill')).toBe('shell')
     for (const taskType of ['', 'daily_report', 'notion_fill'] as const) {
       expect(resolveRouteLayout(ROUTES.dailyReport, taskType)).toBe('shell')
     }

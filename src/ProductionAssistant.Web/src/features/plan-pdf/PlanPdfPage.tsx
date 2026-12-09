@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileCheck2, FolderOpen, LoaderCircle } from 'lucide-react'
 import { invoke } from '../../bridge/index'
-import { PageHeader, PageShell } from '../../components/layout/PageShell'
+import { PageShell } from '../../components/layout/PageShell'
 import { cn } from '../../components/layout/utils'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
@@ -80,10 +80,9 @@ export function PlanPdfPage() {
   const filteredIssues = audit?.issues.filter(issue => filter === '全部' || issue.severity === filter) ?? []
 
   return <PageShell data-shadcn-surface="">
-    <PageHeader
-      title="挂网计划导出"
-      actions={<Badge variant="secondary" className="font-normal tabular-nums">{status}</Badge>}
-    />
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Badge variant="secondary" className="font-normal tabular-nums">{status}</Badge>
+    </div>
 
     <Card className="gap-0 border-border/80 py-0 shadow-xs">
       <CardContent className="space-y-4 p-6">
