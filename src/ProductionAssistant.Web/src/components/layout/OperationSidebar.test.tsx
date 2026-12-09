@@ -40,4 +40,35 @@ describe('operation sidebar compatibility', () => {
       await act(async () => root.unmount())
     }
   })
+
+  it('renders a distinct icon for each of the 10 navigation items', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(createElement(SidebarProvider, null, createElement(OperationSidebar, { active: 'daily-weld', navigate: vi.fn(), openSettings: vi.fn() }))))
+      const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('.sidebar-nav button'))
+      const iconClasses = buttons.map(button => {
+        const svg = button.querySelector('svg')
+        expect(svg).not.toBeNull()
+        const lucideClass = Array.from(svg!.classList).find(cls => cls.startsWith('lucide-') && cls !== 'lucide')
+        expect(lucideClass).toBeDefined()
+        return lucideClass!
+      })
+      expect(iconClasses).toEqual([
+        'lucide-inbox',
+        'lucide-calendar-check',
+        'lucide-package-plus',
+        'lucide-file-text',
+        'lucide-chart-no-axes-combined',
+        'lucide-file-output',
+        'lucide-files',
+        'lucide-send',
+        'lucide-list-checks',
+        'lucide-database',
+      ])
+      expect(new Set(iconClasses).size).toBe(10)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
 })
