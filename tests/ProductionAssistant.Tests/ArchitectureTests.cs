@@ -144,8 +144,13 @@ public sealed class ArchitectureTests
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.open"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.login"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.loginAgreement"));
-        foreach (var action in new[] { "Status", "Open", "Verify", "Close" })
+        foreach (var action in new[] { "Open", "Close" })
             Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSheet.session" + action));
+        foreach (var action in new[] { "Status", "Verify", "Clear", "LoginBegin", "LoginStatus", "LoginCancel" })
+        {
+            Assert.True(PrototypeBridgeProtocol.IsAllowed("settings.tencentSession" + action));
+            Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSheet.session" + action));
+        }
         foreach (var op in new[] { "positionRecordStart", "positionRecordStatus", "positionRecordAction", "positionRecordCancel", "positionPreview" })
             Assert.True(PrototypeBridgeProtocol.IsAllowed("tencentSheet." + op));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("tencentSite.pick"));

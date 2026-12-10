@@ -50,7 +50,7 @@ beforeEach(() => {
       return { id: 'created' }
     }
     if (operation === 'tencentSheet.get') return { id: payload.id, config: { documentUrl: 'https://docs.qq.com/sheet/fixture', fields: [], rules: {} } }
-    if (operation === 'tencentSheet.sessionStatus') return closed
+    if (operation === 'settings.tencentSessionStatus') return closed
     throw new Error(`Unexpected operation in category test: ${operation}`)
   })
   notifyReady.mockReset()

@@ -62,7 +62,7 @@ it.each([
     expect(container.querySelector('[aria-label="集团填报设置"]')).toBe(settings)
     expect(container.querySelector('[aria-label="文档连接"]')).toBe(connection)
     expect(container.querySelectorAll('.skeleton-block, [data-slot=skeleton]')).toHaveLength(0)
-    expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session'))).toBe(false)
+    expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession'))).toBe(false)
     for (const operation of ['automation.list', 'tencentSheet.get', 'tencentSheet.runs', 'tencentSheet.getConnectionSummary', 'settings.open'])
       expect(calls(operation), operation).toBe(1)
   } finally { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }

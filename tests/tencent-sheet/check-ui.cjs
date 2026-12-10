@@ -208,13 +208,13 @@ async function main(){
         }
         if(request.operation==='tencentSheet.runs')data={runs:[{id:'old-run',businessDate:'2026-08-30',time:'2026-08-31 08:30:00',source:'automatic',status:'失败或待确认',phase:'write',error:'刷新回读未确认',data:[{Id:'cut',Name:'下料量',Value:0,Unit:'吨',Source:'本地历史来源',Period:'2026-08-30',RecordCount:1}]}]};
         if(request.operation==='tencentSheet.runs'&&Number.isInteger(window.historyCount))data.runs=Array.from({length:window.historyCount},(_,index)=>({...data.runs[0],id:`run-${index}`}));
-        if(request.operation.startsWith('tencentSheet.session')){
+        if(request.operation.startsWith('tencentSheet.session') || request.operation.startsWith('settings.tencentSession')){
           window.sessionOperations=(window.sessionOperations||[]).concat(request.operation);
           if(request.operation.endsWith('Open'))window.sessionState='login-required';
           if(request.operation.endsWith('Close'))window.sessionState='closed';
           const state=window.sessionState||'closed',authenticated=['authenticated','access-denied'].includes(state);
           data={state,browserOpen:state!=='closed',authentication:authenticated?'authenticated':state==='login-required'?'required':'unknown',documentAccess:state==='authenticated'?'allowed':state==='access-denied'?'denied':'unknown',editPermission:'unknown',verifiedAt:null,message:'本地会话 UI 测试状态'};
-          if(request.operation==='tencentSheet.sessionVerify' && window.verifyGroupConnection){
+          if(request.operation==='settings.tencentSessionVerify' && window.verifyGroupConnection){
             window.verifyGroupConnection=false;
             const checkedAt=new Date().toISOString(), targetDocumentUrl=request.payload.documentUrl;
             summary={configRevision:0,state:'Connected',confirmedAt:checkedAt};

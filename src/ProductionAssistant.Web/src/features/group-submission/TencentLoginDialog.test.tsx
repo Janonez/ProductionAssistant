@@ -63,7 +63,7 @@ it('keeps a fixed QR area through scanned, confirming and server authentication 
   await tick(900)
   expect(document.querySelector('[role=dialog]')).toBeNull()
   expect(operations()).toEqual([
-    'tencentSheet.sessionLoginBegin', 'tencentSheet.sessionLoginStatus', 'tencentSheet.sessionLoginStatus', 'tencentSheet.sessionLoginStatus',
+    'settings.tencentSessionLoginBegin', 'settings.tencentSessionLoginStatus', 'settings.tencentSessionLoginStatus', 'settings.tencentSessionLoginStatus',
   ])
 })
 
@@ -98,17 +98,17 @@ it('accepts the agreement while prewarming and forwards it once the Worker asks'
   expect(checkbox()?.disabled).toBe(false)
   await act(async () => checkbox()!.click())
   expect(checkbox()?.getAttribute('aria-checked')).toBe('true')
-  expect(operations()).toEqual(['tencentSheet.sessionLoginBegin'])
+  expect(operations()).toEqual(['settings.tencentSessionLoginBegin'])
   await act(async () => finishOpening(evidence('getting-qr')))
   await tick(5)
   expect(phase()).toBe('waiting')
-  expect(operations()).toEqual(['tencentSheet.sessionLoginBegin', 'tencentSheet.sessionLoginStatus', 'tencentSheet.sessionLoginConsent'])
+  expect(operations()).toEqual(['settings.tencentSessionLoginBegin', 'settings.tencentSessionLoginStatus', 'tencentSheet.sessionLoginConsent'])
 })
 
 it('cancels and releases the image when closed and stops observing', async () => {
   await mount()
   await act(async () => button('取消').click())
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionLoginCancel', { documentUrl: url, loginOperationId: 'synthetic-login' }, 15000)
+  expect(invoke).toHaveBeenCalledWith('settings.tencentSessionLoginCancel', { documentUrl: url, loginOperationId: 'synthetic-login' }, 15000)
   await tick(5000)
   expect(operations().some(operation => operation.endsWith('Status'))).toBe(false)
   expect(document.querySelector('img')).toBeNull()
@@ -120,7 +120,7 @@ it('cancels a late Begin after unmount without displaying it', async () => {
   await mount()
   await act(async () => root.render(null))
   await act(async () => resolve(qr()))
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionLoginCancel', { documentUrl: url, loginOperationId: 'synthetic-login' }, 15000)
+  expect(invoke).toHaveBeenCalledWith('settings.tencentSessionLoginCancel', { documentUrl: url, loginOperationId: 'synthetic-login' }, 15000)
   expect(verified).not.toHaveBeenCalled()
 })
 
@@ -145,7 +145,7 @@ it('locks the checkbox during QR loading and preserves the explicit choice on re
   expect(checkbox()?.getAttribute('aria-checked')).toBe('false')
   expect(document.querySelector('img')).toBeNull()
   await tick(30000)
-  expect(operations()).toEqual(['tencentSheet.sessionLoginBegin'])
+  expect(operations()).toEqual(['settings.tencentSessionLoginBegin'])
   const link = document.querySelector<HTMLAnchorElement>('a[href^="https://docs.qq.com/doc/p/"]')!
   expect(link.textContent).toBe('《用户协议》')
   await act(async () => link.click())
@@ -184,7 +184,7 @@ it('can retry after a Worker restart with the same explicit agreement for this o
   await act(async () => button('重试').click())
   await tick(5)
   expect(phase()).toBe('waiting')
-  expect(operations().slice(-3)).toEqual(['tencentSheet.sessionLoginRefresh', 'tencentSheet.sessionLoginBegin', 'tencentSheet.sessionLoginConsent'])
+  expect(operations().slice(-3)).toEqual(['tencentSheet.sessionLoginRefresh', 'settings.tencentSessionLoginBegin', 'tencentSheet.sessionLoginConsent'])
   expect(checkbox()?.disabled).toBe(true)
 })
 

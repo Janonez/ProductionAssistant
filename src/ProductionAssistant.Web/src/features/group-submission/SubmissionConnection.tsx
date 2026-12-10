@@ -49,7 +49,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     const token = Symbol(), current = generation.current
     flight.current = token; setOperation('check')
     try {
-      const evidence = await invoke<DocumentSessionEvidence>('tencentSheet.sessionVerify', { id, documentUrl: savedUrl, configRevision: revision }, 60000)
+      const evidence = await invoke<DocumentSessionEvidence>('settings.tencentSessionVerify', { id, documentUrl: savedUrl, configRevision: revision }, 60000)
       if (mounted.current && current === generation.current) {
         await refresh()
         if (evidence?.state === 'unavailable' && evidence.message) toast.error(evidence.message)
@@ -65,7 +65,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     if (!id || !savedUrl || flight.current || !openedManualSession.current) return
     const current = generation.current
     try {
-      const status = await invoke<DocumentSessionEvidence>('tencentSheet.sessionStatus', { id, documentUrl: savedUrl, configRevision: revision }, 15000)
+      const status = await invoke<DocumentSessionEvidence>('settings.tencentSessionStatus', { id, documentUrl: savedUrl, configRevision: revision }, 15000)
       if (!mounted.current || current !== generation.current) return
       if (status && !status.browserOpen) openedManualSession.current = false
       await refresh().catch(() => {})
@@ -130,7 +130,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
         if (!result?.id) throw new Error('创建文档配置响应无效')
         if (attempt.unknown && (!('config' in result) || (result as SubmissionJob).config?.documentUrl !== target)) throw new Error('创建结果尚未确认')
         if (mounted.current && current === generation.current) {
-          await invoke('tencentSheet.sessionVerify', { id: result.id, documentUrl: target, configRevision: 0 }, 60000).catch(() => {})
+          await invoke('settings.tencentSessionVerify', { id: result.id, documentUrl: target, configRevision: 0 }, 60000).catch(() => {})
           if (mounted.current && current === generation.current) { flight.current = null; onCreated(result.id) }
         }
       }
@@ -179,7 +179,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     const token = Symbol(), current = generation.current
     flight.current = token; setConfirmClear(false); setOperation('clear')
     try {
-      const result = await invoke<DocumentSessionEvidence>('tencentSheet.sessionClear', { documentUrl: savedUrl, ...(job ? { id: job.id, configRevision: job.configRevision ?? 0 } : {}), confirmClear: true }, 60000)
+      const result = await invoke<DocumentSessionEvidence>('settings.tencentSessionClear', { documentUrl: savedUrl, ...(job ? { id: job.id, configRevision: job.configRevision ?? 0 } : {}), confirmClear: true }, 60000)
       if (!mounted.current || current !== generation.current) return
       if (result?.code !== 'LoginCleared') {
         toast.error(result?.message || '清除结果尚未确认，请重新检测。'); return

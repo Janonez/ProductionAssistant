@@ -79,7 +79,7 @@ it('disables empty and whitespace URLs, permits a valid URL and submits once via
   await act(async () => { submit(); submit() })
   expect(invoke).toHaveBeenCalledTimes(1); expect(invoke).toHaveBeenCalledWith('tencentSheet.create', { documentUrl: secondUrl, requestId: expect.stringMatching(/^[a-f0-9]{32}$/) })
   await act(async () => resolve({ id: 'new' }))
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionVerify', { documentUrl: secondUrl, id: 'new', configRevision: 0 }, 60000)
+  expect(invoke).toHaveBeenCalledWith('settings.tencentSessionVerify', { documentUrl: secondUrl, id: 'new', configRevision: 0 }, 60000)
   expect(container.querySelector('[data-connection-state=connected]')).toBeNull()
 })
 
@@ -179,7 +179,7 @@ it('can edit and cancel without changing the persisted URL, then saves with the 
   await act(async () => { submit(); submit() })
   expect(invoke.mock.calls.filter(([operation]) => operation === 'tencentSheet.save')).toHaveLength(1)
   expect(invoke).toHaveBeenCalledWith('tencentSheet.save', { id: 'one', config: { documentUrl: secondUrl }, configRevision: 8 })
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionVerify', { documentUrl: secondUrl, id: 'one', configRevision: 9 }, 60000)
+  expect(invoke).toHaveBeenCalledWith('settings.tencentSessionVerify', { documentUrl: secondUrl, id: 'one', configRevision: 9 }, 60000)
 })
 it('retains the draft and original configuration when saving fails', async () => {
   await mount(); await menu('更换文档'); await change(secondUrl)
@@ -206,7 +206,7 @@ it('opens a Metis QR dialog without opening Edge for login', async () => {
   summary = { ...initialSummary, state: 'NeedsLogin' }
   await mount(); await click(button('扫码登录'))
   expect(document.querySelector('[role=dialog]')?.textContent).toContain('企业微信扫码登录')
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionLoginBegin', { documentUrl: firstUrl, id: 'one', configRevision: 8 }, 35000)
+  expect(invoke).toHaveBeenCalledWith('settings.tencentSessionLoginBegin', { documentUrl: firstUrl, id: 'one', configRevision: 8 }, 35000)
   expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.sessionOpen')).toBe(false)
   expect(ready).toHaveBeenLastCalledWith(false)
 })
@@ -215,17 +215,17 @@ it.each([['ReadOnly', '只读'], ['AccessDenied', '无编辑权限']])('shows lo
   let resolvePermissions!: (value: DocumentSessionEvidence) => void
   invoke.mockImplementation(async operation => {
     if (operation === 'tencentSheet.getConnectionSummary') return summary
-    if (operation === 'tencentSheet.sessionLoginBegin') return {
+    if (operation === 'settings.tencentSessionLoginBegin') return {
       ...connected, state: 'unverified', editPermission: 'unknown', documentAccess: 'unknown', loginState: 'authenticated',
     }
-    if (operation === 'tencentSheet.sessionVerify') return new Promise(resolve => { resolvePermissions = resolve })
+    if (operation === 'settings.tencentSessionVerify') return new Promise(resolve => { resolvePermissions = resolve })
     return closed
   })
   await mount()
   await click(button('扫码登录'))
   expect(document.querySelector('[role=dialog]')?.textContent).toContain('登录成功')
   expect(invoke.mock.calls.map(([operation]) => operation)).toEqual([
-    'tencentSheet.getConnectionSummary', 'tencentSheet.sessionLoginBegin', 'tencentSheet.getConnectionSummary', 'tencentSheet.sessionVerify',
+    'tencentSheet.getConnectionSummary', 'settings.tencentSessionLoginBegin', 'tencentSheet.getConnectionSummary', 'settings.tencentSessionVerify',
   ])
   summary = { ...initialSummary, state }
   await act(async () => resolvePermissions({ ...connected, editPermission: 'read-only' }))
@@ -245,7 +245,7 @@ it('requires confirmation of shared scope before clearing and preserves the save
   expect(dialog.textContent).toContain('全部腾讯文档和旧任务')
   expect(dialog.textContent).toContain('登录资料及缓存')
   expect(button('清除登录状态', dialog).disabled).toBe(false)
-  expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.sessionClear')).toBe(false)
+  expect(invoke.mock.calls.some(([operation]) => operation === 'settings.tencentSessionClear')).toBe(false)
   await click(button('取消', dialog)); await settle()
   await menu('更换文档'); expect(container.querySelector<HTMLInputElement>('input')?.value).toBe(firstUrl)
 })
@@ -253,13 +253,13 @@ it('shows clear success only for backend acknowledgement and keeps the document 
   const normal = invoke.getMockImplementation()!
   summary = connectedSummary()
   invoke.mockImplementation(async operation => {
-    if (operation !== 'tencentSheet.sessionClear') return normal(operation)
+    if (operation !== 'settings.tencentSessionClear') return normal(operation)
     summary = { ...initialSummary, state: 'NeedsLogin' }
     return { ...closed, code: 'LoginCleared' }
   })
   await mount(); await menu('清除登录状态')
   await click(button('清除登录状态', document.querySelector('[role=alertdialog]')!))
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionClear', { documentUrl: firstUrl, id: 'one', configRevision: 8, confirmClear: true }, 60000)
+  expect(invoke).toHaveBeenCalledWith('settings.tencentSessionClear', { documentUrl: firstUrl, id: 'one', configRevision: 8, confirmClear: true }, 60000)
   expect(container.querySelector('[data-slot=badge]')?.textContent).toBe('需要重新登录')
   expect(toast.success).toHaveBeenCalledWith('登录资料及专属浏览器缓存已清空')
   await menu('更换文档'); expect(container.querySelector<HTMLInputElement>('input')?.value).toBe(firstUrl)
@@ -267,7 +267,7 @@ it('shows clear success only for backend acknowledgement and keeps the document 
 it('keeps the persisted confirmation after an unacknowledged clear', async () => {
   summary = connectedSummary()
   const normal = invoke.getMockImplementation()!
-  invoke.mockImplementation(async operation => operation === 'tencentSheet.sessionClear'
+  invoke.mockImplementation(async operation => operation === 'settings.tencentSessionClear'
     ? { ...closed, state: 'unavailable', code: 'ClearIncomplete', message: '清除结果尚未确认。' } : normal(operation))
   await mount(); await menu('清除登录状态')
   await click(button('清除登录状态', document.querySelector('[role=alertdialog]')!))
@@ -289,7 +289,7 @@ it('does not actively probe Tencent on mount or focus even when confirmation is 
   summary = { ...connectedSummary(), confirmedAt: thirteenDaysAgo }
   await mount()
   await act(async () => window.dispatchEvent(new Event('focus')))
-  expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.sessionVerify')).toBe(false)
+  expect(invoke.mock.calls.some(([operation]) => operation === 'settings.tencentSessionVerify')).toBe(false)
   expect(container.querySelector('[data-connection-state=connected]')).not.toBeNull()
 })
 it('passively syncs manual-open session status on focus without starting active sessionVerify when closed', async () => {
@@ -298,7 +298,7 @@ it('passively syncs manual-open session status on focus without starting active 
   invoke.mockImplementation(async operation => {
     if (operation === 'tencentSheet.getConnectionSummary') return summary
     if (operation === 'tencentSheet.sessionOpen') return { ...closed, state: 'unverified', browserOpen: true }
-    if (operation === 'tencentSheet.sessionStatus') {
+    if (operation === 'settings.tencentSessionStatus') {
       if (browserOpen) summary = { ...initialSummary, state: 'NeedsLogin' }
       return { ...closed, state: browserOpen ? 'login-required' : 'closed', browserOpen }
     }
@@ -307,12 +307,12 @@ it('passively syncs manual-open session status on focus without starting active 
   await mount()
   await click(button('打开文档'))
   await act(async () => window.dispatchEvent(new Event('focus')))
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionStatus', { id: 'one', documentUrl: firstUrl, configRevision: 8 }, 15000)
+  expect(invoke).toHaveBeenCalledWith('settings.tencentSessionStatus', { id: 'one', documentUrl: firstUrl, configRevision: 8 }, 15000)
   expect(container.querySelector('[data-connection-state=notLoggedIn]')?.textContent).toContain('需要重新登录')
 
   browserOpen = false
   await act(async () => window.dispatchEvent(new Event('focus')))
-  expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.sessionVerify')).toBe(false)
+  expect(invoke.mock.calls.some(([operation]) => operation === 'settings.tencentSessionVerify')).toBe(false)
 })
 it.each(['', 'https://docs.qq.com/', 'https://docs.qq.com/doc/one', 'http://docs.qq.com/sheet/one', 'https://docs.qq.com.evil.invalid/sheet/one', 'https://user:secret@docs.qq.com/sheet/one', 'https://docs.qq.com:8080/sheet/one'])('rejects invalid or unsafe sheet URLs: %s', value => expect(documentLink(value)).toBeUndefined())
 it('accepts the two existing HTTPS document hosts', () => {

@@ -21,7 +21,7 @@ public sealed partial class OperationDispatcher
         var serverUrl = ReadString(payload, "serverUrl").Trim();
         var newToken = ReadString(payload, "token").Trim();
         if (!string.IsNullOrWhiteSpace(serverUrl)) connection.ServerUrl = serverUrl;
-        if (!string.IsNullOrWhiteSpace(newToken)) connection.Token = newToken;
+        if (!IsCredentialMaskOrEmpty(newToken)) connection.Token = newToken;
 
         // L1 连接校验：仅检查地址、凭据与数据空间可读，严禁连坐任何表结构或字段映射。
         var provider = dataProvider ?? AppServices.DataProviders.Get("teable");
@@ -78,7 +78,7 @@ public sealed partial class OperationDispatcher
         return SettingsResult(credentialsChanged ? "通知凭据已变化，请使用当前配置重新测试。" : result.Message, notification: settings);
     }
 
-    private object SaveSettingsNotificationRules(JsonElement payload)
+    internal object SaveSettingsNotificationRules(JsonElement payload)
     {
         var settings = NotificationSettingsStore.Update(settings =>
         {
@@ -104,8 +104,10 @@ public sealed partial class OperationDispatcher
 
     private static NotificationSettings SaveNotificationChannel(JsonElement payload)
     {
-        var webhook = ReadString(payload, "webhook").Trim();
-        var secret = ReadString(payload, "secret").Trim();
+        var rawWebhook = ReadString(payload, "webhook").Trim();
+        var rawSecret = ReadString(payload, "secret").Trim();
+        var webhook = IsCredentialMaskOrEmpty(rawWebhook) ? string.Empty : rawWebhook;
+        var secret = IsCredentialMaskOrEmpty(rawSecret) ? string.Empty : rawSecret;
         return NotificationSettingsStore.Update(settings =>
         {
             if (!string.IsNullOrWhiteSpace(webhook) || !string.IsNullOrWhiteSpace(secret))
@@ -119,6 +121,33 @@ public sealed partial class OperationDispatcher
                 ? "生产管理群"
                 : ReadString(payload, "channelName").Trim();
         }, webhook, secret);
+    }
+
+    internal static bool IsCredentialMaskOrEmpty(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        var trimmed = value.Trim();
+        return trimmed.All(ch => ch is '•' or '*');
+    }
+
+    private static async Task<TencentSessionStatus> ExecuteSettingsTencentSessionAsync(
+        string action,
+        JsonElement payload,
+        CancellationToken cancellationToken)
+    {
+        if (payload.ValueKind == JsonValueKind.Object &&
+            (payload.TryGetProperty("permissionTargets", out _) || payload.TryGetProperty("refreshPermissions", out _)))
+            throw new InvalidOperationException("填写位置权限由填报服务在执行时检查。");
+
+        var status = await AppServices.SettingsTencentSessions.ExecuteAccountActionAsync(
+            action,
+            ReadString(payload, "documentUrl"),
+            cancellationToken,
+            ReadString(payload, "id"),
+            payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("configRevision", out var revision) && revision.ValueKind == JsonValueKind.Number && revision.TryGetInt32(out var value) ? value : null,
+            ReadString(payload, "loginOperationId"),
+            payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("confirmClear", out var confirmation) && confirmation.ValueKind == JsonValueKind.True);
+        return status with { PermissionCheck = null };
     }
 
     private object SettingsResult(

@@ -37,10 +37,10 @@ function installFixture(checkedAt) {
     if(request.operation==='groupSubmission.getConfiguration')data={revision:0,businesses:[],rules:{automatic:false,time:'09:00',weekdays:[1,2,3,4,5,6,0],missingData:'wait',retryMinutes:10,retryUntil:'18:00'},hasBusiness:false,nextRunAt:null,dataOptions:[],readiness:{totalBusinesses:0,runnableBusinesses:0,needsRebindCount:0,needsPositionCount:0,verificationErrorCount:0,issues:[{scope:'business',code:'NoBusinesses',message:'尚未添加填报业务，请先添加业务并录制填报位置。'}]}};
     if(request.operation==='tencentSheet.save'){config.documentUrl=request.payload.config.documentUrl;data={id:'ui-fixture',config,configRevision:2};}
     if(request.operation==='tencentSheet.create'){config.documentUrl=request.payload.documentUrl;data={id:'ui-fixture'};}
-    if(request.operation==='tencentSheet.sessionClear'){
+    if(request.operation==='settings.tencentSessionClear'){
       summary={...summary,state:'NeedsLogin'};
       data={code:'LoginCleared'};
-    } else if(request.operation.startsWith('tencentSheet.session')){
+    } else if(request.operation.startsWith('tencentSheet.session') || request.operation.startsWith('settings.tencentSession')){
       if(state==='checking')return;
       data={...status,targetDocumentUrl:config.documentUrl};
     }
@@ -127,7 +127,7 @@ async function main(){
       if(state==='connected')assert.equal(measure.titleTruncated,true);
       if(state==='checking'){assert.equal(await item.getByLabel('正在检测文档连接').count(),1);assert.equal(await item.getByRole('button',{name:'文档更多操作'}).isDisabled(),true);}
       if(state==='restored'){
-        assert.equal(await page.evaluate(()=>window.uiCalls.some(call=>call.operation.startsWith('tencentSheet.session'))),false);
+        assert.equal(await page.evaluate(()=>window.uiCalls.some(call=>call.operation.startsWith('tencentSheet.session') || call.operation.startsWith('settings.tencentSession'))),false);
         assert.equal(await page.evaluate(()=>localStorage.getItem('pa.submission.last-connection.ui-fixture')),null);
         assert.equal(await page.evaluate(()=>window.uiCalls.filter(call=>call.operation==='tencentSheet.importConnectionSummaries').length),1);
       }
@@ -172,7 +172,7 @@ async function main(){
         await trigger.click();
         await page.getByRole('menuitem',{name:'重新检测',exact:true}).waitFor();
         await page.keyboard.press('Escape');
-        assert.equal(await page.evaluate(()=>window.uiCalls.filter(call=>call.operation==='tencentSheet.sessionClear').length),1);
+        assert.equal(await page.evaluate(()=>window.uiCalls.filter(call=>call.operation==='settings.tencentSessionClear').length),1);
       }
       if(state==='connected'&&width===1400&&theme==='light')await page.screenshot({path:path.join(output,kind+'-settings-fixture.png')});
     }
