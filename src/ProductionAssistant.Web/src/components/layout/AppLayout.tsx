@@ -1,9 +1,10 @@
 // Adapted from AuthenticatedLayout in satnaing/shadcn-admin @ e16c87f.
 // Copyright (c) 2024 Sat Naing. MIT; see docs/third-party/shadcn-admin-LICENSE.txt.
 import { useState, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { navigationKey, navigationModule, type AutomationTaskFilter, type RouteLayout } from '../../routes/routeTable'
+import { Button } from '../ui/button'
 import { SidebarInset, SidebarProvider } from '../ui/sidebar'
-import { Breadcrumb, BreadcrumbList, BreadcrumbItem, BreadcrumbPage, BreadcrumbSeparator } from '../ui/breadcrumb'
 import { Header } from './AppHeader'
 import { HeaderActionsProvider } from './HeaderActionsContext'
 import { OperationSidebar } from './OperationSidebar'
@@ -12,24 +13,62 @@ import { useTheme } from './ThemeProvider'
 export function hasElectronTitleBar(location: Pick<Location, 'protocol' | 'hostname'>) {
   return location.protocol === 'pa:' && location.hostname === 'app'
 }
-export function AppLayout({ route, taskType = '', layout, navigate, openSettings, children }: { route: string; taskType?: AutomationTaskFilter | null; layout: RouteLayout; navigate: (route: string) => void; openSettings: () => void; children: ReactNode }) {
+export function AppLayout({
+  route,
+  taskType = '',
+  layout,
+  navigate,
+  openSettings,
+  canGoBack = false,
+  canGoForward = false,
+  onBack,
+  onForward,
+  children,
+}: {
+  route: string
+  taskType?: AutomationTaskFilter | null
+  layout: RouteLayout
+  navigate: (route: string) => void
+  openSettings: () => void
+  canGoBack?: boolean
+  canGoForward?: boolean
+  onBack?: () => void
+  onForward?: () => void
+  children: ReactNode
+}) {
   const { resolvedTheme } = useTheme()
   const [headerActionsSlot, setHeaderActionsSlot] = useState<HTMLDivElement | null>(null)
   // Electron reserves its own native title-bar area; browser previews reserve none.
   const electron = hasElectronTitleBar(window.location)
   const module = taskType === null ? undefined : navigationModule(route, taskType)
-  const title = taskType === null ? '无效任务分类' : module?.name ?? '未知页面'
   return <SidebarProvider className={`desktop-shell pa-shell-theme h-svh min-h-0 overflow-hidden ${resolvedTheme === 'dark' ? 'dark' : ''}`} data-electron={electron}>
     <Header data-shadcn-surface="" aria-label="页面工具栏">
-      <Breadcrumb aria-label="页面路径" className="min-w-0 overflow-hidden">
-        <BreadcrumbList className="flex-nowrap">
-          {module?.category && <>
-            <BreadcrumbItem className="min-w-0"><span className="truncate">{module.category}</span></BreadcrumbItem>
-            <BreadcrumbSeparator className="shrink-0" />
-          </>}
-          <BreadcrumbItem className="min-w-0"><BreadcrumbPage className="truncate" data-current-page-title="">{title}</BreadcrumbPage></BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
+      <div data-slot="history-nav" className="flex shrink-0 items-center gap-1" role="group" aria-label="页面历史导航">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="后退"
+          data-slot="history-back"
+          disabled={!canGoBack}
+          onClick={onBack}
+          className="size-7 rounded-md text-foreground disabled:opacity-35"
+        >
+          <ChevronLeft className="size-4" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="前进"
+          data-slot="history-forward"
+          disabled={!canGoForward}
+          onClick={onForward}
+          className="size-7 rounded-md text-foreground disabled:opacity-35"
+        >
+          <ChevronRight className="size-4" />
+        </Button>
+      </div>
       <div className="min-w-6 flex-1" aria-hidden="true" />
       <div ref={setHeaderActionsSlot} data-slot="header-actions" className="flex shrink-0 items-center gap-2" />
     </Header>

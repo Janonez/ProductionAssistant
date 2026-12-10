@@ -4,9 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>生产助手</title>
-    <script type="module" crossorigin src="./assets/index-BGqfbqFu.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-UT5oLlP9.css">
-    <meta name="metis-build-id" content="a248922d-2d58-8041-9df2-36a295cd9410" />
+    <script>
+      (function () {
+        try {
+          var key = 'production-assistant-ui-theme-v1';
+          var saved = window.localStorage.getItem(key);
+          var theme = saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
+          var dark = theme === 'dark' || (theme === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var resolved = dark ? 'dark' : 'light';
+          var root = document.documentElement;
+          root.dataset.theme = resolved;
+          root.classList.toggle('dark', dark);
+          root.style.colorScheme = resolved;
+          if (window.paHost && typeof window.paHost.notifyTheme === 'function') {
+            window.paHost.notifyTheme(theme);
+          }
+        } catch (_) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="./assets/index-DwzL-Jpy.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-V0g8Zb6N.css">
+    <meta name="metis-build-id" content="bc2480ed-ef34-8c74-bebb-06f38365993f" />
   </head>
   <body><div id="root"></div></body>
 </html>

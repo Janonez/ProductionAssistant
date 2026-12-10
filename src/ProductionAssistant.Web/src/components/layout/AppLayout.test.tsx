@@ -26,7 +26,8 @@ describe('transplanted shadcn application shell', () => {
   const storageKey = 'production-assistant-ui-theme-v1'
   const chrome = Object.getOwnPropertyDescriptor(window, 'chrome')
   const navButton = (name: string) => container.querySelector<HTMLButtonElement>(`[data-sidebar="content"] button[aria-label="${name}"]`)!
-  const breadcrumbItems = () => [...container.querySelectorAll('[data-slot="breadcrumb"] [data-slot="breadcrumb-item"]')].map(item => item.textContent)
+  const backButton = () => container.querySelector<HTMLButtonElement>('[data-slot="history-back"]')!
+  const forwardButton = () => container.querySelector<HTMLButtonElement>('[data-slot="history-forward"]')!
   const openThemeMenu = async () => {
     await act(async () => container.querySelector('[aria-label="切换主题"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
   }
@@ -75,7 +76,8 @@ describe('transplanted shadcn application shell', () => {
       await act(async () => { navButton(module.name).click(); await vi.dynamicImportSettled() })
       expect(container.querySelector('.pa-shell-theme')).toBe(shell)
       expect(shell.classList.contains('dark')).toBe(true)
-      expect(breadcrumbItems()).toEqual([module.category, module.name])
+      expect(container.querySelector('[data-slot="breadcrumb"]')).toBeNull()
+      expect(navButton(module.name).getAttribute('aria-current')).toBe('page')
       const content = container.querySelector('[data-page-route]')!
       expect(content.getAttribute('data-page-route')).toBe(module.route)
       const isShell = true
@@ -115,26 +117,19 @@ describe('transplanted shadcn application shell', () => {
     expect(portal.classList.contains('dark')).toBe(false)
     expect(container.querySelector('.pa-shell-theme')?.classList.contains('dark')).toBe(false)
   })
-  it('[breadcrumb] mounts all ten navigation entries across seven query routes and keeps the document/sidebar alive', async () => {
+  it('mounts all ten navigation entries across seven query routes and keeps the document/sidebar alive with history back/forward', async () => {
     const sidebar = container.querySelector('[data-slot="sidebar"]')
-    const breadcrumb = container.querySelector('[data-slot="breadcrumb"]')
+    const historyNav = container.querySelector('[data-slot="history-nav"]')
     const errors = vi.spyOn(console, 'error')
     const replace = vi.spyOn(history, 'replaceState')
     expect(container.querySelectorAll('[data-slot="sidebar-inset"]')).toHaveLength(1)
     expect(container.querySelectorAll('[data-sidebar="content"] button')).toHaveLength(10)
+    expect(backButton().disabled).toBe(true)
+    expect(forwardButton().disabled).toBe(true)
     for (const module of SIDEBAR_MODULES) {
       await act(async () => { navButton(module.name).click(); await vi.dynamicImportSettled() })
-      expect(container.querySelector('[data-current-page-title]')?.textContent).toBe(module.name)
-      expect(container.querySelectorAll('[data-slot="breadcrumb"]')).toHaveLength(1)
-      expect(container.querySelector('[data-slot="breadcrumb"]')).toBe(breadcrumb)
-      expect(breadcrumbItems()).toEqual([module.category, module.name])
-      expect(breadcrumb!.querySelectorAll('[data-slot="breadcrumb-separator"]')).toHaveLength(1)
-      expect(breadcrumb!.querySelector('a, [data-slot="breadcrumb-link"]')).toBeNull()
-      const current = breadcrumb!.querySelector('[data-slot="breadcrumb-page"]')!
-      expect(current.tagName).toBe('SPAN')
-      expect(current.getAttribute('aria-current')).toBe('page')
-      expect(current.getAttribute('aria-disabled')).toBe('true')
-      expect(current.hasAttribute('data-current-page-title')).toBe(true)
+      expect(container.querySelector('[data-slot="breadcrumb"]')).toBeNull()
+      expect(container.querySelector('[data-slot="history-nav"]')).toBe(historyNav)
       expect(navButton(module.name).getAttribute('data-active')).toBe('true')
       expect(navButton(module.name).getAttribute('aria-current')).toBe('page')
       if (module.taskType === 'tencent_sheet_fill') {
@@ -150,7 +145,13 @@ describe('transplanted shadcn application shell', () => {
       expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
       expect(container.querySelector('[data-slot="sidebar"]')).toBe(sidebar)
     }
-    expect(replace).toHaveBeenCalledTimes(9)
+    expect(backButton().disabled).toBe(false)
+    expect(forwardButton().disabled).toBe(true)
+    await act(async () => { backButton().click(); await vi.dynamicImportSettled() })
+    expect(forwardButton().disabled).toBe(false)
+    await act(async () => { forwardButton().click(); await vi.dynamicImportSettled() })
+    expect(forwardButton().disabled).toBe(true)
+    expect(replace).toHaveBeenCalledTimes(11)
     expect(notifyReady).toHaveBeenLastCalledWith('database-viewer', 'document-one')
     expect(invoke.mock.calls.some(([operation]) => operation === 'app.navigateNative')).toBe(false)
     expect(errors.mock.calls).toEqual([])
@@ -160,31 +161,27 @@ describe('transplanted shadcn application shell', () => {
     ['?route=&loadId=document-one', routeTable.DEFAULT_ROUTE],
     ['?route=unknown&loadId=document-one', routeTable.DEFAULT_ROUTE],
     ['?route=navigation:plan-pdf&loadId=document-one', routeTable.ROUTES.planPdf],
-  ])('[breadcrumb] follows the existing default/legacy route resolution for %s', async (query, route) => {
+  ])('follows the existing default/legacy route resolution for %s', async (query, route) => {
     await act(async () => {
       history.replaceState({}, '', query)
       window.dispatchEvent(new PopStateEvent('popstate'))
       await vi.dynamicImportSettled()
     })
     const module = SIDEBAR_MODULES.find(item => item.route === route && !item.taskType)!
-    expect(breadcrumbItems()).toEqual([module.category, module.name])
     expect(navButton(module.name).getAttribute('aria-current')).toBe('page')
     expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
   })
-  it('[breadcrumb] renders a top-level entry as only the current page', async () => {
-    // Current entries all have groups; exercise this boundary with an existing route.
+  it('renders header history navigation without breadcrumbs for any route', async () => {
     const module = SIDEBAR_MODULES[0]
-    vi.spyOn(routeTable, 'navigationModule').mockReturnValue({ ...module, category: '' })
     await act(async () => root.render(<ThemeProvider><AppLayout route={module.route} taskType={module.taskType} layout={routeTable.resolveRouteLayout(module.route, module.taskType)} navigate={vi.fn()} openSettings={vi.fn()}><h1>{module.name}</h1></AppLayout></ThemeProvider>))
-    expect(breadcrumbItems()).toEqual([module.name])
-    expect(container.querySelector('[data-slot="breadcrumb-separator"]')).toBeNull()
-    expect(container.querySelector('[data-slot="breadcrumb-page"]')?.textContent).toBe(module.name)
+    expect(container.querySelector('[data-slot="breadcrumb"]')).toBeNull()
+    expect(container.querySelector('[data-slot="history-nav"]')).not.toBeNull()
+    expect(backButton().disabled).toBe(true)
+    expect(forwardButton().disabled).toBe(true)
   })
-  it('[breadcrumb] safely labels an unmatched shell route without guessing a business name', async () => {
+  it('safely renders an unmatched shell route without guessing a business name', async () => {
     await act(async () => root.render(<ThemeProvider><AppLayout route="unmatched-route" layout="legacy" navigate={vi.fn()} openSettings={vi.fn()}><p>未匹配内容</p></AppLayout></ThemeProvider>))
-    expect(breadcrumbItems()).toEqual(['未知页面'])
-    expect(container.querySelector('[data-slot="breadcrumb-separator"]')).toBeNull()
-    expect(container.querySelector('[data-slot="breadcrumb-link"]')).toBeNull()
+    expect(container.querySelector('[data-slot="breadcrumb"]')).toBeNull()
     expect(container.querySelector('[data-sidebar="content"] [aria-current="page"]')).toBeNull()
   })
   it.each([
@@ -192,18 +189,12 @@ describe('transplanted shadcn application shell', () => {
     '?route=daily-report&taskType=DAILY_REPORT',
     '?route=daily-report&taskType=%20daily_report%20',
     '?route=daily-report&taskType=daily_report&taskType=notion_fill',
-  ])('[breadcrumb] preserves invalid task-filter feedback for %s', async query => {
+  ])('preserves invalid task-filter feedback for %s', async query => {
     await act(async () => {
       history.replaceState({}, '', query)
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    expect(breadcrumbItems()).toEqual(['无效任务分类'])
-    const current = container.querySelector('[data-slot="breadcrumb-page"]')!
-    expect(current.textContent).toBe('无效任务分类')
-    expect(current.getAttribute('role')).toBe('link')
-    expect(current.getAttribute('aria-current')).toBe('page')
-    expect(current.getAttribute('aria-disabled')).toBe('true')
-    expect(container.querySelector('[data-slot="breadcrumb-separator"]')).toBeNull()
+    expect(container.querySelector('[data-slot="breadcrumb"]')).toBeNull()
     expect(container.querySelector('[data-sidebar="content"] [aria-current="page"]')).toBeNull()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('任务分类无效')
   })
@@ -236,23 +227,19 @@ describe('transplanted shadcn application shell', () => {
   })
   it('collapses the upstream sidebar with its trigger and restores it with Ctrl+B', async () => {
     const trigger = container.querySelector<HTMLButtonElement>('[data-slot="sidebar-trigger"]')!
-    const breadcrumb = container.querySelector('[data-slot="breadcrumb"]')
+    const historyNav = container.querySelector('[data-slot="history-nav"]')
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     await act(async () => trigger.click())
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('[data-collapsible="icon"]')).not.toBeNull()
     expect(navButton(SIDEBAR_MODULES[0].name).getAttribute('aria-label')).toBe(SIDEBAR_MODULES[0].name)
     await act(async () => { navButton('数据查询').click(); await vi.dynamicImportSettled() })
-    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('数据查询')
-    const module = SIDEBAR_MODULES.find(item => item.route === routeTable.ROUTES.databaseViewer)!
-    expect(breadcrumbItems()).toEqual([module.category, module.name])
-    expect(container.querySelector('[data-slot="breadcrumb"]')).toBe(breadcrumb)
+    expect(container.querySelector('[data-slot="history-nav"]')).toBe(historyNav)
     expect(navButton('数据查询').getAttribute('aria-current')).toBe('page')
     expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true })))
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(navButton('数据查询').getAttribute('aria-current')).toBe('page')
-    expect(breadcrumbItems()).toEqual([module.category, module.name])
   })
   it('opens the existing SettingsModal from sidebar without changing the route', async () => {
     const updated = vi.fn()
@@ -339,8 +326,9 @@ describe('transplanted shadcn application shell', () => {
     expect(leftBrand.querySelector('[data-slot="sidebar-trigger"]')).not.toBeNull()
     const rightBar = header.querySelector('[data-slot="header-content-bar"]')!
     expect(rightBar.className).toContain('bg-background')
-    expect(rightBar.querySelector('[data-slot="breadcrumb"]')).not.toBeNull()
-    expect(leftBrand.contains(rightBar.querySelector('[data-slot="breadcrumb"]'))).toBe(false)
+    expect(rightBar.querySelector('[data-slot="history-nav"]')).not.toBeNull()
+    expect(rightBar.querySelector('[data-slot="breadcrumb"]')).toBeNull()
+    expect(leftBrand.contains(rightBar.querySelector('[data-slot="history-nav"]'))).toBe(false)
     const actionsSlot = rightBar.querySelector('[data-slot="header-actions"]')!
     expect(actionsSlot.childElementCount).toBe(0)
     expect(hasElectronTitleBar({ protocol: 'pa:', hostname: 'app' })).toBe(true)

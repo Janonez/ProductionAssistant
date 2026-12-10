@@ -1,6 +1,7 @@
 import { Component, useCallback, useState, type ReactNode } from 'react'
 import { LocalDataBootstrap, LocalDataProvider } from './LocalData'
 import { navigateInDocument } from '../routes/navigation'
+import { useRouteHistory } from '../routes/historyStack'
 import { useHostRoute } from '../hooks/useHostRoute'
 import { RouteReady } from '../routes/RouteReady'
 import { ROUTES, resolveRouteLayout } from '../routes/routeTable'
@@ -31,6 +32,7 @@ class LoadBoundary extends Component<{ children: ReactNode; onClose?: () => void
 
 export function App() {
   const { route, loadId, taskType } = useHostRoute()
+  const { canGoBack, canGoForward, goBack, goForward } = useRouteHistory(window.location.search)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const pageKey = `${route}:${taskType}`
   const [visited, setVisited] = useState([{ route, taskType, key: pageKey }])
@@ -46,7 +48,17 @@ export function App() {
   }, [])
 
   return <ThemeProvider><LocalDataProvider>
-    <AppLayout route={route} taskType={taskType} layout={resolveRouteLayout(route, taskType)} navigate={goTo} openSettings={() => setSettingsOpen(true)}>
+    <AppLayout
+      route={route}
+      taskType={taskType}
+      layout={resolveRouteLayout(route, taskType)}
+      navigate={goTo}
+      openSettings={() => setSettingsOpen(true)}
+      canGoBack={canGoBack}
+      canGoForward={canGoForward}
+      onBack={goBack}
+      onForward={goForward}
+    >
       <LocalDataBootstrap enabled={taskType !== null} />{pages.map(page => {
         const active = page.key === pageKey
         const layout = resolveRouteLayout(page.route, page.taskType)

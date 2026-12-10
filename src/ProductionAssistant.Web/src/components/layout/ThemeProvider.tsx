@@ -38,9 +38,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const root = document.documentElement
     const isDark = resolvedTheme === 'dark'
+    root.dataset.theme = resolvedTheme
     root.classList.toggle('dark', isDark)
     root.style.colorScheme = isDark ? 'dark' : 'light'
     return () => {
+      delete root.dataset.theme
       root.classList.remove('dark')
       root.style.colorScheme = ''
     }
