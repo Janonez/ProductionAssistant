@@ -15,6 +15,7 @@ export type BusinessDataOption = {
   aggregation?: string | null
   viewId?: string | null
   viewName?: string | null
+  sourceModuleKey?: string | null
 }
 export type SubmissionCatalogField = {
   fieldId: string

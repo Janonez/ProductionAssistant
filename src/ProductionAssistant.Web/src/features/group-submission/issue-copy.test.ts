@@ -95,6 +95,11 @@ describe('issue-copy', () => {
       kind: 'navigate',
       label: '去原材料入库检查',
       routeTag: 'daily-report:notion_fill',
+      params: {
+        taskType: 'notion_fill',
+        metric: '型材、板材',
+        source: 'group-submission',
+      },
     })
 
     const single = buildWorkbenchIssues([
@@ -233,5 +238,58 @@ describe('issue-copy', () => {
     expect(built.actionRequired[0].technicalDetail).toContain('PositionInvalid')
     expect(built.actionRequired[1].reason).toBe('文档里已有 98，本次是 120')
     expect(built.actionRequired[1].action).toEqual({ kind: 'readonly-tag', label: '需决定处理方式' })
+  })
+
+  it('routes missing-data items via backend sourceModuleKey with targetDate params and safely degrades null', () => {
+    const built = buildWorkbenchIssues(
+      [
+        makeItem({
+          businessId: 'cut-1',
+          businessName: '自定义切割业务',
+          status: 'missing_data',
+          action: 'wait_missing',
+          sourceModuleKey: 'production-message-cutting',
+          sourceValue: { status: 'missing', rawNumber: null, text: null, rowCount: 0, unit: '吨' },
+          reason: { code: 'MissingData', message: '当日暂无记录' },
+        }),
+        makeItem({
+          businessId: 'weld-1',
+          businessName: '自定义焊接业务',
+          status: 'missing_data',
+          action: 'wait_missing',
+          sourceModuleKey: 'daily-weld-simulation',
+          sourceValue: { status: 'missing', rawNumber: null, text: null, rowCount: 0, unit: '吨' },
+          reason: { code: 'MissingData', message: '当日暂无记录' },
+        }),
+        makeItem({
+          businessId: 'unknown-1',
+          businessName: '未知来源业务',
+          status: 'missing_data',
+          action: 'wait_missing',
+          sourceModuleKey: null,
+          sourceValue: { status: 'missing', rawNumber: null, text: null, rowCount: 0, unit: '吨' },
+          reason: { code: 'MissingData', message: '当日暂无记录' },
+        }),
+      ],
+      { targetDate: '2026-12-14' },
+    )
+
+    expect(built.actionRequired).toHaveLength(3)
+    expect(built.actionRequired[0].action).toEqual({
+      kind: 'navigate',
+      label: '去生产消息录入',
+      routeTag: 'production-message',
+      params: { date: '2026-12-14', metric: '自定义切割业务', source: 'group-submission' },
+    })
+    expect(built.actionRequired[1].action).toEqual({
+      kind: 'navigate',
+      label: '去每日焊接',
+      routeTag: 'daily-weld',
+      params: { date: '2026-12-14', month: '2026-12', metric: '自定义焊接业务', source: 'group-submission' },
+    })
+    expect(built.actionRequired[2].action).toEqual({
+      kind: 'configure',
+      label: '去配置',
+    })
   })
 })

@@ -3,6 +3,7 @@ import { ArrowLeft, Calendar as CalendarIcon, Settings2 } from 'lucide-react';
 import { zhCN } from 'date-fns/locale/zh-CN';
 import { invoke } from '../../../bridge/index';
 import { useLocalData, type LocalData } from '../../../app/LocalData';
+import { useActiveRouteParams, usePageActive } from '../../../components/layout/HeaderActionsContext';
 import { PageHeader, PageShell } from '../../../components/layout/PageShell';
 import { cn } from '../../../components/layout/utils';
 import { Alert, AlertDescription } from '../../../components/ui/alert';
@@ -20,9 +21,10 @@ import { Switch } from '../../../components/ui/switch';
 import { formatDate } from '../../../lib/calendar';
 import type { NotionFillJobDetail, NotionFillRun, NotionFillRunNowResult, NotionFillSourceTestResult, NotionFillTestResult } from '../../../lib/types';
 import { openSettingsRoute } from '../../../routes/navigation';
+import type { CrossModuleNavigationParams } from '../../../routes/routeTable';
 import { GlobalConnectionRefs } from '../../settings/GlobalConnectionRefs';
 
-type Callbacks = { back: () => void; changed: () => unknown; openSettings?: () => void; readLocal?: LocalData['read'] };
+type Callbacks = { back: () => void; changed: () => unknown; openSettings?: () => void; readLocal?: LocalData['read']; navigationParams?: CrossModuleNavigationParams };
 
 const yesterday = () => {
   const date = new Date();
@@ -67,8 +69,12 @@ export function NotionFillPage({ id, ...callbacks }: Callbacks & { id: string })
   return <NotionFillWorkbench initial={job} {...callbacks} readLocal={local.read} />;
 }
 
-export function NotionFillWorkbench({ initial, back, changed, openSettings, readLocal: injectedReadLocal }: Callbacks & { initial: NotionFillJobDetail }) {
+export function NotionFillWorkbench({ initial, back, changed, openSettings, readLocal: injectedReadLocal, navigationParams }: Callbacks & { initial: NotionFillJobDetail }) {
   const readLocal: LocalData['read'] = injectedReadLocal ?? ((operation, payload) => invoke(operation, payload));
+  const pageActive = usePageActive();
+  const contextRouteParams = useActiveRouteParams();
+  const routeParams = navigationParams ?? contextRouteParams;
+  const lastConsumedNavRef = useRef('');
   const [job, setJob] = useState<NotionFillJobDetail>(() => ({ ...initial, runTime: initial.runTime || '00:00' }));
   const [selectedDate, setSelectedDate] = useState(yesterday);
   const [dateOpen, setDateOpen] = useState(false);
@@ -306,6 +312,21 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!pageActive || !routeParams.date || busy) return;
+    const navKey = routeParams.navToken || routeParams.date;
+    if (lastConsumedNavRef.current === navKey) return;
+    lastConsumedNavRef.current = navKey;
+    if (selectedDate !== routeParams.date) {
+      setSelectedDate(routeParams.date);
+      clearPreview('待重新预览');
+    }
+    setFeedback({
+      text: `已定位至 ${routeParams.date}${routeParams.metric ? `（${routeParams.metric}）` : ''}，点击“生成预览”检查入库记录。`,
+      error: false,
+    });
+  }, [pageActive, routeParams.date, routeParams.metric, routeParams.navToken, busy, selectedDate]);
 
   const statusText = job.isEnabled ? (job.schedulerInstalled ? '已启用' : '计划异常') : '未启用';
   const scheduleHint = !job.schedulingAvailable

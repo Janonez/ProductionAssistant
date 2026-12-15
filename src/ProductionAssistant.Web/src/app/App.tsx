@@ -5,9 +5,9 @@ import { navigateInDocument, openSettingsRoute, type SettingsDeepLinkItem } from
 import { useRouteHistory } from '../routes/historyStack'
 import { useHostRoute } from '../hooks/useHostRoute'
 import { RouteReady } from '../routes/RouteReady'
-import { ROUTES, resolveRouteLayout } from '../routes/routeTable'
+import { ROUTES, resolveRouteLayout, type CrossModuleNavigationParams } from '../routes/routeTable'
 import { AppLayout } from '../components/layout/AppLayout'
-import { PageActiveProvider } from '../components/layout/HeaderActionsContext'
+import { PageActiveProvider, RouteParamsProvider } from '../components/layout/HeaderActionsContext'
 import { LocalServiceBoundary } from '../components/layout/LocalServiceBoundary'
 import { ThemeProvider } from '../components/layout/ThemeProvider'
 import ProductionMessagePage from '../features/production-message/ProductionMessagePage'
@@ -29,9 +29,11 @@ class LoadBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
+const EMPTY_ROUTE_PARAMS: CrossModuleNavigationParams = {}
+
 export function App() {
-  const { route, loadId, taskType } = useHostRoute()
-  const { canGoBack, canGoForward, goBack, goForward } = useRouteHistory(window.location.search)
+  const { route, loadId, taskType, search, params } = useHostRoute()
+  const { canGoBack, canGoForward, goBack, goForward } = useRouteHistory(search)
   const pageKey = `${route}:${taskType}`
   const [visited, setVisited] = useState([{ route, taskType, key: pageKey }])
   if (!visited.some(page => page.key === pageKey)) setVisited([...visited, { route, taskType, key: pageKey }])
@@ -66,16 +68,18 @@ export function App() {
         data-page-route={active ? page.route : undefined}
       >
         <PageActiveProvider active={active}>
-          <LoadBoundary>
-            {active && <RouteReady route={page.route} loadId={loadId} />}
-            {page.route === ROUTES.settings
-              ? <LocalServiceBoundary><SettingsPage search={window.location.search} /></LocalServiceBoundary>
-              : productionMessage && page.taskType !== null
-                ? <LocalServiceBoundary>{ready => <ProductionMessagePage serviceReady={ready} />}</LocalServiceBoundary>
-                : <LocalServiceBoundary>
-                  {page.taskType === null ? <p role="alert">任务分类无效，请从左侧重新选择业务分类。</p> : page.route === ROUTES.dailyWeld ? <DailyWeldPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : page.route === ROUTES.databaseViewer ? <DatabaseViewerPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : page.route === ROUTES.productionMeeting ? <ProductionMeetingPage /> : page.route === ROUTES.planPdf ? <PlanPdfPage /> : page.route === ROUTES.reportCenter ? <ReportCenterPage /> : group ? <GroupSubmissionPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : <AutomationPage taskType={page.taskType} openSettings={(item?: SettingsDeepLinkItem) => openSettingsRoute({ item: item ?? (page.taskType === 'notion_fill' ? 'teable' : 'dingtalk') })} />}
-                </LocalServiceBoundary>}
-          </LoadBoundary>
+          <RouteParamsProvider params={active ? params : EMPTY_ROUTE_PARAMS}>
+            <LoadBoundary>
+              {active && <RouteReady route={page.route} loadId={loadId} />}
+              {page.route === ROUTES.settings
+                ? <LocalServiceBoundary><SettingsPage search={search} /></LocalServiceBoundary>
+                : productionMessage && page.taskType !== null
+                  ? <LocalServiceBoundary>{ready => <ProductionMessagePage serviceReady={ready} />}</LocalServiceBoundary>
+                  : <LocalServiceBoundary>
+                    {page.taskType === null ? <p role="alert">任务分类无效，请从左侧重新选择业务分类。</p> : page.route === ROUTES.dailyWeld ? <DailyWeldPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : page.route === ROUTES.databaseViewer ? <DatabaseViewerPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : page.route === ROUTES.productionMeeting ? <ProductionMeetingPage /> : page.route === ROUTES.planPdf ? <PlanPdfPage /> : page.route === ROUTES.reportCenter ? <ReportCenterPage /> : group ? <GroupSubmissionPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : <AutomationPage taskType={page.taskType} openSettings={(item?: SettingsDeepLinkItem) => openSettingsRoute({ item: item ?? (page.taskType === 'notion_fill' ? 'teable' : 'dingtalk') })} />}
+                  </LocalServiceBoundary>}
+            </LoadBoundary>
+          </RouteParamsProvider>
         </PageActiveProvider>
       </div>})}
     </AppLayout>

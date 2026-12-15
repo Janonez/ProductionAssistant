@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { CalendarIcon, Check, Plus, RefreshCw } from "lucide-react";
 import { zhCN } from "date-fns/locale/zh-CN";
 import { invoke } from "../../bridge/index";
 import { isOperationAvailable } from "../../app/operationAvailability";
 import { useLocalData } from "../../app/LocalData";
+import { useActiveRouteParams, usePageActive } from "../../components/layout/HeaderActionsContext";
 import { PageShell } from "../../components/layout/PageShell";
 import { cn } from "../../components/layout/utils";
 import { Alert, AlertDescription } from "../../components/ui/alert";
@@ -85,6 +86,11 @@ function statusBadgeClass(status: string) {
 
 export default function ProductionMessagePage({ serviceReady = true }: { serviceReady?: boolean } = {}) {
   const local = useLocalData();
+  const pageActive = usePageActive();
+  const routeParams = useActiveRouteParams();
+  const [targetDate, setTargetDate] = useState("");
+  const [targetMetric, setTargetMetric] = useState("");
+  const lastConsumedNavRef = useRef("");
   const [rawMessage, setRawMessage] = useState("");
   const [parsedMessage, setParsedMessage] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -116,6 +122,18 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
     return () => { active = false; };
   }, [local, serviceReady]);
 
+  useEffect(() => {
+    if (!pageActive || !routeParams.date) return;
+    const navKey = routeParams.navToken || routeParams.date;
+    if (lastConsumedNavRef.current === navKey) return;
+    lastConsumedNavRef.current = navKey;
+    setTargetDate(routeParams.date);
+    setTargetMetric(routeParams.metric || "");
+    if (completed && !rawMessage.trim()) {
+      handleNext();
+    }
+  }, [pageActive, routeParams.date, routeParams.metric, routeParams.navToken, completed, rawMessage]);
+
   function openBindings() {
     if (bindings) setBindingSelections({ cutting: bindings.selected.cutting || "", towerDaily: bindings.selected.towerDaily || "" });
     setBindingError("");
@@ -138,7 +156,7 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
     try {
       const result = await invoke<ImportResult>("production.check", {
         drafts: nextDrafts,
-        defaultDate: localDate(),
+        defaultDate: targetDate || localDate(),
       });
       setCheckResult(result);
     } catch (cause) { setError(errorText(cause)); }
@@ -149,7 +167,7 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
     if (!rawMessage.trim() || locked) return;
     setBusy("parse"); setError(""); setCompleted(false); setWriteResult(undefined); setCheckResult(undefined); setConflictChoices({});
     try {
-      const nextDrafts = await invoke<Draft[]>("production.parse", { text: rawMessage, defaultDate: localDate() });
+      const nextDrafts = await invoke<Draft[]>("production.parse", { text: rawMessage, defaultDate: targetDate || localDate() });
       setDrafts(nextDrafts); setParsedMessage(rawMessage);
       if (!nextDrafts.length) { setError("没有解析到可核对的数据，请检查消息内容后重试。"); return; }
       if (nextDrafts.every((draft) => draft.canWrite)) await check(nextDrafts);
@@ -191,7 +209,7 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
     if (!checkResult || locked) return;
     setBusy("write"); setError("");
     try {
-      const result = await invoke<ImportResult>("production.write", { drafts, defaultDate: localDate(), overwriteExisting: false, fieldChoices: conflictChoices, monthlyPlans: plans }, 120000);
+      const result = await invoke<ImportResult>("production.write", { drafts, defaultDate: targetDate || localDate(), overwriteExisting: false, fieldChoices: conflictChoices, monthlyPlans: plans }, 120000);
       setWriteResult(result);
       if (result.requiredMonths.length) { setRequiredMonths(result.requiredMonths); setMonthlyPlans({}); return; }
       if (result.succeeded) setCompleted(true); else setError(result.message || "数据库写入未完成。");
@@ -251,6 +269,23 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
             <h2 className="text-[15px] font-semibold leading-snug">原始消息</h2>
             <p className="mt-1.5 text-sm text-muted-foreground">输入生产消息，系统将自动解析并检查已有数据。</p>
           </div>
+          {targetDate && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-foreground tabular-nums">
+              <span>
+                已定位补录日期：<strong>{targetDate}</strong>
+                {targetMetric ? `（${targetMetric}）` : ""}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => { setTargetDate(""); setTargetMetric(""); }}
+              >
+                恢复默认日期
+              </Button>
+            </div>
+          )}
           <Textarea className="message-textarea min-h-[260px] flex-1 resize-none" aria-label="原始消息" value={rawMessage} disabled={Boolean(busy)} onChange={(event) => setRawMessage(event.target.value)} placeholder="请输入生产消息" />
           <Button className="self-end" disabled={!rawMessage.trim() || locked} onClick={handleParse}>
             {parsed && <RefreshCw className="size-4" />}

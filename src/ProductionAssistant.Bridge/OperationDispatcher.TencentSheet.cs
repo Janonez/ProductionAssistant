@@ -403,6 +403,7 @@ public sealed partial class OperationDispatcher
                           !string.IsNullOrWhiteSpace(profile.Secret));
         }
 
+        var resolver = GroupSubmissionBusinessDataReferenceInspector.CreateDefault().ResolveSourceModuleKey;
         if (!hasProfile)
         {
             var legacy = LoadLegacyQuerySettingsSafely();
@@ -438,14 +439,16 @@ public sealed partial class OperationDispatcher
                     fallbackSources,
                     CatalogStatus: "ready",
                     LegacyMapping: legacy,
-                    CatalogTables: fallbackTables);
+                    CatalogTables: fallbackTables,
+                    ResolveSourceModuleKey: resolver);
             }
 
             return new GroupSubmissionCatalogContext(
                 [],
                 CatalogStatus: "unconfigured",
                 CatalogError: null,
-                ConnectionName: profile?.DisplayName);
+                ConnectionName: profile?.DisplayName,
+                ResolveSourceModuleKey: resolver);
         }
 
         var cacheKey = $"{profile!.ConnectionId}\0{profile.ProviderType}\0{profile.Endpoint}";
@@ -568,7 +571,8 @@ public sealed partial class OperationDispatcher
             LiveCatalog: catalog,
             VisibleTableIds: visibleSet,
             LegacyMapping: LoadLegacyQuerySettingsSafely(),
-            CatalogTables: orderedCatalogTables);
+            CatalogTables: orderedCatalogTables,
+            ResolveSourceModuleKey: resolver);
 
         if (providers is null)
         {

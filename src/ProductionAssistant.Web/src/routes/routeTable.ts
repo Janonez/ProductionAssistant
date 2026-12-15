@@ -15,6 +15,37 @@ export type Route = RouteKey | `${typeof LEGACY_NAVIGATION_PREFIX}${string}`
 export const DEFAULT_ROUTE = ROUTES.productionMessage
 
 export type AutomationTaskFilter = '' | 'daily_report' | 'notion_fill' | 'tencent_sheet_fill'
+
+export type CrossModuleNavigationParams = {
+  date?: string
+  month?: string
+  metric?: string
+  taskType?: AutomationTaskFilter
+  source?: string
+  navToken?: string
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const ISO_MONTH_RE = /^\d{4}-\d{2}$/
+
+export function parseNavigationParams(search: string): CrossModuleNavigationParams {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
+  const rawDate = params.get('date')?.trim() ?? ''
+  const rawMonth = params.get('month')?.trim() ?? ''
+  const rawMetric = params.get('metric')?.trim() ?? ''
+  const rawSource = params.get('source')?.trim() ?? ''
+  const rawNavToken = params.get('navToken')?.trim() ?? ''
+  const rawTaskType = parseAutomationTaskFilter(params.get('taskType'))
+
+  const result: CrossModuleNavigationParams = {}
+  if (ISO_DATE_RE.test(rawDate)) result.date = rawDate
+  if (ISO_MONTH_RE.test(rawMonth)) result.month = rawMonth
+  if (rawMetric) result.metric = rawMetric
+  if (rawTaskType) result.taskType = rawTaskType
+  if (rawSource) result.source = rawSource
+  if (rawNavToken) result.navToken = rawNavToken
+  return result
+}
 export type RouteLayout = 'shell' | 'framed' | 'legacy'
 const ROUTE_LAYOUTS: Partial<Record<RouteKey, RouteLayout>> = {
   [ROUTES.productionMessage]: 'shell',

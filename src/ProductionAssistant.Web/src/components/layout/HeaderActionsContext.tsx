@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { parseNavigationParams, type CrossModuleNavigationParams } from '../../routes/routeTable'
 
 type HeaderActionsContextValue = {
   slot: HTMLElement | null
@@ -12,6 +13,7 @@ const HeaderActionsContext = createContext<HeaderActionsContextValue>({
 })
 
 const PageActiveContext = createContext(true)
+const RouteParamsContext = createContext<CrossModuleNavigationParams | null>(null)
 
 export function HeaderActionsProvider({
   slot,
@@ -39,6 +41,33 @@ export function PageActiveProvider({
       {children}
     </PageActiveContext.Provider>
   )
+}
+
+export function usePageActive(): boolean {
+  return useContext(PageActiveContext)
+}
+
+export function RouteParamsProvider({
+  params,
+  children,
+}: {
+  params: CrossModuleNavigationParams
+  children: ReactNode
+}) {
+  return (
+    <RouteParamsContext.Provider value={params}>
+      {children}
+    </RouteParamsContext.Provider>
+  )
+}
+
+export function useActiveRouteParams(): CrossModuleNavigationParams {
+  const provided = useContext(RouteParamsContext)
+  if (provided !== null) return provided
+  if (typeof window !== 'undefined') {
+    return parseNavigationParams(window.location.search)
+  }
+  return {}
 }
 
 export function HeaderActions({

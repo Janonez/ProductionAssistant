@@ -1,17 +1,103 @@
 using System.Text.Json;
 using ProductionAssistant.Data;
+using ProductionAssistant.Models;
 
 namespace ProductionAssistant.Services;
 
-/// <summary>Inspects <c>group-submission-configuration.json</c> for active references to a <see cref="BusinessDataDefinition"/>.</summary>
+/// <summary>Inspects <c>group-submission-configuration.json</c> for active references to a <see cref="BusinessDataDefinition"/> and resolves source module keys.</summary>
 public sealed class GroupSubmissionBusinessDataReferenceInspector : IBusinessDataReferenceInspector
 {
-    private readonly string _configurationPath;
+    public const string NotionFillModuleKey = "notion_fill";
+    private const string NotionFillTargetTableName = "原材料入库数据库";
 
-    public GroupSubmissionBusinessDataReferenceInspector(string? configurationPath = null)
+    private readonly string _configurationPath;
+    private readonly NotionSettings? _businessBindings;
+    private readonly TeableQuerySettings? _legacyMapping;
+    private readonly NotionFillJobCatalog? _notionFillCatalog;
+
+    public GroupSubmissionBusinessDataReferenceInspector(
+        string? configurationPath = null,
+        NotionSettings? businessBindings = null,
+        TeableQuerySettings? legacyMapping = null,
+        NotionFillJobCatalog? notionFillCatalog = null)
     {
         _configurationPath = configurationPath
             ?? Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionConfigurationStore.FileName);
+        _businessBindings = businessBindings;
+        _legacyMapping = legacyMapping;
+        _notionFillCatalog = notionFillCatalog;
+    }
+
+    public static GroupSubmissionBusinessDataReferenceInspector CreateDefault() =>
+        new(
+            configurationPath: null,
+            businessBindings: TryLoad(() => BusinessDatabaseSettingsStore.Load(), static () => new NotionSettings()),
+            legacyMapping: TryLoad(() => TeableQuerySettingsStore.Load(), static () => new TeableQuerySettings(false, [])),
+            notionFillCatalog: TryLoad(() => NotionFillSettingsStore.LoadCatalog(), static () => new NotionFillJobCatalog()));
+
+    public string? ResolveSourceModuleKey(string? sourceId)
+    {
+        if (string.IsNullOrWhiteSpace(sourceId))
+            return null;
+
+        var trimmed = sourceId.Trim();
+        var candidateIds = new HashSet<string>(StringComparer.Ordinal) { trimmed };
+        var matchedLegacySources = new List<TeableQuerySource>();
+
+        var legacyMapping = _legacyMapping ?? TryLoad(() => TeableQuerySettingsStore.Load(), static () => new TeableQuerySettings(false, []));
+        foreach (var source in legacyMapping.Sources)
+        {
+            if (string.Equals(source.TableId, trimmed, StringComparison.Ordinal) ||
+                string.Equals(source.Id, trimmed, StringComparison.Ordinal))
+            {
+                matchedLegacySources.Add(source);
+                if (!string.IsNullOrWhiteSpace(source.Id))
+                    candidateIds.Add(source.Id.Trim());
+                if (!string.IsNullOrWhiteSpace(source.TableId))
+                    candidateIds.Add(source.TableId.Trim());
+            }
+        }
+
+        var businessBindings = _businessBindings ?? TryLoad(() => BusinessDatabaseSettingsStore.Load(), static () => new NotionSettings());
+        foreach (var target in businessBindings.Targets)
+        {
+            if (!string.IsNullOrWhiteSpace(target.Id) &&
+                candidateIds.Contains(target.Id.Trim()) &&
+                !string.IsNullOrWhiteSpace(target.ModuleKey))
+            {
+                return target.ModuleKey.Trim();
+            }
+        }
+
+        var notionFillCatalog = _notionFillCatalog ?? TryLoad(() => NotionFillSettingsStore.LoadCatalog(), static () => new NotionFillJobCatalog());
+        foreach (var job in notionFillCatalog.Jobs)
+        {
+            if (!string.IsNullOrWhiteSpace(job.TargetDataSourceId) &&
+                candidateIds.Contains(job.TargetDataSourceId.Trim()))
+            {
+                return NotionFillModuleKey;
+            }
+        }
+
+        if (matchedLegacySources.Any(source =>
+                string.Equals(source.Name?.Trim(), NotionFillTargetTableName, StringComparison.Ordinal)))
+        {
+            return NotionFillModuleKey;
+        }
+
+        return null;
+    }
+
+    private static T TryLoad<T>(Func<T> loader, Func<T> fallback)
+    {
+        try
+        {
+            return loader();
+        }
+        catch
+        {
+            return fallback();
+        }
     }
 
     public IReadOnlyList<BusinessDataDefinitionReference> FindReferences(string definitionId)

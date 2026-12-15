@@ -3,7 +3,9 @@ import { Check, Database, RefreshCw, Settings2, SlidersHorizontal } from 'lucide
 import { invoke } from '../../bridge/index'
 import { useLocalData } from '../../app/LocalData'
 import { isOperationAvailable } from '../../app/operationAvailability'
+import { useActiveRouteParams, usePageActive } from '../../components/layout/HeaderActionsContext'
 import { PageShell } from '../../components/layout/PageShell'
+import { cn } from '../../components/layout/utils'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog'
 import { Badge } from '../../components/ui/badge'
@@ -71,12 +73,18 @@ function TonnesInput({ value, disabled, label, id, onChange }: {
 
 export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
   const local = useLocalData()
+  const pageActive = usePageActive()
+  const routeParams = useActiveRouteParams()
   const totalId = useId()
   const monthLabelId = useId()
   const writeHintId = useId()
   const saveHintId = useId()
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [month, setMonth] = useState(currentMonth)
+  const [highlightedDate, setHighlightedDate] = useState('')
+  const [targetMetric, setTargetMetric] = useState('')
+  const lastConsumedNavRef = useRef('')
+  const highlightedRowRef = useRef<HTMLTableRowElement | null>(null)
   const [total, setTotal] = useState('')
   const [rows, setRows] = useState<WeldRow[]>([])
   const [state, setState] = useState<WeldState>(() => {
@@ -104,6 +112,34 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
       setSelectedSource(next.selected)
     }).catch(reason => setError(reason instanceof Error ? reason.message : '读取数据库配置失败')).finally(() => setBusy(undefined))
   }, [])
+
+  useEffect(() => {
+    if (!pageActive || busy) return
+    const nextMonth = routeParams.month || (routeParams.date ? routeParams.date.slice(0, 7) : '')
+    if (!nextMonth && !routeParams.date) return
+    const navKey = routeParams.navToken || `${nextMonth}|${routeParams.date ?? ''}`
+    if (lastConsumedNavRef.current === navKey) return
+    lastConsumedNavRef.current = navKey
+
+    if (nextMonth && nextMonth !== month) {
+      setMonth(nextMonth)
+      if (step !== 1) {
+        setStep(1)
+        setRows([])
+        setChecked(undefined)
+        setMessage('')
+        setError('')
+      }
+    }
+    setHighlightedDate(routeParams.date || '')
+    setTargetMetric(routeParams.metric || '')
+  }, [pageActive, busy, routeParams.month, routeParams.date, routeParams.metric, routeParams.navToken, month, step])
+
+  useEffect(() => {
+    if (step === 2 && highlightedDate && highlightedRowRef.current) {
+      highlightedRowRef.current.scrollIntoView?.({ block: 'center' })
+    }
+  }, [step, highlightedDate, rows.length])
 
   const canCheck = isOperationAvailable('weld.check')
   const canWrite = isOperationAvailable('weld.write')
@@ -290,6 +326,14 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
     {step === 1 && <Card className="w-full max-w-3xl gap-0 overflow-hidden py-0 shadow-xs">
       <CardHeader className="border-b border-border/80 px-5 py-3.5"><CardTitle className="text-[15px] font-semibold leading-snug"><h2>计划信息</h2></CardTitle></CardHeader>
       <CardContent className="space-y-6 px-5 py-5">
+        {highlightedDate && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-foreground tabular-nums">
+            <span>
+              已定位至 <strong>{highlightedDate}</strong>
+              {targetMetric ? `（${targetMetric}）` : ''}
+            </span>
+          </div>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <div role="group" aria-labelledby={monthLabelId} className="min-w-0 space-y-2">
             <p id={monthLabelId} className="text-sm font-medium">计划月份</p>
@@ -328,7 +372,13 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
             </TableHeader>
             <TableBody>{rows.map((row, index) => {
               const item = checkItems.get(row.date)
-              return <TableRow key={row.date} className="border-border/80">
+              const isHighlighted = Boolean(highlightedDate && row.date === highlightedDate)
+              return <TableRow
+                key={row.date}
+                ref={isHighlighted ? highlightedRowRef : undefined}
+                data-highlighted-date={isHighlighted ? 'true' : undefined}
+                className={cn('border-border/80', isHighlighted && 'bg-primary/10')}
+              >
                 <TableCell className="tabular-nums">{row.date}</TableCell>
                 <TableCell>{row.weekday}</TableCell>
                 <TableCell><Badge variant={row.isWeekend ? 'outline' : 'secondary'} className="font-normal">{row.isWeekend ? '休息日' : '工作日'}</Badge></TableCell>

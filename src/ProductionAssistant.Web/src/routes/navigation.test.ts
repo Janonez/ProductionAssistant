@@ -142,4 +142,44 @@ describe('navigateInDocument', () => {
     expect(navigateInDocument('daily-weld')).toBe(true)
     expect(new URLSearchParams(location.search).has('taskType')).toBe(false)
   })
+
+  it('writes cross-module navigation params with incrementing navToken and clears them on plain navigation', () => {
+    window.history.replaceState(null, '', '?route=daily-report&taskType=tencent_sheet_fill&loadId=host')
+
+    expect(navigateInDocument('daily-weld', {
+      date: '2026-12-14',
+      month: '2026-12',
+      metric: '焊接',
+      source: 'group-submission',
+    })).toBe(true)
+
+    const first = new URLSearchParams(window.location.search)
+    expect(first.get('route')).toBe('daily-weld')
+    expect(first.get('date')).toBe('2026-12-14')
+    expect(first.get('month')).toBe('2026-12')
+    expect(first.get('metric')).toBe('焊接')
+    expect(first.get('source')).toBe('group-submission')
+    const token1 = first.get('navToken')
+    expect(token1).toBeTruthy()
+
+    expect(navigateInDocument('daily-weld', {
+      date: '2026-12-15',
+      month: '2026-12',
+      metric: '焊接',
+      source: 'group-submission',
+    })).toBe(true)
+
+    const second = new URLSearchParams(window.location.search)
+    expect(second.get('date')).toBe('2026-12-15')
+    expect(second.get('navToken')).not.toBe(token1)
+
+    expect(navigateInDocument('production-message')).toBe(true)
+    const plain = new URLSearchParams(window.location.search)
+    expect(plain.get('route')).toBe('production-message')
+    expect(plain.has('date')).toBe(false)
+    expect(plain.has('month')).toBe(false)
+    expect(plain.has('metric')).toBe(false)
+    expect(plain.has('source')).toBe(false)
+    expect(plain.has('navToken')).toBe(false)
+  })
 })

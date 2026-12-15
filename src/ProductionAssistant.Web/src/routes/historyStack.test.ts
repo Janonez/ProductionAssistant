@@ -80,4 +80,21 @@ describe('route history stack', () => {
     expect(nextParams.get('route')).toBe('production-message')
     expect(nextParams.has('open')).toBe(false)
   })
+
+  it('preserves cross-module query params across history back and forward', () => {
+    let state = createInitialHistory('?route=daily-report&taskType=tencent_sheet_fill')
+    state = pushHistoryEntry(
+      state,
+      '?route=daily-report&taskType=notion_fill&date=2026-12-14&metric=%E5%9E%8B%E6%9D%90%E3%80%81%E6%9D%BF%E6%9D%90&source=group-submission&navToken=1',
+    )
+    expect(state.entries).toHaveLength(2)
+
+    const back = stepHistoryBack(state)
+    expect(back.target).toBe('?route=daily-report&taskType=tencent_sheet_fill')
+
+    const forward = stepHistoryForward(back.state)
+    expect(forward.target).toContain('taskType=notion_fill')
+    expect(forward.target).toContain('date=2026-12-14')
+    expect(forward.target).toContain('navToken=1')
+  })
 })

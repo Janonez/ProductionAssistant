@@ -46,7 +46,8 @@ public sealed record GroupSubmissionSource(
     string? FieldType = null,
     string? Aggregation = null,
     string? ViewId = null,
-    string? ViewName = null);
+    string? ViewName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceModuleKey = null);
 public sealed record GroupSubmissionCatalogField(
     string FieldId,
     string DisplayName,
@@ -132,7 +133,8 @@ public sealed record GroupSubmissionCatalogContext(
     DataCatalog? LiveCatalog = null,
     IReadOnlySet<string>? VisibleTableIds = null,
     TeableQuerySettings? LegacyMapping = null,
-    IReadOnlyList<GroupSubmissionCatalogTable>? CatalogTables = null);
+    IReadOnlyList<GroupSubmissionCatalogTable>? CatalogTables = null,
+    Func<string?, string?>? ResolveSourceModuleKey = null);
 public sealed record GroupSubmissionReadinessIssue(
     string Scope,
     string Code,
@@ -630,9 +632,11 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
         var businesses = config.Businesses.Select(item =>
         {
             var (resolvedSource, status, message) = ResolveDataSourceState(item.DataSource, catalog);
+            var sourceModuleKey = catalog.ResolveSourceModuleKey?.Invoke(resolvedSource.SourceId)
+                ?? resolvedSource.SourceModuleKey;
             return item with
             {
-                DataSource = resolvedSource,
+                DataSource = resolvedSource with { SourceModuleKey = sourceModuleKey },
                 Position = PresentPosition(item, document),
                 DataSourceStatus = status,
                 DataSourceMessage = message
