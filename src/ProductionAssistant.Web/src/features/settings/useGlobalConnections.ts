@@ -13,7 +13,7 @@ import type { TencentSessionStatus } from '../group-submission/DocumentConnectio
 
 export type { GlobalConnectionId }
 
-export type GlobalConnectionStatus = 'unconfigured' | 'checking' | 'ready' | 'expired' | 'error'
+export type GlobalConnectionStatus = 'loading' | 'unconfigured' | 'checking' | 'ready' | 'expired' | 'error'
 
 export type GlobalConnectionModuleRef = {
   id: string
@@ -86,10 +86,14 @@ export function resolveTencentConnectionState(
   session: Partial<TencentSessionStatus> | null | undefined,
   checking = false,
   error?: GlobalConnectionError | null,
+  loading = false,
 ): Pick<GlobalConnectionInfo, 'status' | 'summary' | 'detail' | 'verifiedAt'> {
   if (checking) return { status: 'checking', summary: '正在检测连接…' }
   if (error) return { status: 'error', summary: '连接失败', detail: error.detail || error.summary }
-  if (!session) return { status: 'unconfigured', summary: '未配置' }
+  if (!session) {
+    if (loading) return { status: 'loading', summary: '正在读取配置…' }
+    return { status: 'unconfigured', summary: '未配置' }
+  }
   if (session.authentication === 'authenticated') {
     const timeText = session.verifiedAt || session.authenticationObservedAt || ''
     return {
@@ -123,11 +127,16 @@ export function resolveTeableConnectionState(
   checking = false,
   error?: GlobalConnectionError | null,
   latencyMs?: number | null,
+  loading = false,
 ): Pick<GlobalConnectionInfo, 'status' | 'summary' | 'detail' | 'endpoint' | 'latencyMs'> {
   const endpoint = settings?.notion?.serverUrl?.trim() || ''
   if (checking) return { status: 'checking', summary: '正在检测连接…', endpoint, latencyMs }
   if (error) return { status: 'error', summary: '连接失败', detail: error.detail || error.summary, endpoint, latencyMs }
-  if (!settings?.notion || !settings.notion.configured) {
+  if (!settings?.notion) {
+    if (loading) return { status: 'loading', summary: '正在读取配置…', endpoint, latencyMs: null }
+    return { status: 'unconfigured', summary: '未配置', endpoint, latencyMs: null }
+  }
+  if (!settings.notion.configured) {
     return { status: 'unconfigured', summary: '未配置', endpoint, latencyMs: null }
   }
   const parts = ['已连接']
@@ -148,10 +157,12 @@ export function resolveIntranetConnectionState(
   report: Partial<ReportCenterState> | null | undefined,
   checking = false,
   error?: GlobalConnectionError | null,
+  loading = false,
 ): Pick<GlobalConnectionInfo, 'status' | 'summary' | 'detail' | 'endpoint'> {
   const endpoint = report?.reportUrl?.trim() || ''
   if (checking) return { status: 'checking', summary: '正在检测连接…', endpoint }
   if (error) return { status: 'error', summary: '连接失败', detail: error.detail || error.summary, endpoint }
+  if (!report && loading) return { status: 'loading', summary: '正在读取配置…', endpoint }
   if (!endpoint) return { status: 'unconfigured', summary: '未配置', endpoint }
   if (report?.authenticated) {
     return { status: 'ready', summary: '已连接', endpoint }
@@ -170,6 +181,7 @@ type StoreSnapshot = {
   settingsState: SettingsStateSnapshot | null
   tencentSession: TencentSessionStatus | null
   reportState: Partial<ReportCenterState> | null
+  loaded: Partial<Record<GlobalConnectionId, boolean>>
   loading: boolean
   checking: Partial<Record<GlobalConnectionId, boolean>>
   errors: Partial<Record<GlobalConnectionId, GlobalConnectionError | null>>
@@ -182,6 +194,7 @@ const initialSnapshot = (): StoreSnapshot => ({
   settingsState: null,
   tencentSession: null,
   reportState: null,
+  loaded: {},
   loading: true,
   checking: {},
   errors: {},
@@ -249,10 +262,14 @@ export async function refreshGlobalConnections(options?: {
     }
   }
 
+  const nextLoaded = { ...snapshot.loaded }
+  for (const id of targetIds) nextLoaded[id] = true
+
   patch({
     ...(settingsRes.status === 'fulfilled' && settingsRes.value?.notion && settingsRes.value.notification ? { settingsState: settingsRes.value } : {}),
     ...(tencentRes.status === 'fulfilled' && tencentRes.value && typeof tencentRes.value.state === 'string' ? { tencentSession: tencentRes.value } : {}),
     ...(reportRes.status === 'fulfilled' && reportRes.value && typeof reportRes.value === 'object' ? { reportState: reportRes.value } : {}),
+    loaded: nextLoaded,
     errors: nextErrors,
     loading: false,
   })
@@ -318,10 +335,16 @@ export function useGlobalConnections(options?: { enabled?: boolean; ids?: readon
     if (!enabled) return
     const scope = scopeRef.current
     activeScopes.add(scope)
+    if (listeners.size > 1) {
+      const missingIds = scope.filter(id => !snapshot.loaded[id])
+      if (missingIds.length > 0) {
+        void refreshGlobalConnections({ force: false, ids: missingIds, local })
+      }
+    }
     return () => {
       activeScopes.delete(scope)
     }
-  }, [enabled])
+  }, [enabled, local])
 
   const state = useSyncExternalStore(enabled ? subscribeStore : noopSubscribe, getSnapshot, getSnapshot)
 
@@ -330,13 +353,13 @@ export function useGlobalConnections(options?: { enabled?: boolean; ids?: readon
       id: 'tencent',
       name: '腾讯文档',
       endpoint: 'https://docs.qq.com/',
-      ...resolveTencentConnectionState(state.tencentSession, !!state.checking.tencent, state.errors.tencent),
+      ...resolveTencentConnectionState(state.tencentSession, !!state.checking.tencent, state.errors.tencent, !state.loaded.tencent),
       modules: GLOBAL_CONNECTION_MODULES.tencent,
     },
     intranet: {
       id: 'intranet',
       name: '内网系统 / 帆软',
-      ...resolveIntranetConnectionState(state.reportState, !!state.checking.intranet, state.errors.intranet),
+      ...resolveIntranetConnectionState(state.reportState, !!state.checking.intranet, state.errors.intranet, !state.loaded.intranet),
       modules: GLOBAL_CONNECTION_MODULES.intranet,
     },
     teable: {
@@ -347,6 +370,7 @@ export function useGlobalConnections(options?: { enabled?: boolean; ids?: readon
         !!state.checking.teable,
         state.errors.teable,
         state.teableLatencyMs,
+        !state.loaded.teable,
       ),
       modules: GLOBAL_CONNECTION_MODULES.teable,
     },
@@ -361,9 +385,12 @@ export function useGlobalConnections(options?: { enabled?: boolean; ids?: readon
     teableLatencyMs: state.teableLatencyMs,
     connections,
     refresh: (ids?: readonly GlobalConnectionId[]) => refreshGlobalConnections({ force: true, ids, local }),
-    setSettingsState: (value: SettingsStateSnapshot | null) => patch({ settingsState: value }),
-    setTencentSession: (value: TencentSessionStatus | null) => patch({ tencentSession: value }),
-    setReportState: (value: Partial<ReportCenterState> | null) => patch({ reportState: value }),
+    setSettingsState: (value: SettingsStateSnapshot | null) =>
+      patch({ settingsState: value, ...(value ? { loaded: { ...snapshot.loaded, teable: true } } : {}) }),
+    setTencentSession: (value: TencentSessionStatus | null) =>
+      patch({ tencentSession: value, ...(value ? { loaded: { ...snapshot.loaded, tencent: true } } : {}) }),
+    setReportState: (value: Partial<ReportCenterState> | null) =>
+      patch({ reportState: value, ...(value ? { loaded: { ...snapshot.loaded, intranet: true } } : {}) }),
     setChecking: (id: GlobalConnectionId, value: boolean) => patch({ checking: { ...snapshot.checking, [id]: value } }),
     setConnectionError: (id: GlobalConnectionId, error: GlobalConnectionError | null) =>
       patch({ errors: { ...snapshot.errors, [id]: error } }),

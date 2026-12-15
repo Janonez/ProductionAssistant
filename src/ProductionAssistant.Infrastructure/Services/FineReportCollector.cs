@@ -7,6 +7,31 @@ namespace ProductionAssistant.Services;
 
 public sealed class FineReportCollector
 {
+    private static readonly string[] StaleProxyEnvVars =
+    [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy"
+    ];
+
+    private readonly Func<string>? _runnerPathResolver;
+    private readonly Func<string>? _nodeModulesResolver;
+
+    public FineReportCollector()
+    {
+    }
+
+    internal FineReportCollector(
+        Func<string>? runnerPathResolver = null,
+        Func<string>? nodeModulesResolver = null)
+    {
+        _runnerPathResolver = runnerPathResolver;
+        _nodeModulesResolver = nodeModulesResolver;
+    }
+
     public bool HasAuthenticationState => File.Exists(ReportCenterConfigStore.AuthStatePath);
 
     public Task CaptureAuthenticationAsync(ReportCenterConfig config, CancellationToken cancellationToken) =>
@@ -24,13 +49,49 @@ public sealed class FineReportCollector
             ?? throw new InvalidOperationException("FineReport 自动化没有返回执行结果。");
     }
 
-    private static async Task<string> RunNodeAsync(
+    internal static void ConfigureProcessEnvironment(ProcessStartInfo info, string? reportUrl)
+    {
+        foreach (var key in StaleProxyEnvVars)
+            info.Environment.Remove(key);
+
+        var bypassHosts = new List<string>();
+        if (Uri.TryCreate((reportUrl ?? string.Empty).Trim(), UriKind.Absolute, out var uri) &&
+            !string.IsNullOrWhiteSpace(uri.Host))
+        {
+            bypassHosts.Add(uri.Host);
+        }
+        bypassHosts.Add("localhost");
+        bypassHosts.Add("127.0.0.1");
+
+        var noProxy = string.Join(",", bypassHosts.Distinct(StringComparer.OrdinalIgnoreCase));
+        info.Environment["NO_PROXY"] = noProxy;
+        info.Environment["no_proxy"] = noProxy;
+    }
+
+    internal static string SanitizeDiagnosticText(string? text, string? password)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var sanitized = text.Trim();
+        if (!string.IsNullOrEmpty(password))
+        {
+            sanitized = sanitized.Replace(password, "[REDACTED]", StringComparison.Ordinal);
+            var escaped = Uri.EscapeDataString(password);
+            if (!string.IsNullOrEmpty(escaped) && !string.Equals(escaped, password, StringComparison.Ordinal))
+                sanitized = sanitized.Replace(escaped, "[REDACTED]", StringComparison.Ordinal);
+        }
+        const int maxLength = 600;
+        return sanitized.Length <= maxLength ? sanitized : sanitized[..maxLength] + "...";
+    }
+
+    private async Task<string> RunNodeAsync(
         string mode,
         ReportCenterConfig config,
         IReadOnlyList<DateOnly> dates,
         IProgress<ReportRunProgress>? progress,
         CancellationToken cancellationToken)
     {
+        var stopwatch = Stopwatch.StartNew();
+        var credentials = ReportCenterCredentialsStore.Load();
         var info = new ProcessStartInfo("node")
         {
             UseShellExecute = false,
@@ -42,7 +103,7 @@ public sealed class FineReportCollector
             StandardErrorEncoding = Encoding.UTF8,
             CreateNoWindow = true
         };
-        info.ArgumentList.Add(ResolveRunner());
+        info.ArgumentList.Add((_runnerPathResolver ?? ResolveRunner)());
         var payload = JsonSerializer.Serialize(new
         {
             mode,
@@ -56,35 +117,100 @@ public sealed class FineReportCollector
             retryCount = config.RetryCount,
             authStatePath = ReportCenterConfigStore.AuthStatePath,
             reportDates = dates.Select(date => date.ToString("yyyy-MM-dd")),
-            username = ReportCenterCredentialsStore.Load().Username,
-            password = ReportCenterCredentialsStore.Load().Password
+            username = credentials.Username,
+            password = credentials.Password
         });
-        info.Environment["NODE_PATH"] = ResolveNodeModules();
+        ConfigureProcessEnvironment(info, config.ReportUrl);
+        info.Environment["NODE_PATH"] = (_nodeModulesResolver ?? ResolveNodeModules)();
+
         using var process = Process.Start(info) ?? throw new InvalidOperationException("无法启动 Node.js，请确认已安装 Node.js。");
-        await process.StandardInput.WriteAsync(payload);
-        process.StandardInput.Close();
         using var cancellation = cancellationToken.Register(() =>
         {
-            try { if (!process.HasExited) process.Kill(true); } catch { }
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
         });
-        var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        string? result = null;
-        while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
+
+        try
         {
-            using var message = JsonDocument.Parse(line);
-            var root = message.RootElement;
-            if (root.GetProperty("type").GetString() == "progress")
+            await process.StandardInput.WriteAsync(payload);
+            process.StandardInput.Close();
+
+            var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            string? result = null;
+            var otherStdout = new List<string>();
+            while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
             {
-                var value = root.GetProperty("data").Deserialize<ReportRunProgress>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
-                if (value is not null) progress?.Report(value);
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                try
+                {
+                    using var message = JsonDocument.Parse(line);
+                    var root = message.RootElement;
+                    var type = root.TryGetProperty("type", out var typeEl) ? typeEl.GetString() : null;
+                    if (type == "progress" && root.TryGetProperty("data", out var progressEl))
+                    {
+                        var value = progressEl.Deserialize<ReportRunProgress>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                        if (value is not null) progress?.Report(value);
+                    }
+                    else if (type == "result" && root.TryGetProperty("data", out var resultEl))
+                    {
+                        result = resultEl.GetRawText();
+                    }
+                    else
+                    {
+                        AddTailLine(otherStdout, line);
+                    }
+                }
+                catch (JsonException)
+                {
+                    AddTailLine(otherStdout, line);
+                }
             }
-            else if (root.GetProperty("type").GetString() == "result")
-                result = root.GetProperty("data").GetRawText();
+
+            await process.WaitForExitAsync(cancellationToken);
+            var error = await errorTask;
+            stopwatch.Stop();
+
+            var sanitizedError = SanitizeDiagnosticText(error, credentials.Password);
+            var sanitizedStdout = SanitizeDiagnosticText(string.Join(" | ", otherStdout), credentials.Password);
+
+            if (process.ExitCode != 0)
+            {
+                var detail = BuildDiagnosticSummary(process.ExitCode, stopwatch.ElapsedMilliseconds, sanitizedError, sanitizedStdout);
+                throw new InvalidOperationException(
+                    string.IsNullOrEmpty(sanitizedError)
+                        ? $"FineReport 自动化执行失败（{detail}）。"
+                        : $"{sanitizedError}（{detail}）");
+            }
+
+            if (result is null)
+            {
+                var detail = BuildDiagnosticSummary(process.ExitCode, stopwatch.ElapsedMilliseconds, sanitizedError, sanitizedStdout);
+                throw new InvalidOperationException($"FineReport 自动化没有返回执行结果（{detail}）。");
+            }
+
+            return result;
         }
-        await process.WaitForExitAsync(cancellationToken);
-        var error = await errorTask;
-        if (process.ExitCode != 0) throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? "FineReport 自动化执行失败。" : error.Trim());
-        return result ?? throw new InvalidOperationException("FineReport 自动化没有返回执行结果。");
+        finally
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+        }
+    }
+
+    private static void AddTailLine(List<string> lines, string line)
+    {
+        if (lines.Count >= 10) lines.RemoveAt(0);
+        lines.Add(line);
+    }
+
+    private static string BuildDiagnosticSummary(int exitCode, long elapsedMs, string stderr, string stdout)
+    {
+        var parts = new List<string>
+        {
+            $"ExitCode={exitCode}",
+            $"ElapsedMs={elapsedMs}"
+        };
+        if (!string.IsNullOrEmpty(stderr)) parts.Add($"stderr={stderr}");
+        if (!string.IsNullOrEmpty(stdout)) parts.Add($"stdout={stdout}");
+        return string.Join("; ", parts);
     }
 
     private static string ResolveRunner()
