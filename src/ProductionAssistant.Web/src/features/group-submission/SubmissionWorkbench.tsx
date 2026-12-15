@@ -13,6 +13,7 @@ import { cn } from '../../components/layout/utils'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
+import { BusinessDatePicker } from './BusinessDatePicker'
 import {
   deriveWorkbenchModel,
   type StatusPrimaryAction,
@@ -381,30 +382,33 @@ export function SubmissionWorkbench({
 
         <div
           aria-label="目标文档信息"
-          className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+          className="flex flex-nowrap items-center justify-between gap-2 px-4 py-2.5"
         >
-          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span className="shrink-0">目标文档</span>
-            <span aria-hidden="true">·</span>
-            <span className="truncate font-medium text-foreground">{resolvedDocName}</span>
-            <span aria-hidden="true">·</span>
+          <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="shrink-0 whitespace-nowrap">目标文档</span>
+            <span aria-hidden="true" className="shrink-0">·</span>
+            <span className="min-w-0 truncate font-medium text-foreground" title={resolvedDocName}>
+              {resolvedDocName}
+            </span>
+            <span aria-hidden="true" className="shrink-0">·</span>
             {onDateChange ? (
-              <div className="inline-flex shrink-0 items-center gap-1.5">
-                <input
-                  type="date"
-                  aria-label="数据日期"
+              <div className="inline-flex shrink-0 flex-nowrap items-center gap-1.5">
+                <BusinessDatePicker
+                  id="workbench-target-date"
+                  label="数据日期"
                   value={inputDateValue}
+                  invalid={false}
                   disabled={isActionLocked || loading}
-                  onChange={event => {
-                    const next = event.target.value
+                  triggerClassName="h-7 w-auto shrink-0 gap-1.5 px-2.5 text-xs whitespace-nowrap"
+                  popoverClassName="w-64"
+                  onChange={next => {
                     if (next) onDateChange(next)
                   }}
-                  className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 />
                 <span className="sr-only">{resolvedDate}</span>
                 {showManualBadge && (
                   <>
-                    <Badge variant="secondary" className="shrink-0">
+                    <Badge variant="secondary" className="shrink-0 whitespace-nowrap">
                       手动选择
                     </Badge>
                     {onResetDate && (
@@ -412,7 +416,7 @@ export function SubmissionWorkbench({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-6 shrink-0 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                        className="h-6 shrink-0 whitespace-nowrap px-1.5 text-xs text-muted-foreground hover:text-foreground"
                         disabled={isActionLocked || loading}
                         onClick={() => onResetDate()}
                       >
@@ -423,7 +427,7 @@ export function SubmissionWorkbench({
                 )}
               </div>
             ) : (
-              <span className="shrink-0 tabular-nums" aria-label="数据日期">
+              <span className="shrink-0 whitespace-nowrap tabular-nums" aria-label="数据日期">
                 {resolvedDate}
               </span>
             )}
@@ -432,7 +436,7 @@ export function SubmissionWorkbench({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 shrink-0 gap-1 px-2 text-xs"
+            className="h-7 shrink-0 whitespace-nowrap gap-1 px-2 text-xs"
             disabled={!hasDocumentUrl || openingDocument || loading}
             onClick={() => onOpenDocument?.()}
           >

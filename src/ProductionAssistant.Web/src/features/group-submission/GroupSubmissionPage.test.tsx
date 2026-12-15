@@ -381,13 +381,18 @@ it('supports manual date selection, invalidates planToken on date switch, and ex
   })
 
   await mount()
-  const dateInput = container.querySelector<HTMLInputElement>('input[aria-label="数据日期"]')!
-  expect(dateInput.value).toBe('2026-11-10')
+  const selectCalendarDate = async (dateLabel: string) => {
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="数据日期"]')!
+    await act(async () => { trigger.click() })
+    await settleModuleImports()
+    const dayButton = document.querySelector<HTMLButtonElement>(`button[aria-label="${dateLabel}"]`)!
+    await act(async () => { dayButton.click() })
+  }
 
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(dateInput, '2026-11-28')
-    dateInput.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+  const dateTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="数据日期"]')!
+  expect(dateTrigger.textContent).toContain('2026-11-10')
+
+  await selectCalendarDate('2026-11-28')
   expect(container.textContent).toContain('手动选择')
   expect(button('恢复默认')).toBeDefined()
 
@@ -397,17 +402,11 @@ it('supports manual date selection, invalidates planToken on date switch, and ex
   expect(button('重新核对')).toBeDefined()
 
   // Switching date invalidates planToken and returns to unfetched.
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(dateInput, '2026-11-29')
-    dateInput.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+  await selectCalendarDate('2026-11-29')
   expect(container.querySelector('[data-workbench-state="unfetched"]')).not.toBeNull()
 
   // Switch back to 2026-11-28, prepare, authorize overwrite, execute -> done.
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(dateInput, '2026-11-28')
-    dateInput.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+  await selectCalendarDate('2026-11-28')
   await act(async () => button('获取数据').click())
   await act(async () => button('覆盖').click())
   expect(invoke).toHaveBeenCalledWith('groupSubmission.authorizeConflict', { planToken: 'plan-c12', businessId: 'c1', decision: 'overwrite' }, 30000)

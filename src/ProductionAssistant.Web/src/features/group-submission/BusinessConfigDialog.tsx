@@ -778,18 +778,18 @@ function EditBusinessDialog({
           </Alert>
         )}
         <form onSubmit={submit} className="space-y-4" noValidate>
-          <FieldGroup className="gap-4">
+          <FieldGroup className="gap-4 rounded-lg border border-border bg-surface-group p-3.5">
             <Field data-invalid={!!fields['business.dataSource'] && !activeTable}>
               <div className="flex items-center justify-between gap-2">
                 <FieldLabel htmlFor="business-data-table">数据表（必填）</FieldLabel>
-                <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={refreshingCatalog || saving} onClick={() => void handleRefreshCatalog()}>
+                <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs hover:bg-surface-hover" disabled={refreshingCatalog || saving} onClick={() => void handleRefreshCatalog()}>
                   <RefreshCw className={refreshingCatalog ? 'size-3.5 animate-spin' : 'size-3.5'} />
                   <span>{refreshingCatalog ? '刷新中…' : '刷新目录'}</span>
                 </Button>
               </div>
               <FieldContent>
                 <Select value={tableId} onValueChange={handleTableChange} disabled={saving}>
-                  <SelectTrigger id="business-data-table" className="w-full" aria-label="数据表" aria-invalid={!!fields['business.dataSource'] && !activeTable}>
+                  <SelectTrigger id="business-data-table" className="w-full border-border-strong bg-surface-control shadow-none" aria-label="数据表" aria-invalid={!!fields['business.dataSource'] && !activeTable}>
                     <SelectValue placeholder="请选择数据表" />
                   </SelectTrigger>
                   <SelectContent position="popper">
@@ -821,7 +821,7 @@ function EditBusinessDialog({
                 <Select value={fieldId} onValueChange={handleFieldChange} disabled={saving || !tableId}>
                   <SelectTrigger
                     id="business-data-field"
-                    className="w-full"
+                    className="w-full border-border-strong bg-surface-control shadow-none"
                     aria-label="数据字段"
                     aria-invalid={!!fields['business.dataSource']}
                     aria-describedby={fields['business.dataSource'] ? 'business-source-error' : undefined}
@@ -853,7 +853,7 @@ function EditBusinessDialog({
             </Field>
 
             {sourceOption && (
-              <div className="space-y-3 rounded-lg border bg-card p-3.5 text-sm" aria-label="数据来源摘要">
+              <div className="space-y-3 rounded-lg border border-border bg-surface-group p-3.5 text-sm" aria-label="数据来源摘要">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="truncate font-semibold">
@@ -879,7 +879,7 @@ function EditBusinessDialog({
                               type="button"
                               variant="outline"
                               size="sm"
-                              className="h-8 px-2.5 text-xs"
+                              className="h-8 border-border-strong bg-surface-control px-2.5 text-xs shadow-none hover:bg-surface-hover"
                               disabled={testingFetch}
                               onClick={() => {
                                 const today = getRelativeDateString(0)
@@ -893,7 +893,7 @@ function EditBusinessDialog({
                               type="button"
                               variant="outline"
                               size="sm"
-                              className="h-8 px-2.5 text-xs"
+                              className="h-8 border-border-strong bg-surface-control px-2.5 text-xs shadow-none hover:bg-surface-hover"
                               disabled={testingFetch}
                               onClick={() => {
                                 const yesterday = getRelativeDateString(-1)
@@ -914,7 +914,7 @@ function EditBusinessDialog({
                           />
                         </>
                       )}
-                      <Button type="button" size="sm" variant="outline" className="h-8" disabled={testingFetch} onClick={() => void runTestFetch()}>
+                      <Button type="button" size="sm" variant="outline" className="h-8 border-border-strong bg-surface-control shadow-none hover:bg-surface-hover" disabled={testingFetch} onClick={() => void runTestFetch()}>
                         {testingFetch ? '取数中…' : '测试取数'}
                       </Button>
                     </div>
@@ -947,7 +947,7 @@ function EditBusinessDialog({
                     {testResult && testResult.succeeded && testResult.status !== 'empty' && testResult.rowCount > 0 && (
                       <div className="space-y-2">
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          <div className="flex flex-col gap-0.5 rounded-lg border bg-background px-3 py-2">
+                          <div className="flex flex-col gap-0.5 rounded-lg border border-border-strong bg-surface-control px-3 py-2">
                             <span className="truncate text-xs text-muted-foreground">
                               {activeField?.displayName || sourceOption.fieldName || defaultBusinessName(sourceOption)}
                             </span>
@@ -956,7 +956,7 @@ function EditBusinessDialog({
                               {testResult.unit ? ` ${testResult.unit}` : ''}
                             </span>
                           </div>
-                          <div className="flex flex-col gap-0.5 rounded-lg border bg-background px-3 py-2">
+                          <div className="flex flex-col gap-0.5 rounded-lg border border-border-strong bg-surface-control px-3 py-2">
                             <span className="text-xs text-muted-foreground">匹配记录</span>
                             <span className="text-sm font-medium tabular-nums">
                               命中 {testResult.rowCount} 条
@@ -998,6 +998,7 @@ function EditBusinessDialog({
               <Input
                 id="business-name"
                 value={name}
+                className="border-border-strong bg-surface-control shadow-none"
                 aria-invalid={!!fields['business.name']}
                 aria-describedby={fields['business.name'] ? 'business-name-error' : undefined}
                 onChange={event => { setName(event.target.value); clearField('business.name') }}
@@ -1015,7 +1016,7 @@ function EditBusinessDialog({
               )}
             </div>
             <div className="flex items-center justify-end gap-2">
-              <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>取消</Button>
+              <Button type="button" variant="outline" className="border-border-strong bg-surface-control shadow-none hover:bg-surface-hover" disabled={saving} onClick={onCancel}>取消</Button>
               <Button type="submit" disabled={!canSubmit}>{saving ? '保存中…' : '保存'}</Button>
             </div>
           </DialogFooter>

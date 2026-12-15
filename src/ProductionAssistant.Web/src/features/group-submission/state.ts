@@ -114,6 +114,11 @@ function isPlanExpired(
   configurationRevision?: number,
   nowMs: number = Date.now(),
 ): boolean {
+  // Plans without an executable planToken (e.g. all missing_data or all already_same)
+  // represent read-only preflight results and must never be treated as expired.
+  if (!plan.planToken?.trim()) {
+    return false
+  }
   if (
     typeof configurationRevision === 'number' &&
     Number.isFinite(configurationRevision) &&
@@ -121,9 +126,10 @@ function isPlanExpired(
   ) {
     return true
   }
-  if (plan.expiresAt) {
-    const expiresMs = Date.parse(plan.expiresAt)
-    if (Number.isFinite(expiresMs) && nowMs >= expiresMs) {
+  const rawExpiresAt = plan.expiresAt?.trim()
+  if (rawExpiresAt && !rawExpiresAt.startsWith('0001-01-01')) {
+    const expiresMs = Date.parse(rawExpiresAt)
+    if (Number.isFinite(expiresMs) && expiresMs > 0 && nowMs >= expiresMs) {
       return true
     }
   }

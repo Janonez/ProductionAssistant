@@ -451,4 +451,36 @@ describe('SubmissionWorkbench', () => {
     })
     expect(container.querySelector('[data-workbench-state="unfetched"]')).not.toBeNull()
   })
+
+  it('never marks missing_data preflight without planToken or with sentinel/null expiresAt as expired', async () => {
+    for (const expiresAt of [null, '', '0001-01-01T00:00:00Z']) {
+      await renderWorkbench({
+        configurationRevision: 99,
+        plan: makePlan({
+          status: 'needs_attention',
+          planToken: null,
+          expiresAt,
+          configurationRevision: 3,
+          targetDate: '2026-12-28',
+          items: [
+            {
+              businessId: 'cut',
+              businessName: '下料量',
+              status: 'missing_data',
+              action: 'wait_missing',
+              sourceValue: { status: 'missing', rawNumber: null, text: null, rowCount: 0, unit: '吨' },
+              target: { sheetId: 's1', sheetName: '12月', row: 1, col: 1, address: 'F9' },
+              existing: { rawValue: '', displayText: '', isEmpty: true, hasFormula: false },
+              permission: { status: 'writable' },
+              reason: { code: 'MissingData', message: '当日暂无记录' },
+            },
+          ],
+        }),
+      })
+      expect(container.querySelector('[data-workbench-state="issues_manual"]')).not.toBeNull()
+      expect(container.querySelector('[data-workbench-state="expired"]')).toBeNull()
+      expect(container.textContent).toContain('有 1 项需要你处理')
+      expect(container.textContent).toContain('去生产消息录入')
+    }
+  })
 })
