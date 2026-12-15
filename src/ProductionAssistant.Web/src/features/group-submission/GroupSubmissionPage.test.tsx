@@ -53,6 +53,7 @@ beforeEach(() => {
     if (operation === 'tencentSheet.getConnectionSummary') return { state: 'NotConnected', configRevision: job.configRevision }
     if (operation === 'groupSubmission.getRuns') return { runs }
     if (operation === 'tencentSheet.runs') return { runs: [] }
+    if (operation === 'settings.open') return { notion: { configured: true, sources: [] }, notification: { rules: [] }, version: 'test' }
     if (operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession')) return closed
     throw new Error(`Unexpected operation: ${operation}`)
   })
@@ -65,21 +66,22 @@ afterEach(async () => {
   } finally { container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
 })
 
-it('opens the business workbench with four empty metrics, backend date, and no runnable write actions', async () => {
+it('opens the left-aligned overview workbench with target document line, backend date, and no write calls', async () => {
   await mount()
   expect([...container.querySelectorAll('[role=tab]')].map(element => element.textContent)).toEqual(['概览', '记录', '配置'])
   expect(container.querySelector('[aria-label="刷新记录"]')).toBeNull()
   const panel = container.querySelector('[role=tabpanel][data-state=active]')!
-  expect([...panel.querySelectorAll('tbody tr')].map(element => element.textContent)).toEqual(['下料量—吨', '焊接量—吨', '板材入库量—吨', '型材入库量—吨'])
-  expect(panel.querySelector<HTMLInputElement>('input[type=date]')?.value).toBe('2026-11-10')
-  expect(panel.textContent).toContain('尚未接入')
-  expect(panel.textContent).not.toMatch(/DOM|iframe|原值|选择器/)
+  expect(panel.querySelector('[aria-label="填报状态"]')).not.toBeNull()
+  expect(panel.querySelector('[aria-label="目标文档信息"]')?.textContent).toContain('现有文档')
+  expect(panel.querySelector('[aria-label="目标文档信息"]')?.textContent).toContain('2026-11-10')
+  expect(panel.textContent).toContain('还没有取今天的数据')
+  expect(button('获取数据')).toBeDefined()
+  expect(panel.textContent).not.toMatch(/尚未接入|待开发|占位|演练副本|正式表|DOM|iframe|原值|选择器/)
   expect(container.querySelector('.automation-list-page')).toBeNull()
   expect(invoke).toHaveBeenCalledWith('automation.list')
   expect(invoke).toHaveBeenCalledWith('tencentSheet.get', { id: 'group' })
-  expect(invoke.mock.calls.some(([operation]) => /fetch|inspect|write|setEnabled|backgroundTest/.test(operation))).toBe(false)
-  await act(async () => button('检查文档连接').click())
-  await settleModuleImports()
+  expect(invoke.mock.calls.some(([operation]) => /executeRun|authorizeConflict|write|setEnabled|backgroundTest/.test(operation))).toBe(false)
+  await tab('配置')
   expect(button('配置').getAttribute('aria-selected')).toBe('true')
   expect(container.querySelector('[data-slot=item][data-variant=outline]')).not.toBeNull()
   expect(container.querySelector('[aria-label="刷新记录"]')).toBeNull()
@@ -104,14 +106,14 @@ it('loads history independently while configuration is pending', async () => {
   expect(container.querySelector('[aria-label="正在读取集团填报配置"]')).toBeNull()
 })
 
-it('shows all settings sections without secondary navigation and retains the overview shortcut', async () => {
+it('shows all settings sections without secondary navigation and retains tab switching', async () => {
   await mount(); await tab('配置')
   expect(container.querySelector('nav[aria-label="填报设置"]')).toBeNull()
   expect([...container.querySelectorAll('[aria-label="集团填报设置"] h2')].map(element => element.textContent)).toEqual(['目标文档', '业务', '执行规则'])
   expect(container.querySelector('[aria-label="引用的全局连接"]')).not.toBeNull()
   expect(container.querySelectorAll('[aria-label="集团填报设置"] [data-slot=separator]')).toHaveLength(0)
   await tab('概览')
-  await act(async () => button('检查文档连接').click())
+  await tab('配置')
   expect(button('配置').getAttribute('aria-selected')).toBe('true')
   expect(container.querySelector('#submission-settings-web')!.hasAttribute('hidden')).toBe(false)
   expect(container.querySelector('[aria-labelledby="business-configuration-title"]')).not.toBeNull()
@@ -277,7 +279,7 @@ it('rejects a mismatched configuration identity without starting its session and
   await mount()
   expect(container.querySelector('[role=alert]')?.textContent).toContain('文档配置响应无效')
   expect(container.querySelector('form')).toBeNull()
-  expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession'))).toBe(false)
+  expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session') || operation === 'settings.tencentSessionVerify')).toBe(false)
   invoke.mockImplementation(normal)
   await act(async () => button('重新读取文档配置').click())
   await tab('配置')
@@ -285,9 +287,12 @@ it('rejects a mismatched configuration identity without starting its session and
 })
 
 it('shows a list failure before offering creation and can reload without selecting another task type', async () => {
-  invoke.mockRejectedValueOnce(new Error('连接列表读取失败')); await mount()
+  const normal = invoke.getMockImplementation()!
+  invoke.mockImplementation((operation: string, payload: any) => operation === 'automation.list' ? Promise.reject(new Error('连接列表读取失败')) : normal(operation, payload))
+  await mount()
   expect(container.querySelector('[role=alert]')?.textContent).toContain('连接列表读取失败')
   expect(container.querySelector('form')).toBeNull()
+  invoke.mockImplementation(normal)
   await act(async () => button('重新读取连接列表').click())
   expect(invoke).toHaveBeenCalledWith('tencentSheet.get', { id: 'group' })
   expect(invoke.mock.calls.some(([operation, payload]) => operation === 'tencentSheet.get' && payload.id === 'other')).toBe(false)

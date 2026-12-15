@@ -181,6 +181,7 @@ export type GroupSubmissionRunRecord = {
   status: string
   startedAt: string
   finishedAt: string
+  updatedAt?: string | null
   blockingError?: GroupSubmissionBlockingError | null
   summary: GroupSubmissionRunSummary
   diagnostics: GroupSubmissionRunDiagnostics

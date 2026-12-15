@@ -1,32 +1,490 @@
 import { useState, type ReactNode } from 'react'
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  Clock,
+  ExternalLink,
+  Loader2,
+  Lock,
+} from 'lucide-react'
+import { cn } from '../../components/layout/utils'
+import { Alert, AlertDescription } from '../../components/ui/alert'
+import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
-import { Input } from '../../components/ui/input'
-import { Card, CardContent } from '../../components/ui/card'
-import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from '../../components/ui/table'
+import {
+  deriveWorkbenchModel,
+  type StatusPrimaryAction,
+  type StatusTone,
+} from './state'
+import type { WorkbenchIssueItem } from './issue-copy'
+import type { SubmissionReadiness } from './business-configuration.types'
+import type {
+  GroupSubmissionPrepareRunResult,
+  GroupSubmissionRunRecord,
+} from './types'
 
-const metrics = ['下料量', '焊接量', '板材入库量', '型材入库量']
+type BadgeVariant = 'success' | 'warning' | 'destructive' | 'outline' | 'secondary'
 
-export function SubmissionDataTable() {
-  return <Table aria-label="本次填报数据">
-    <TableHeader><TableRow><TableHead>生产指标</TableHead><TableHead className="text-right">数值</TableHead><TableHead className="w-20 text-right">单位</TableHead></TableRow></TableHeader>
-    <TableBody>{metrics.map(name => <TableRow key={name}>
-      <TableCell className="font-medium">{name}</TableCell><TableCell className="text-right text-muted-foreground" aria-label={`${name}尚未取数`}>—</TableCell><TableCell className="text-right text-muted-foreground">吨</TableCell>
-    </TableRow>)}</TableBody>
-  </Table>
+const TRIGGER_LABELS: Record<string, string> = {
+  manual: '手动填报',
+  automatic: '自动填报',
+  scheduled: '自动填报',
 }
 
-export function SubmissionWorkbench({ businessDate, connected, configure, loading = false, error }: { businessDate?: string; connected: boolean; configure: () => void; loading?: boolean; error?: ReactNode }) {
-  const [date, setDate] = useState(businessDate ?? '')
-  return <Card><CardContent className="space-y-5">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="space-y-2"><label htmlFor="submission-date" className="text-sm font-medium">填报日期</label>
-        <Input id="submission-date" aria-label={loading ? '正在读取填报日期' : '填报日期'} aria-busy={loading} className="w-44" type="date" value={date} disabled={!connected || loading} onChange={event => setDate(event.target.value)} /></div>
-      <p className="text-sm text-muted-foreground">获取数据 → 检查目标 → 确认填报</p>
+const RUN_STATUS_META: Record<string, { label: string; variant: BadgeVariant }> = {
+  completed: { label: '已完成', variant: 'success' },
+  succeeded: { label: '已完成', variant: 'success' },
+  partial: { label: '部分完成', variant: 'warning' },
+  pending_auth: { label: '待授权', variant: 'warning' },
+  uncertain: { label: '结果待确认', variant: 'warning' },
+  failed: { label: '失败', variant: 'destructive' },
+  blocked: { label: '已阻断', variant: 'destructive' },
+}
+
+const DATE_TIME_FORMAT = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+function formatDateTime(value?: string | null): string {
+  if (!value) return '未记录'
+  const parsed = Date.parse(value)
+  if (!Number.isFinite(parsed)) return value
+  return DATE_TIME_FORMAT.format(new Date(parsed))
+}
+
+function StatusGlyph({ tone, spinning }: { tone: StatusTone; spinning?: boolean }) {
+  const toneClass =
+    tone === 'success'
+      ? 'bg-success/15 text-ok-text'
+      : tone === 'warning'
+        ? 'bg-warning/15 text-warn-text'
+        : tone === 'destructive'
+          ? 'bg-destructive/15 text-danger-text'
+          : tone === 'info'
+            ? 'bg-primary/15 text-primary'
+            : 'bg-muted text-muted-foreground'
+
+  return (
+    <div
+      aria-hidden="true"
+      className={cn('flex size-11 shrink-0 items-center justify-center rounded-full', toneClass)}
+    >
+      {spinning ? (
+        <Loader2 className="size-5 animate-spin motion-reduce:animate-none" />
+      ) : tone === 'success' ? (
+        <Check className="size-5" />
+      ) : tone === 'warning' ? (
+        <AlertTriangle className="size-5" />
+      ) : tone === 'destructive' ? (
+        <AlertCircle className="size-5" />
+      ) : (
+        <Clock className="size-5" />
+      )}
     </div>
-    <SubmissionDataTable />
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      {error ?? <p className="text-sm text-muted-foreground" role="status">{loading ? '正在读取集团填报配置…' : connected ? '取数、目标检查与填报尚未接入。当前可在设置中检查文档连接。' : '请先在设置中连接目标文档。'}</p>}
-      <Button onClick={configure}>{connected ? '检查文档连接' : '配置文档连接'}</Button>
+  )
+}
+
+function SeverityDot({ severity }: { severity: WorkbenchIssueItem['severity'] }) {
+  const dotClass =
+    severity === 'blocking'
+      ? 'bg-destructive'
+      : severity === 'decision'
+        ? 'bg-warning'
+        : 'bg-muted-foreground'
+  return <span aria-hidden="true" className={cn('mt-1.5 size-2 shrink-0 rounded-full', dotClass)} />
+}
+
+export type SubmissionWorkbenchProps = {
+  documentId?: string
+  documentName?: string
+  documentUrl?: string
+  businessDate?: string
+  configurationRevision?: number
+  readiness?: SubmissionReadiness
+  plan?: GroupSubmissionPrepareRunResult | null
+  runs?: readonly GroupSubmissionRunRecord[]
+  preparing?: boolean
+  openingDocument?: boolean
+  loading?: boolean
+  error?: ReactNode
+  tencentConnectionStatus?: string
+  teableConnectionStatus?: string
+  onPrepareRun?: () => void
+  onOpenDocument?: () => void
+  onOpenHistory?: () => void
+  onConfigure?: () => void
+  onOpenSettings?: (item: 'tencent' | 'teable') => void
+  onNavigateModule?: (routeTag: string) => void
+}
+
+export function SubmissionWorkbench({
+  documentId,
+  documentName,
+  documentUrl,
+  businessDate,
+  configurationRevision,
+  readiness,
+  plan = null,
+  runs = [],
+  preparing = false,
+  openingDocument = false,
+  loading = false,
+  error,
+  tencentConnectionStatus,
+  teableConnectionStatus,
+  onPrepareRun,
+  onOpenDocument,
+  onOpenHistory,
+  onConfigure,
+  onOpenSettings,
+  onNavigateModule,
+}: SubmissionWorkbenchProps) {
+  const [normalExpanded, setNormalExpanded] = useState(false)
+
+  const model = deriveWorkbenchModel({
+    preparing,
+    plan,
+    runs,
+    documentId,
+    businessDate,
+    configurationRevision,
+    readiness,
+    tencentConnectionStatus,
+    teableConnectionStatus,
+  })
+
+  const resolvedDocName = plan?.document?.documentName?.trim() || documentName?.trim() || (documentUrl ? '腾讯文档' : '未配置目标文档')
+  const resolvedDate = plan?.targetDate?.trim() || businessDate?.trim() || '未记录日期'
+  const hasDocumentUrl = Boolean(plan?.document?.documentUrl?.trim() || documentUrl?.trim())
+
+  const handlePrimaryAction = (action: StatusPrimaryAction) => {
+    switch (action.kind) {
+      case 'prepare':
+        onPrepareRun?.()
+        break
+      case 'history':
+        onOpenHistory?.()
+        break
+      case 'settings':
+        onOpenSettings?.(action.item)
+        break
+      case 'configure':
+        onConfigure?.()
+        break
+    }
+  }
+
+  const renderIssueAction = (item: WorkbenchIssueItem) => {
+    const action = item.action
+    switch (action.kind) {
+      case 'navigate':
+        return (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="shrink-0 gap-1 text-primary hover:text-primary"
+            onClick={() => onNavigateModule?.(action.routeTag)}
+          >
+            {action.label}
+            <ChevronRight className="size-3.5" aria-hidden="true" />
+          </Button>
+        )
+      case 'open-document':
+        return (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0 gap-1"
+            disabled={!hasDocumentUrl || openingDocument}
+            onClick={() => onOpenDocument?.()}
+          >
+            {action.label}
+            <ExternalLink className="size-3.5" aria-hidden="true" />
+          </Button>
+        )
+      case 'configure':
+        return (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="shrink-0 gap-1 text-primary hover:text-primary"
+            onClick={() => onConfigure?.()}
+          >
+            {action.label}
+            <ChevronRight className="size-3.5" aria-hidden="true" />
+          </Button>
+        )
+      case 'open-settings':
+        return (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0 gap-1"
+            onClick={() => onOpenSettings?.(action.item)}
+          >
+            {action.label}
+            <ExternalLink className="size-3.5" aria-hidden="true" />
+          </Button>
+        )
+      case 'readonly-tag':
+        return (
+          <Badge variant="warning" className="shrink-0">
+            {action.label}
+          </Badge>
+        )
+    }
+  }
+
+  const latestRun = model.latestRun
+  const latestRunMeta = latestRun
+    ? (RUN_STATUS_META[latestRun.status] ?? { label: latestRun.status || '未知', variant: 'outline' as const })
+    : null
+
+  return (
+    <div className="space-y-5" data-workbench-state={model.state}>
+      {error && (
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+
+      <section
+        aria-label="填报状态"
+        className="overflow-hidden rounded-lg border border-border bg-surface-group"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
+          <div className="flex min-w-0 flex-1 items-center gap-3.5">
+            <StatusGlyph tone={model.tone} spinning={model.state === 'running'} />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <h2 className="m-0 text-base font-semibold leading-snug text-foreground">
+                {loading && !plan ? '正在读取配置…' : model.title}
+              </h2>
+              <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                {loading && !plan ? '正在加载目标文档与业务配置状态。' : model.description}
+              </p>
+            </div>
+          </div>
+
+          {!loading && model.primaryAction && (
+            <Button
+              type="button"
+              variant={model.primaryAction.variant}
+              size="sm"
+              className="shrink-0 gap-1.5"
+              disabled={preparing}
+              onClick={() => handlePrimaryAction(model.primaryAction!)}
+            >
+              {model.primaryAction.label}
+              {model.primaryAction.kind === 'settings' && (
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+              )}
+            </Button>
+          )}
+        </div>
+
+        <div aria-hidden="true" className="mx-4 h-px bg-border" />
+
+        <div
+          aria-label="目标文档信息"
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span className="shrink-0">目标文档</span>
+            <span aria-hidden="true">·</span>
+            <span className="truncate font-medium text-foreground">{resolvedDocName}</span>
+            <span aria-hidden="true">·</span>
+            <span className="shrink-0 tabular-nums" aria-label="数据日期">
+              {resolvedDate}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 gap-1 px-2 text-xs"
+            disabled={!hasDocumentUrl || openingDocument || loading}
+            onClick={() => onOpenDocument?.()}
+          >
+            打开文档
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </Button>
+        </div>
+      </section>
+
+      {!model.hideDetails && model.dbConnectionAlert && (
+        <section aria-label="数据库连接状态" className="space-y-2">
+          <h3 className="pa-settings-group-title mb-0 text-foreground">数据库连接</h3>
+          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-destructive" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="pa-settings-row-title text-foreground">数据库连接</div>
+                  <p className="pa-settings-row-desc m-0 text-muted-foreground">
+                    {model.dbConnectionAlert.reason}
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="shrink-0 gap-1"
+                onClick={() => onOpenSettings?.('teable')}
+              >
+                {model.dbConnectionAlert.actionLabel}
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {!model.hideDetails && model.actionRequired.length > 0 && (
+        <section aria-label="需要处理的异常" className="space-y-2">
+          <h3 className="pa-settings-group-title mb-0 text-foreground tabular-nums">
+            需要处理 · {model.actionRequired.length} 项
+          </h3>
+          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+            {model.actionRequired.map((item, index) => (
+              <div key={item.key}>
+                {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
+                <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <SeverityDot severity={item.severity} />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="pa-settings-row-title text-foreground">{item.title}</div>
+                      <p className="pa-settings-row-desc m-0 text-muted-foreground">{item.reason}</p>
+                      {item.technicalDetail && (
+                        <details className="pt-0.5 text-xs text-muted-foreground">
+                          <summary className="cursor-pointer select-none hover:text-foreground">
+                            技术详情
+                          </summary>
+                          <p className="mt-1 mb-0 break-all">{item.technicalDetail}</p>
+                        </details>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center self-center">
+                    {renderIssueAction(item)}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!model.hideDetails && model.autoSkipped.length > 0 && (
+        <section aria-label="已自动跳过" className="space-y-2">
+          <h3 className="pa-settings-group-title mb-0 text-foreground tabular-nums">
+            已自动跳过 · {model.autoSkipped.length} 项
+          </h3>
+          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+            {model.autoSkipped.map((item, index) => (
+              <div key={item.key}>
+                {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-muted-foreground" />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="pa-settings-row-title text-foreground">{item.title}</div>
+                      <p className="pa-settings-row-desc m-0 text-muted-foreground">{item.reason}</p>
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                    <Lock className="size-3.5" aria-hidden="true" />
+                    {item.tag}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!model.hideDetails && model.normalItems.length > 0 && (
+        <section aria-label="正常核对明细" className="space-y-2">
+          <button
+            type="button"
+            aria-expanded={normalExpanded}
+            onClick={() => setNormalExpanded(current => !current)}
+            className="flex items-center gap-1 px-1 py-0.5 text-xs font-semibold text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+          >
+            <ChevronRight
+              className={cn('size-3.5 transition-transform', normalExpanded && 'rotate-90')}
+              aria-hidden="true"
+            />
+            <span className="tabular-nums">
+              {model.state === 'uptodate'
+                ? `另有 ${model.normalItems.length} 项无需处理`
+                : `待写入 ${model.normalItems.length} 项`}
+            </span>
+          </button>
+
+          {normalExpanded && (
+            <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+              {model.normalItems.map((item, index) => (
+                <div key={item.key}>
+                  {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
+                  <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+                    <span className="pa-settings-row-title min-w-0 truncate text-foreground">
+                      {item.title}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="pa-settings-row-title text-right text-foreground tabular-nums">
+                        {item.valueText} {item.unit}
+                      </span>
+                      <Check className="size-4 text-ok-text" aria-hidden="true" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {model.showLastRun && latestRun && latestRunMeta && (
+        <section aria-label="最近一次运行" className="space-y-2">
+          <h3 className="pa-settings-group-title mb-0 text-foreground">最近一次运行</h3>
+          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+            <button
+              type="button"
+              onClick={() => onOpenHistory?.()}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="pa-settings-row-title text-foreground tabular-nums">
+                    {formatDateTime(latestRun.updatedAt ?? latestRun.finishedAt ?? latestRun.startedAt)}
+                  </span>
+                  <span className="pa-settings-row-desc text-muted-foreground">
+                    {TRIGGER_LABELS[latestRun.trigger] ?? latestRun.trigger ?? '手动填报'}
+                  </span>
+                </div>
+                <div className="pa-settings-row-desc text-muted-foreground tabular-nums">
+                  填报日期：{latestRun.targetDate || '未记录'}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Badge variant={latestRunMeta.variant}>{latestRunMeta.label}</Badge>
+                <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
+              </div>
+            </button>
+          </div>
+        </section>
+      )}
     </div>
-  </CardContent></Card>
+  )
 }
