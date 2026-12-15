@@ -128,7 +128,10 @@ module.exports = async function checkBusinessConfiguration(page) {
   await execution.getByRole('button', { name: '重试保存', exact: true }).click();
   await execution.getByText('已保存', { exact: true }).waitFor();
   await execution.getByText(/下次执行：.*08:45/).waitFor();
-  await execution.getByLabel('执行时间', { exact: true }).fill('10:15');
+  await execution.getByLabel('执行时间', { exact: true }).click();
+  await page.getByRole('listbox', { name: '选择小时' }).getByRole('option', { name: '10', exact: true }).click();
+  await page.getByRole('listbox', { name: '选择分钟' }).getByRole('option', { name: '15', exact: true }).click();
+  await page.keyboard.press('Escape');
   await execution.getByText(/下次执行：.*10:15/).waitFor();
   await execution.getByText('已保存', { exact: true }).waitFor();
 

@@ -1,15 +1,13 @@
 import { useEffect, useId, useState } from 'react'
-import { Clock } from 'lucide-react'
 import { useLocalData } from '../../app/LocalData'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Collapsible, CollapsibleContent } from '../../components/ui/collapsible'
 import { Field, FieldError, FieldLabel } from '../../components/ui/field'
-import { Input } from '../../components/ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup } from '../../components/ui/item'
-import { RadioGroup, RadioGroupItem } from '../../components/ui/radio-group'
 import { Switch } from '../../components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
+import { TimePicker } from '../../components/ui/time-picker'
 import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group'
 import type { ConfigurationSaveResult, ExecutionRules, SaveConfiguration, SubmissionConfiguration } from './business-configuration.types'
 import type { SubmissionJob } from './types'
@@ -61,13 +59,6 @@ function validate(value: RuleDraft) {
     errors['rules.businessDateMode'] = '请选择有效的填报数据日期口径'
   if (!validTime(value.time)) errors['rules.time'] = '请输入有效时间，格式为 HH:mm'
   if (!value.weekdays.length) errors['rules.weekdays'] = '至少选择一个执行日'
-  if (!/^\d+$/.test(value.retryMinutes) || Number(value.retryMinutes) <= 0 || Number(value.retryMinutes) > 2147483647)
-    errors['rules.retryMinutes'] = '重试间隔必须为正整数'
-  if (!validTime(value.retryUntil)) errors['rules.retryUntil'] = '请输入有效时间，格式为 HH:mm'
-  else if (value.missingData === 'wait' && validTime(value.time) && value.retryUntil <= value.time)
-    errors['rules.retryUntil'] = '最晚时间必须晚于执行时间'
-  if (value.conflictPolicy !== 'ask' && value.conflictPolicy !== 'skip')
-    errors['rules.conflictPolicy'] = '请选择目标格已有不同内容时的处理方式'
   return errors
 }
 
@@ -111,7 +102,20 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
     if (!draft || saving || failure || retryManually || hasErrors) return
     const timer = window.setTimeout(async () => {
       setSaving(true)
-      const result = await save({ rules: { ...rules, retryMinutes: Number(rules.retryMinutes) } })
+      const compatibleRetryUntil =
+        rules.missingData === 'wait' &&
+        validTime(rules.time) &&
+        rules.retryUntil <= rules.time &&
+        rules.time < '23:59'
+          ? '23:59'
+          : rules.retryUntil
+      const result = await save({
+        rules: {
+          ...rules,
+          retryMinutes: Number(rules.retryMinutes),
+          retryUntil: compatibleRetryUntil,
+        },
+      })
       if (result.configuration) setDraft(current => {
         if (!current || current === draft) return undefined
         const newerEdits = Object.entries(current).filter(([key, value]) => value !== draft[key as keyof RuleDraft])
@@ -136,7 +140,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
 
   const nextRun = configuration.nextRunAt ? nextRunFormat.format(new Date(configuration.nextRunAt)) : '—'
   const status = failure ? '保存失败' : retryManually ? '有未保存的修改' : draft && hasErrors ? '待修正' : draft || saving ? '保存中…' : '已保存'
-  const timeError = errors['rules.time'], weekdaysError = errors['rules.weekdays'], untilError = errors['rules.retryUntil'], intervalError = errors['rules.retryMinutes']
+  const timeError = errors['rules.time'], weekdaysError = errors['rules.weekdays']
   return <section aria-labelledby="execution-rules-title" className="min-w-0 space-y-2">
     <div className="flex items-baseline justify-between gap-3"><h2 id="execution-rules-title" className="pa-settings-group-title mb-0 text-foreground">执行规则</h2>
       <span role="status" className={failure ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{status}</span></div>
@@ -182,20 +186,15 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
             <Item size="sm" role="listitem" className={rowClass}>
               <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!timeError}>
                 <FieldLabel htmlFor="submission-time" className="pa-settings-row-title text-foreground">执行时间</FieldLabel>
-                <div className="relative ml-auto flex items-center">
-                  <Input
-                    id="submission-time"
-                    className="pa-settings-control w-28 border-border-strong bg-surface-control pr-8 tabular-nums"
-                    inputMode="numeric"
-                    placeholder="HH:mm"
-                    maxLength={5}
-                    value={rules.time}
-                    aria-invalid={!!timeError}
-                    aria-describedby={timeError ? 'submission-time-error' : undefined}
-                    onChange={event => change({ time: event.target.value })}
-                  />
-                  <Clock className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
-                </div>
+                <TimePicker
+                  id="submission-time"
+                  ariaLabel="执行时间"
+                  className="ml-auto"
+                  value={rules.time}
+                  ariaInvalid={!!timeError}
+                  ariaDescribedBy={timeError ? 'submission-time-error' : undefined}
+                  onChange={time => change({ time })}
+                />
                 <FieldError id="submission-time-error" className="basis-full">{timeError}</FieldError>
               </Field>
             </Item>
@@ -226,44 +225,6 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                 </ToggleGroup>
               </ItemActions>
               <FieldError id="submission-weekdays-error" className="basis-full">{weekdaysError}</FieldError>
-            </Item>
-            <div aria-hidden="true" className="mx-4 h-px bg-border" />
-            <Item size="sm" role="listitem" className={rowClass + ' items-start'}>
-              <ItemContent className="min-w-0"><span id="submission-missing-data-label" className="pa-settings-row-title text-foreground">{rules.businessDateMode === 'today' ? '当日数据没录完时' : '昨日数据没录完时'}</span></ItemContent>
-              <Field className="min-w-0 flex-1 basis-72 gap-3">
-                <RadioGroup value={rules.missingData} aria-labelledby="submission-missing-data-label" onValueChange={value => {
-                  const missingData = value as ExecutionRules['missingData']
-                  change({ missingData, ...(missingData === 'skip' && {
-                    retryUntil: validTime(rules.retryUntil) ? rules.retryUntil : stored.retryUntil,
-                    retryMinutes: intervalError ? stored.retryMinutes : rules.retryMinutes,
-                  }) })
-                }}>
-                  <div className="flex items-center gap-2"><RadioGroupItem id="submission-wait" value="wait" /><FieldLabel htmlFor="submission-wait">等到录完再填</FieldLabel></div>
-                  {rules.missingData === 'wait' && <div className="ml-6 flex min-w-0 flex-wrap items-center gap-2">
-                    <span>每</span><Input type="number" min={1} aria-label="重试间隔" aria-invalid={!!intervalError} aria-describedby={intervalError ? 'submission-interval-error' : undefined} className="pa-settings-control w-20 border-border-strong bg-surface-control tabular-nums" value={rules.retryMinutes} onChange={event => change({ retryMinutes: event.target.value })} /><span>分钟重试，最晚到</span>
-                    <Input id="submission-retry-until" aria-label="最晚时间" className="pa-settings-control w-24 border-border-strong bg-surface-control tabular-nums" inputMode="numeric" maxLength={5} placeholder="HH:mm" value={rules.retryUntil} aria-invalid={!!untilError} aria-describedby={untilError ? 'submission-retry-error' : undefined} onChange={event => change({ retryUntil: event.target.value })} />
-                  </div>}
-                  <div className="flex items-center gap-2"><RadioGroupItem id="submission-skip" value="skip" /><FieldLabel htmlFor="submission-skip">直接跳过并通知我</FieldLabel></div>
-                </RadioGroup>
-                {rules.missingData === 'skip' && <p className="pa-settings-row-desc text-muted-foreground">将记录异常并在软件内提醒；外部推送渠道后续接入</p>}
-                <FieldError id="submission-missing-data-error">{errors['rules.missingData']}</FieldError>
-                <FieldError id="submission-interval-error">{intervalError}</FieldError>
-                <FieldError id="submission-retry-error">{untilError}</FieldError>
-              </Field>
-            </Item>
-            <div aria-hidden="true" className="mx-4 h-px bg-border" />
-            <Item size="sm" role="listitem" className={rowClass + ' items-start'}>
-              <ItemContent className="min-w-0">
-                <span id="submission-conflict-policy-label" className="pa-settings-row-title text-foreground">目标格已有不同内容时</span>
-                <ItemDescription className="pa-settings-row-desc line-clamp-none text-muted-foreground">检测到目标单元格已有与本次不同的数据时如何处理</ItemDescription>
-              </ItemContent>
-              <Field className="min-w-0 flex-1 basis-72 gap-2">
-                <RadioGroup value={rules.conflictPolicy} aria-labelledby="submission-conflict-policy-label" onValueChange={value => change({ conflictPolicy: value as ExecutionRules['conflictPolicy'] })}>
-                  <div className="flex items-center gap-2"><RadioGroupItem id="submission-conflict-ask" value="ask" /><FieldLabel htmlFor="submission-conflict-ask">先问再写</FieldLabel></div>
-                  <div className="flex items-center gap-2"><RadioGroupItem id="submission-conflict-skip" value="skip" /><FieldLabel htmlFor="submission-conflict-skip">直接跳过</FieldLabel></div>
-                </RadioGroup>
-                <FieldError id="submission-conflict-policy-error">{errors['rules.conflictPolicy']}</FieldError>
-              </Field>
             </Item>
           </ItemGroup>
         </CollapsibleContent>

@@ -64,7 +64,7 @@ export function validateResponse(value: SubmissionConfiguration) {
   return value
 }
 
-export function useSubmissionConfiguration(documentId?: string, documentRevision = 0) {
+export function useSubmissionConfiguration(documentId?: string, documentRevision = 0, enabled = true) {
   const scope = JSON.stringify([documentId, documentRevision])
   const activeScope = useRef(scope)
   activeScope.current = scope
@@ -72,7 +72,7 @@ export function useSubmissionConfiguration(documentId?: string, documentRevision
   const current = useRef<{ scope: string; value: SubmissionConfiguration }>(undefined)
   const [snapshot, setSnapshot] = useState(current.current)
   const [loadError, setLoadError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(enabled)
 
   const refresh = useCallback(() => {
     setLoading(true)
@@ -95,13 +95,17 @@ export function useSubmissionConfiguration(documentId?: string, documentRevision
     return request
   }, [documentId, scope])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    if (!enabled) return
+    void refresh()
+  }, [enabled, refresh])
 
   useEffect(() => {
+    if (!enabled) return
     const handleSettingsUpdated = () => { void refresh() }
     window.addEventListener('production-settings-updated', handleSettingsUpdated)
     return () => window.removeEventListener('production-settings-updated', handleSettingsUpdated)
-  }, [refresh])
+  }, [enabled, refresh])
 
   const save: SaveConfiguration = useCallback(change => {
     const request = queue.current.then(async (): Promise<ConfigurationSaveResult> => {
@@ -126,3 +130,5 @@ export function useSubmissionConfiguration(documentId?: string, documentRevision
 
   return { configuration: snapshot?.value, loading, loadError, refresh, save }
 }
+
+export type SubmissionConfigurationState = ReturnType<typeof useSubmissionConfiguration>

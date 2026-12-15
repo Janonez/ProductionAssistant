@@ -13,17 +13,28 @@ const save = vi.fn()
 const job = { id: 'one', configRevision: 7, name: '原始文档名称', config: { documentUrl: 'https://docs.qq.com/sheet/one' } }
 const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(element => element.textContent?.trim() === text)!
 const click = async (element: HTMLElement) => act(async () => { element.focus(); element.click() })
-const change = async (selector: string, value: string) => act(async () => {
-  const input = container.querySelector<HTMLInputElement>(selector)!
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-})
+const pickTime = async (value: string) => {
+  const [hour, minute] = value.split(':')
+  const trigger = container.querySelector<HTMLButtonElement>('#submission-time')!
+  if (trigger.getAttribute('aria-expanded') !== 'true') {
+    await act(async () => {
+      trigger.click()
+    })
+  }
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>(`[data-hour="${hour}"]`)?.click()
+  })
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>(`[data-minute="${minute}"]`)?.click()
+  })
+}
 const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(400) })
 const mount = () => act(async () => root.render(<SubmissionSettings job={job} onSaved={vi.fn()} onCreated={vi.fn()} />))
 
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers()
+  Element.prototype.scrollIntoView = vi.fn()
   stored = configurationFixture()
   save.mockReset().mockImplementation(async ({ rules }: { rules: ExecutionRules }): Promise<ConfigurationSaveResult> => {
     stored = { ...stored, revision: stored.revision + 1, rules }
@@ -61,8 +72,8 @@ it('debounces edits, sends the configuration revision and shows the acknowledged
   let resolve!: (result: ConfigurationSaveResult) => void
   save.mockImplementationOnce(() => new Promise(done => { resolve = done }))
   await click(container.querySelector('#submission-auto')!)
-  await change('#submission-time', '10:00')
-  await change('#submission-time', '10:30')
+  await pickTime('10:00')
+  await pickTime('10:30')
   expect(container.textContent).toContain('保存中…')
   expect(save).not.toHaveBeenCalled()
   await advance()
@@ -82,29 +93,29 @@ it('preserves the draft on a conflict and keeps other window changes after an ex
   stored = { ...stored, revision: 1, rules: { ...stored.rules, retryMinutes: 23 } }
   save.mockResolvedValueOnce({ error: '配置已在其他窗口更新。请刷新后核对你的修改。', conflict: true })
   await click(container.querySelector('#submission-auto')!)
-  await change('#submission-time', '09:25')
+  await pickTime('09:25')
   await advance()
   expect(container.textContent).toContain('请刷新后核对你的修改')
-  expect(container.querySelector<HTMLInputElement>('#submission-time')?.value).toBe('09:25')
+  expect(container.querySelector('#submission-time')?.textContent?.trim()).toBe('09:25')
   expect(container.textContent).toContain('保存失败')
   await click(button('刷新配置'))
   expect(save).toHaveBeenCalledTimes(1)
-  expect(container.querySelector<HTMLInputElement>('#submission-time')?.value).toBe('09:25')
+  expect(container.querySelector('#submission-time')?.textContent?.trim()).toBe('09:25')
   await click(button('重试保存'))
   await advance()
   expect(save.mock.calls[1][0]).toMatchObject({ revision: 1, rules: { time: '09:25', retryMinutes: 23, automatic: true } })
   expect(container.textContent).toContain('已保存')
   await act(async () => root.unmount()); root = createRoot(container); await mount()
-  expect(container.querySelector<HTMLInputElement>('#submission-time')?.value).toBe('09:25')
+  expect(container.querySelector('#submission-time')?.textContent?.trim()).toBe('09:25')
 })
 
 it('displays backend field errors next to controls and keeps the pending edit', async () => {
   save.mockResolvedValueOnce({ error: '请检查标记的字段。', fieldErrors: { 'rules.time': '服务器拒绝此执行时间。' } })
   await click(container.querySelector('#submission-auto')!)
-  await change('#submission-time', '10:15')
+  await pickTime('10:15')
   await advance()
   expect(container.querySelector('#submission-time-error')?.textContent).toContain('服务器拒绝')
-  expect(container.querySelector<HTMLInputElement>('#submission-time')?.value).toBe('10:15')
+  expect(container.querySelector('#submission-time')?.textContent?.trim()).toBe('10:15')
   expect(container.textContent).toContain('保存失败')
 })
 
@@ -118,11 +129,11 @@ it('saves edits made during an in-flight request against the newly acknowledged 
   }))
   await click(container.querySelector('#submission-auto')!)
   await advance()
-  await change('#submission-time', '12:15')
+  await pickTime('12:15')
   await advance()
   expect(save).toHaveBeenCalledOnce()
   await act(async () => finish())
-  expect(container.querySelector<HTMLInputElement>('#submission-time')?.value).toBe('12:15')
+  expect(container.querySelector('#submission-time')?.textContent?.trim()).toBe('12:15')
   await advance()
   expect(save.mock.calls[1][0]).toMatchObject({ revision: 1, rules: { time: '12:15', automatic: true } })
   expect(container.textContent).toContain('已保存')

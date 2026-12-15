@@ -78,7 +78,8 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
   const { connections } = useGlobalConnections({ ids: ['tencent', 'teable'] })
   const tencentConnection = connections.tencent
   const teableConnection = connections.teable
-  const { configuration } = useSubmissionConfiguration(selectedId || undefined, job?.configRevision ?? 0)
+  const configurationState = useSubmissionConfiguration(selectedId || undefined, job?.configRevision ?? 0)
+  const { configuration } = configurationState
 
   void documents
 
@@ -480,6 +481,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
               <SubmissionSettings
                 configurationLoading={!ready && !job}
                 configurationError={configurationError}
+                configurationState={configurationState}
                 job={job}
                 onSaved={value => { local.set('tencentSheet.get', value, { id: value.id }); setJob(value) }}
                 onCreated={setSelectedId}

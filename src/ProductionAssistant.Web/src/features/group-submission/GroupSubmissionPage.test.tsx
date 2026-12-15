@@ -416,3 +416,49 @@ it('supports manual date selection, invalidates planToken on date switch, and ex
   expect(invoke).toHaveBeenCalledWith('groupSubmission.executeRun', { planToken: 'plan-c12', conflictDecisions: { c1: 'overwrite' } }, 120000)
   expect(container.querySelector('[data-workbench-state="done"]')).not.toBeNull()
 })
+
+it('retains hoisted configuration across tab switches without spinner and keeps existing content during background refresh', async () => {
+  let configCalls = 0
+  let hangNext = false
+  let resolvePendingRefresh: ((value: unknown) => void) | undefined
+  const normal = invoke.getMockImplementation()!
+  invoke.mockImplementation((operation: string, payload: any) => {
+    if (operation === 'groupSubmission.getConfiguration') {
+      configCalls += 1
+      if (hangNext) {
+        return new Promise(resolve => {
+          resolvePendingRefresh = resolve
+        })
+      }
+    }
+    return normal(operation, payload)
+  })
+
+  await mount()
+  const countAfterMount = configCalls
+  expect(countAfterMount).toBeGreaterThanOrEqual(1)
+
+  await tab('配置')
+  expect(configCalls).toBe(countAfterMount)
+  expect(container.querySelector('[aria-label="正在读取集团填报配置"]')).toBeNull()
+  expect(container.querySelector('section[aria-labelledby="business-configuration-title"]')).not.toBeNull()
+  expect(container.querySelector('section[aria-labelledby="execution-rules-title"]')).not.toBeNull()
+
+  await tab('概览')
+  await tab('配置')
+  expect(configCalls).toBe(countAfterMount)
+
+  // Trigger background refresh (stale-while-revalidate): existing cards remain mounted while pending.
+  hangNext = true
+  await act(async () => {
+    window.dispatchEvent(new Event('production-settings-updated'))
+  })
+  expect(configCalls).toBe(countAfterMount + 1)
+  expect(container.querySelector('[aria-label="正在读取集团填报配置"]')).toBeNull()
+  expect(container.querySelector('section[aria-labelledby="business-configuration-title"]')).not.toBeNull()
+  expect(container.querySelector('section[aria-labelledby="execution-rules-title"]')).not.toBeNull()
+
+  await act(async () => {
+    resolvePendingRefresh?.(configurationFixture())
+  })
+})
