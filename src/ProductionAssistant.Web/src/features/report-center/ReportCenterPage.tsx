@@ -21,7 +21,7 @@ import { openSettingsRoute } from '../../routes/navigation'
 import { GlobalConnectionRefs } from '../settings/GlobalConnectionRefs'
 import { GLOBAL_CONNECTION_MODULES, resolveIntranetConnectionState } from '../settings/useGlobalConnections'
 
-type Config = { sourceRoot: string; outputRoot: string; reportUrl: string; username: string; password: string }
+type Config = { sourceRoot: string; outputRoot: string }
 const period = (offset = 0) => {
   const today = new Date()
   return {
@@ -29,8 +29,8 @@ const period = (offset = 0) => {
     endDate: new Date(Date.UTC(today.getFullYear(), today.getMonth() + offset, 20)).toISOString().slice(0, 10),
   }
 }
-const blankConfig: Config = { sourceRoot: '', outputRoot: '', reportUrl: '', username: '', password: '' }
-const configFrom = (state: ReportCenterState): Config => ({ sourceRoot: state.sourceRoot, outputRoot: state.outputRoot, reportUrl: state.reportUrl, username: state.username, password: '' })
+const blankConfig: Config = { sourceRoot: '', outputRoot: '' }
+const configFrom = (state: ReportCenterState): Config => ({ sourceRoot: state.sourceRoot, outputRoot: state.outputRoot })
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 const monthLabel = (date: string) => date ? `${date.slice(0, 4)} 年 ${Number(date.slice(5, 7))} 月` : '—'
 const stageLabels = { prepare: '准备中', collect: '正在导出日报', parse: '正在读取数据', summary: '正在生成汇总', complete: '正在完成' }
@@ -118,8 +118,14 @@ export function ReportCenterPage() {
   async function saveConfig(event: React.FormEvent) {
     event.preventDefault()
     if (locked.current || !state) return
-    const payload = { ...config, sourceRoot: config.sourceRoot.trim(), outputRoot: config.outputRoot.trim(), reportUrl: config.reportUrl.trim(), username: config.username.trim() }
-    if (JSON.stringify(payload) === JSON.stringify(configFrom(state))) { changeSettings(false); return }
+    const payload = { pathsOnly: true, sourceRoot: config.sourceRoot.trim(), outputRoot: config.outputRoot.trim() }
+    if (
+      payload.sourceRoot === configFrom(state).sourceRoot &&
+      payload.outputRoot === configFrom(state).outputRoot
+    ) {
+      changeSettings(false)
+      return
+    }
     const version = ++operation.current
     locked.current = true; setBusy('save'); setSettingsError('')
     try {
@@ -232,10 +238,32 @@ export function ReportCenterPage() {
             )}
             {!state?.credentialsConfigured && state && (
               <p className="text-xs text-muted-foreground">
-                请先配置报表连接。<Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => changeSettings(true)}>报表设置</Button>
+                请先在设置中配置内网系统 / 帆软账号密码。{' '}
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs"
+                  onClick={() => openSettingsRoute({ item: 'intranet' })}
+                >
+                  前往设置
+                </Button>
               </p>
             )}
-            {state?.credentialsConfigured && !state.authenticated && <p className="text-xs text-muted-foreground">请先验证登录。</p>}
+            {state?.credentialsConfigured && !state.authenticated && (
+              <p className="text-xs text-muted-foreground">
+                请先验证登录，或前往设置更新内网连接。{' '}
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs"
+                  onClick={() => openSettingsRoute({ item: 'intranet' })}
+                >
+                  前往设置
+                </Button>
+              </p>
+            )}
             <div className="flex flex-wrap justify-end gap-2">
               {state?.credentialsConfigured && (
                 <Button variant="outline" disabled={!!busy} onClick={authenticate}>
@@ -303,31 +331,28 @@ export function ReportCenterPage() {
       </CardContent>
     </Card>
 
+    {state && (
+      <GlobalConnectionRefs
+        connectionIds={['intranet']}
+        connectionsOverride={{
+          intranet: {
+            id: 'intranet',
+            name: '内网系统 / 帆软',
+            ...resolveIntranetConnectionState(state),
+            modules: GLOBAL_CONNECTION_MODULES.intranet,
+          },
+        }}
+        onOpenSettings={item => openSettingsRoute({ item })}
+      />
+    )}
+
     <Dialog open={settingsOpen} onOpenChange={changeSettings}>
       <DialogContent aria-modal="true" closeLabel="关闭报表设置" showCloseButton={!busy} className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>报表设置</DialogTitle>
-          <DialogDescription>设置报表连接与文件保存位置。</DialogDescription>
+          <DialogDescription>设置日报与汇总文件的本地保存位置。</DialogDescription>
         </DialogHeader>
         <form onSubmit={saveConfig} className="space-y-4">
-          <fieldset disabled={!!busy} className="grid gap-3 border-0 p-0 m-0">
-            <legend className="text-xs font-medium text-muted-foreground">报表连接</legend>
-            <div className="grid gap-2">
-              <Label htmlFor="report-url">报表网页</Label>
-              <Input id="report-url" type="url" required value={config.reportUrl} onChange={event => setConfig({ ...config, reportUrl: event.target.value })} placeholder="https://…" />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="grid gap-2">
-                <Label htmlFor="report-username">账号</Label>
-                <Input id="report-username" required autoComplete="username" value={config.username} onChange={event => setConfig({ ...config, username: event.target.value })} />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="report-password">密码</Label>
-                <Input id="report-password" type="password" required={!state?.credentialsConfigured} autoComplete="new-password" value={config.password} onChange={event => setConfig({ ...config, password: event.target.value })} placeholder={state?.credentialsConfigured ? '留空保持原密码' : '请输入密码'} />
-              </div>
-            </div>
-          </fieldset>
-          <Separator />
           <fieldset disabled={!!busy} className="grid gap-3 border-0 p-0 m-0">
             <legend className="text-xs font-medium text-muted-foreground">保存位置</legend>
             <div className="grid gap-2">
@@ -340,25 +365,6 @@ export function ReportCenterPage() {
             </div>
           </fieldset>
           {settingsError && <Alert variant="destructive" role="alert"><AlertDescription>{settingsError}</AlertDescription></Alert>}
-          <GlobalConnectionRefs
-            connectionIds={['intranet']}
-            connectionsOverride={
-              state
-                ? {
-                    intranet: {
-                      id: 'intranet',
-                      name: '内网系统 / 帆软',
-                      ...resolveIntranetConnectionState(state),
-                      modules: GLOBAL_CONNECTION_MODULES.intranet,
-                    },
-                  }
-                : undefined
-            }
-            onOpenSettings={item => {
-              setSettingsOpen(false)
-              openSettingsRoute({ item })
-            }}
-          />
           <DialogFooter>
             <DialogClose asChild>
               <Button variant="outline" type="button" disabled={!!busy}>取消</Button>

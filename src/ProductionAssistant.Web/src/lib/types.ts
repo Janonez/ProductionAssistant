@@ -8,7 +8,7 @@ export interface NotionFillTestResult { succeeded: boolean; businessDate: string
 export interface NotionFillSourceTestResult { succeeded: boolean; businessDate: string; plateWeight: number; sectionWeight: number; totalWeight: number; message: string }
 export interface NotionFillRunNowResult { succeeded: boolean; exitCode: number; created: boolean; skipped: boolean; message: string }
 
-export interface ReportCenterState { name: string; authenticated: boolean; credentialsConfigured: boolean; configPath: string; sourceRoot: string; outputRoot: string; reportUrl: string; username: string; devices: number }
+export interface ReportCenterState { name: string; authenticated: boolean; credentialsConfigured: boolean; hasPassword?: boolean; passwordConfigured?: boolean; configPath: string; sourceRoot: string; outputRoot: string; reportUrl: string; username: string; devices: number }
 export interface ReportRunSummary { runId: string; startedAt: string; finishedAt: string; period: { startDate: string; endDate: string }; plannedReports: number; exportedReports: number; parsedReports: number; deviceCount: number; actualDataPoints: number; expectedDataPoints: number; summaryPath: string; warnings: string[] }
 export interface ReportRunProgress { stage: 'prepare' | 'collect' | 'parse' | 'summary' | 'complete'; current: number; total: number; message: string }
 

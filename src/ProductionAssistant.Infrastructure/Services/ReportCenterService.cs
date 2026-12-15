@@ -5,29 +5,39 @@ namespace ProductionAssistant.Services;
 
 public sealed class ReportCenterService
 {
+    private const string MaskedCredentialPlaceholder = "••••••••••••";
     private readonly FineReportCollector _collector = new();
     private readonly MachineReportExcelService _excel = new();
+
+    private static string CleanReportUrl(string? reportUrl) =>
+        (reportUrl ?? string.Empty).Trim().TrimEnd('/');
 
     public object GetState()
     {
         var config = ReportCenterConfigStore.Load();
+        var credentials = ReportCenterCredentialsStore.Load();
+        var hasPassword = !string.IsNullOrWhiteSpace(credentials.Password);
+        var credentialsConfigured = !string.IsNullOrWhiteSpace(credentials.Username) && hasPassword;
         return new
         {
             config.Name,
             authenticated = _collector.HasAuthenticationState,
-            credentialsConfigured = ReportCenterCredentialsStore.IsConfigured(),
+            credentialsConfigured,
+            hasPassword,
+            passwordConfigured = hasPassword,
             configPath = ReportCenterConfigStore.ConfigPath,
             sourceRoot = config.SourceRoot,
             outputRoot = config.OutputRoot,
             reportUrl = config.ReportUrl,
-            username = ReportCenterCredentialsStore.Load().Username,
+            username = credentials.Username,
             devices = config.Devices.Count
         };
     }
 
     public object SaveConfig(string sourceRoot, string outputRoot, string reportUrl, string username, string password)
     {
-        if (!Uri.TryCreate(reportUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        var cleanedUrl = CleanReportUrl(reportUrl);
+        if (!Uri.TryCreate(cleanedUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new InvalidOperationException("请输入有效的报表网页地址。");
         if (string.IsNullOrWhiteSpace(sourceRoot) || string.IsNullOrWhiteSpace(outputRoot))
             throw new InvalidOperationException("源文件位置和输出位置不能为空。");
@@ -36,22 +46,86 @@ public sealed class ReportCenterService
         var config = ReportCenterConfigStore.Load();
         config.SourceRoot = sourceRoot.Trim();
         config.OutputRoot = outputRoot.Trim();
-        config.ReportUrl = reportUrl.Trim();
+        config.ReportUrl = cleanedUrl;
         ReportCenterConfigStore.Save(config);
-        ReportCenterCredentialsStore.Save(username, password);
+        var passwordInput = string.Equals(password, MaskedCredentialPlaceholder, StringComparison.Ordinal)
+            ? string.Empty
+            : (password ?? string.Empty);
+        ReportCenterCredentialsStore.Save(username, passwordInput);
         if (File.Exists(ReportCenterConfigStore.AuthStatePath)) File.Delete(ReportCenterConfigStore.AuthStatePath);
         return GetState();
     }
 
-    public object ClearSession()
+    public object ClearSession(bool clearCredentials = false)
     {
         if (File.Exists(ReportCenterConfigStore.AuthStatePath)) File.Delete(ReportCenterConfigStore.AuthStatePath);
+        if (clearCredentials) ReportCenterCredentialsStore.Clear();
+        return GetState();
+    }
+
+    public Task<object> SaveConnectionCredentialsAsync(
+        string reportUrl,
+        string? username,
+        string? password,
+        bool clearPassword,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var cleanedUrl = CleanReportUrl(reportUrl);
+        if (!Uri.TryCreate(cleanedUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            throw new InvalidOperationException("请输入有效的内网系统或帆软地址（以 http:// 或 https:// 开头）。");
+
+        var config = ReportCenterConfigStore.Load();
+        var current = ReportCenterCredentialsStore.Load();
+        var urlChanged = !string.Equals(CleanReportUrl(config.ReportUrl), cleanedUrl, StringComparison.OrdinalIgnoreCase);
+        config.ReportUrl = cleanedUrl;
+        ReportCenterConfigStore.Save(config);
+
+        if (clearPassword)
+        {
+            ReportCenterCredentialsStore.Clear();
+            if (File.Exists(ReportCenterConfigStore.AuthStatePath)) File.Delete(ReportCenterConfigStore.AuthStatePath);
+            return Task.FromResult(GetState());
+        }
+
+        var trimmedUsername = (username ?? string.Empty).Trim();
+        var passwordInput = string.Equals(password, MaskedCredentialPlaceholder, StringComparison.Ordinal)
+            ? string.Empty
+            : (password ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(trimmedUsername))
+            throw new InvalidOperationException("请输入内网登录账号。");
+        var effectivePassword = string.IsNullOrEmpty(passwordInput) ? current.Password : passwordInput;
+        if (string.IsNullOrEmpty(effectivePassword))
+            throw new InvalidOperationException("请输入内网登录密码。");
+
+        var usernameChanged = !string.Equals(current.Username.Trim(), trimmedUsername, StringComparison.Ordinal);
+        ReportCenterCredentialsStore.Save(trimmedUsername, passwordInput);
+        if ((urlChanged || usernameChanged || !string.IsNullOrEmpty(passwordInput)) &&
+            File.Exists(ReportCenterConfigStore.AuthStatePath))
+        {
+            File.Delete(ReportCenterConfigStore.AuthStatePath);
+        }
+        return Task.FromResult(GetState());
+    }
+
+    public object SavePaths(string sourceRoot, string outputRoot)
+    {
+        if (string.IsNullOrWhiteSpace(sourceRoot) || string.IsNullOrWhiteSpace(outputRoot))
+            throw new InvalidOperationException("源文件位置和输出位置不能为空。");
+        var trimmedSource = sourceRoot.Trim();
+        var trimmedOutput = outputRoot.Trim();
+        Directory.CreateDirectory(trimmedSource);
+        Directory.CreateDirectory(trimmedOutput);
+        var config = ReportCenterConfigStore.Load();
+        config.SourceRoot = trimmedSource;
+        config.OutputRoot = trimmedOutput;
+        ReportCenterConfigStore.Save(config);
         return GetState();
     }
 
     public async Task<object> SaveBaseUrlAsync(string reportUrl, CancellationToken cancellationToken)
     {
-        var trimmed = (reportUrl ?? string.Empty).Trim();
+        var trimmed = CleanReportUrl(reportUrl);
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new InvalidOperationException("请输入有效的内网系统或帆软地址（以 http:// 或 https:// 开头）。");
 

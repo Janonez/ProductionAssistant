@@ -139,4 +139,20 @@ describe('useGlobalConnections', () => {
     await act(async () => root.render(<Probe />))
     expect(container.querySelector('[data-id="tencent"]')?.textContent).toBe('error:连接失败')
   })
+
+  it('marks intranet as unconfigured when reportUrl is set without credentials', async () => {
+    invoke.mockImplementation(async (operation: string) => {
+      if (operation === 'settings.open') return settingsPayload
+      if (operation === 'settings.tencentSessionStatus') {
+        return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
+      }
+      if (operation === 'report.getState') {
+        return { reportUrl: 'https://fr.internal.local', authenticated: false, credentialsConfigured: false }
+      }
+      return {}
+    })
+
+    await act(async () => root.render(<Probe />))
+    expect(container.querySelector('[data-id="intranet"]')?.textContent).toBe('unconfigured:未配置账号密码')
+  })
 })
