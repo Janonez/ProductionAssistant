@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Badge } from './badge'
 import { Alert, AlertDescription } from './alert'
 import { Sheet, SheetContent, SheetTitle } from './sheet'
+import { Switch } from './switch'
 
 describe('C1.1a shared UI primitives', () => {
   let container: HTMLDivElement
@@ -35,6 +36,7 @@ describe('C1.1a shared UI primitives', () => {
     const badges = [...container.querySelectorAll('[data-slot="badge"]')]
     expect(badges).toHaveLength(2)
     expect(badges[0].getAttribute('data-variant')).toBe('success')
+    expect(badges[0].className).toContain('border-transparent')
     expect(badges[0].className).toContain('bg-success/15')
     expect(badges[0].className).toContain('text-ok-text')
     expect(badges[1].getAttribute('data-variant')).toBe('warning')
@@ -92,5 +94,25 @@ describe('C1.1a shared UI primitives', () => {
     expect(defaultOverlay.className).toContain('inset-0')
     expect(defaultContent.getAttribute('data-below-titlebar')).toBeNull()
     expect(defaultContent.className).toContain('inset-y-0')
+  })
+
+  it('renders Switch with high-contrast neutral off-track and white control thumb', async () => {
+    await act(async () => {
+      root.render(
+        <div>
+          <Switch aria-label="关闭开关" checked={false} />
+          <Switch aria-label="开启开关" checked />
+        </div>,
+      )
+    })
+
+    const switches = [...container.querySelectorAll('[data-slot="switch"]')]
+    const thumbs = [...container.querySelectorAll('[data-slot="switch-thumb"]')]
+    expect(switches).toHaveLength(2)
+    expect(switches[0].getAttribute('data-state')).toBe('unchecked')
+    expect(switches[0].className).toContain('data-[state=unchecked]:bg-border-strong')
+    expect(switches[1].getAttribute('data-state')).toBe('checked')
+    expect(switches[1].className).toContain('data-[state=checked]:bg-primary')
+    expect(thumbs[0].className).toContain('bg-surface-control')
   })
 })

@@ -11,9 +11,9 @@ import { Spinner } from '../../components/ui/spinner'
 import { BusinessConfigDialog } from './BusinessConfigDialog'
 import { permissionDisplay, PositionRecorderDialog, renderPermissionBadge } from './BusinessPositionField'
 import {
+  formatCompactPositionMeta,
   formatPositionBadge,
   formatSourceBrief,
-  formatVerifiedPositionLine,
   toPositionVerification,
   type BusinessDataOption,
   type BusinessListItem,
@@ -398,49 +398,58 @@ export function BusinessConfiguration({
                 <ItemContent className="min-w-0">
                   <ItemTitle className="flex-wrap items-center gap-2">
                     <span className="min-w-0 truncate">{item.name}</span>
-                    {item.position.status === 'unconfigured' && (
+                    {sourceNeedsRebind ? (
+                      <Badge variant="destructive">待重绑</Badge>
+                    ) : item.position.status === 'unconfigured' ? (
                       <Badge variant="outline" className="text-muted-foreground">待录制位置</Badge>
-                    )}
-                    {item.position.status === 'invalid' && (
-                      <Badge variant="secondary" className="border-destructive/25 bg-destructive/10 text-destructive">需重新录制</Badge>
-                    )}
-                    {configuredPosition && !verification && (
+                    ) : item.position.status === 'invalid' ? (
+                      <Badge variant="destructive">需重新录制</Badge>
+                    ) : configuredPosition && !verification ? (
                       <Badge variant="outline" className="text-muted-foreground">待核对</Badge>
-                    )}
-                    {configuredPosition && verification?.status === 'error' && (
+                    ) : configuredPosition && verification?.status === 'error' ? (
                       <Badge variant="destructive">定位异常</Badge>
-                    )}
-                    {configuredPosition && verification?.status === 'ok' && (
-                      renderPermissionBadge(verification.permission) ?? <Badge variant="outline">已核对</Badge>
-                    )}
-                    {configuredPosition && verification?.status === 'ok' && verification.crossMonthVerified && (
-                      <Badge variant="outline">跨月已验证</Badge>
-                    )}
-                    {sourceNeedsRebind && <Badge variant="destructive">待重绑</Badge>}
-                    {sourceBrief && (
-                      <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{sourceBrief}</span>
-                    )}
+                    ) : configuredPosition && verification?.status === 'ok' ? (
+                      renderPermissionBadge(verification.permission) ?? <Badge variant="success">已核对</Badge>
+                    ) : null}
                   </ItemTitle>
-                  {configuredPosition && (
-                    verification?.status === 'ok' ? (
-                      <div data-slot="position-line" className="text-xs text-muted-foreground">
-                        <span>{formatVerifiedPositionLine(verification, configuredPosition.mode)}</span>
-                        {permDisplay?.message && (
-                          <span data-slot="position-permission-note" className={permDisplay.blocked ? 'text-destructive' : ''}>
-                            {' · '}{permDisplay.message}
-                          </span>
-                        )}
+                  {(() => {
+                    if (configuredPosition && verification?.status === 'ok') {
+                      const compactMeta = formatCompactPositionMeta(verification, configuredPosition.mode)
+                      const lineParts = [sourceBrief, compactMeta].filter(Boolean)
+                      return (
+                        <div data-slot="position-line" className="truncate text-xs text-muted-foreground">
+                          <span>{lineParts.join(' · ') || '已识别填报位置'}</span>
+                          {permDisplay?.message && (
+                            <span data-slot="position-permission-note" className={permDisplay.blocked ? 'text-destructive' : ''}>
+                              {' · '}{permDisplay.message}
+                            </span>
+                          )}
+                        </div>
+                      )
+                    }
+                    if (configuredPosition && verification?.status === 'error') {
+                      const errText = verification.error?.message || '定位异常，请重新录制'
+                      return (
+                        <div data-slot="position-line" className="truncate text-xs text-danger-text">
+                          {sourceBrief ? <span className="text-muted-foreground">{sourceBrief} · </span> : null}
+                          <span>{errText}</span>
+                        </div>
+                      )
+                    }
+                    if (configuredPosition) {
+                      const lineParts = [sourceBrief, posBadge.label].filter(Boolean)
+                      return (
+                        <div data-slot="position-line" title={posBadge.title} className="truncate text-xs text-muted-foreground">
+                          {lineParts.join(' · ')}
+                        </div>
+                      )
+                    }
+                    return sourceBrief ? (
+                      <div data-slot="position-line" className="truncate text-xs text-muted-foreground">
+                        {sourceBrief}
                       </div>
-                    ) : verification?.status === 'error' ? (
-                      <div data-slot="position-line" className="text-xs text-destructive">
-                        {verification.error?.message || '定位异常，请重新录制'}
-                      </div>
-                    ) : (
-                      <div data-slot="position-line" title={posBadge.title} className="truncate text-xs text-muted-foreground">
-                        {posBadge.label}
-                      </div>
-                    )
-                  )}
+                    ) : null
+                  })()}
                 </ItemContent>
                 {!managing && (
                   <ItemActions className="shrink-0">

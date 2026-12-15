@@ -5,11 +5,13 @@ const dist=path.resolve(__dirname,'../../src/ProductionAssistant.Web/dist');
 async function checkHistoryNavLayout(page){
   const layout=await page.evaluate(()=>{
     const header=document.querySelector('[aria-label="页面工具栏"]'),nav=header.querySelector('[data-slot="history-nav"]'),back=header.querySelector('[data-slot="history-back"]'),forward=header.querySelector('[data-slot="history-forward"]'),actions=header.querySelector('[data-slot="header-actions"]');
-    const backRect=back.getBoundingClientRect(),forwardRect=forward.getBoundingClientRect();
-    return {breadcrumbCount:header.querySelectorAll('[data-slot="breadcrumb"]').length,navCount:header.querySelectorAll('[data-slot="history-nav"]').length,height:header.getBoundingClientRect().height,overflow:header.scrollWidth>header.clientWidth,navRight:nav.getBoundingClientRect().right,actionsLeft:actions?actions.getBoundingClientRect().left:header.getBoundingClientRect().right,backWidth:backRect.width,backHeight:backRect.height,forwardWidth:forwardRect.width,forwardHeight:forwardRect.height};
+    const sidebarBrand=document.querySelector('[data-slot="header-sidebar-brand"]');
+    const backRect=back.getBoundingClientRect(),forwardRect=forward.getBoundingClientRect(),navRect=nav.getBoundingClientRect(),brandRect=sidebarBrand?sidebarBrand.getBoundingClientRect():null;
+    return {breadcrumbCount:header.querySelectorAll('[data-slot="breadcrumb"]').length,navCount:header.querySelectorAll('[data-slot="history-nav"]').length,height:header.getBoundingClientRect().height,overflow:header.scrollWidth>header.clientWidth,navLeft:navRect.left,brandRight:brandRect?brandRect.right:null,navRight:navRect.right,actionsLeft:actions?actions.getBoundingClientRect().left:header.getBoundingClientRect().right,backWidth:backRect.width,backHeight:backRect.height,forwardWidth:forwardRect.width,forwardHeight:forwardRect.height};
   });
   assert.equal(layout.breadcrumbCount,0,'header must not render breadcrumb');
   assert.equal(layout.navCount,1);assert.equal(layout.height,44);assert.equal(layout.overflow,false);
+  if(layout.brandRight!==null)assert.ok(Math.abs(layout.navLeft-layout.brandRight-12)<=2,`history nav left (${layout.navLeft}) must sit 12px from sidebar brand right (${layout.brandRight})`);
   assert.ok(layout.navRight<=layout.actionsLeft+1,'history nav must not overlap Header actions');
   assert.ok(layout.backWidth>=28&&layout.backHeight>=28,`back button (${layout.backWidth}x${layout.backHeight}) must be >= 28x28`);
   assert.ok(layout.forwardWidth>=28&&layout.forwardHeight>=28,`forward button (${layout.forwardWidth}x${layout.forwardHeight}) must be >= 28x28`);

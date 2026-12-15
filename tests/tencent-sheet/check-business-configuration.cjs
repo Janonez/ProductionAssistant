@@ -73,8 +73,8 @@ module.exports = async function checkBusinessConfiguration(page) {
   assert.equal(await business.getByRole('button', { name: '收起核对', exact: true }).count(), 0);
   assert.equal(await business.locator('[data-slot=preview-permission-summary]').count(), 0);
   assert.equal(await business.locator('[aria-label="业务列表"] [data-slot=item-description]').count(), 0);
-  assert.deepEqual(await rows.first().locator('[data-slot=badge]').allTextContents(), ['已核对', '跨月已验证']);
-  await rows.first().locator('[data-slot=position-line]').getByText('下料、焊接（27年1月） · F9 → AJ9 · 逐列相邻 · 1月1日 – 1月31日（31/31 天）', { exact: true }).waitFor();
+  assert.deepEqual(await rows.first().locator('[data-slot=badge]').allTextContents(), ['已核对']);
+  await rows.first().locator('[data-slot=position-line]').getByText('设备 · 运行时长 · F9 → AJ9 · 逐列相邻', { exact: true }).waitFor();
   assert.equal(await rows.first().getByRole('switch').count(), 0);
   assert.ok(!(await rows.first().textContent()).match(/起|每天|步长|日期轴|按日期找列/));
 
@@ -94,8 +94,8 @@ module.exports = async function checkBusinessConfiguration(page) {
 
   // Verify 核对位置 updates persisted position.verification in place without dialogs or 收起核对 button
   await business.getByRole('button', { name: '核对位置', exact: true }).click();
-  await rows.nth(0).locator('[data-slot=position-line]').getByText('下料、焊接（26年12月） · F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）', { exact: true }).waitFor();
-  await rows.nth(1).locator('[data-slot=position-line]').getByText('下料、焊接（26年12月） · F10 → AJ10 · 每隔 1 列 · 12月1日 – 12月31日（31/31 天）', { exact: true }).waitFor();
+  await rows.nth(0).locator('[data-slot=position-line]').getByText('设备 · 运行时长 · F9 → AJ9 · 逐列相邻', { exact: true }).waitFor();
+  await rows.nth(1).locator('[data-slot=position-line]').getByText('设备 · 入库量 · F10 → AJ10 · 每隔 1 列', { exact: true }).waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
   assert.equal(await business.getByRole('button', { name: '收起核对', exact: true }).count(), 0);
 
