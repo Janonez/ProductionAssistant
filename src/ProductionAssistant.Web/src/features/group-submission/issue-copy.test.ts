@@ -237,7 +237,37 @@ describe('issue-copy', () => {
     expect(built.actionRequired[0].reason).not.toContain('PositionInvalid')
     expect(built.actionRequired[0].technicalDetail).toContain('PositionInvalid')
     expect(built.actionRequired[1].reason).toBe('文档里已有 98，本次是 120')
-    expect(built.actionRequired[1].action).toEqual({ kind: 'readonly-tag', label: '需决定处理方式' })
+    expect(built.actionRequired[1].action).toEqual({ kind: 'conflict-decision', businessId: 'conflict-1' })
+  })
+
+  it('distinguishes protected cell with differing value vs empty protected cell and never offers conflict-decision', () => {
+    const built = buildWorkbenchIssues([
+      makeItem({
+        businessId: 'p1',
+        businessName: '下料量',
+        status: 'blocked',
+        action: 'blocked',
+        existing: { rawValue: '98', displayText: '98', isEmpty: false, hasFormula: false },
+        sourceValue: { status: 'ok', rawNumber: 120, text: '120', rowCount: 1, unit: '吨' },
+        permission: { status: 'protected', code: 'CellProtected', message: '受保护' },
+        reason: { code: 'CellProtected', message: '受保护' },
+      }),
+      makeItem({
+        businessId: 'p2',
+        businessName: '焊接量',
+        status: 'blocked',
+        action: 'blocked',
+        existing: { rawValue: '', displayText: '', isEmpty: true, hasFormula: false },
+        sourceValue: { status: 'ok', rawNumber: 12, text: '12', rowCount: 1, unit: '吨' },
+        permission: { status: 'protected', code: 'CellProtected', message: '受保护' },
+        reason: { code: 'CellProtected', message: '受保护' },
+      }),
+    ])
+    expect(built.actionRequired).toHaveLength(2)
+    expect(built.actionRequired[0].reason).toBe('文档里已有 98（已锁定），本次是 120，如需修改请联系管理员解除保护')
+    expect(built.actionRequired[0].action).toEqual({ kind: 'open-document', label: '打开文档' })
+    expect(built.actionRequired[1].reason).toBe('目标单元格已锁定且未填入数据，请打开文档确认或联系管理员解除保护')
+    expect(built.actionRequired[1].action).toEqual({ kind: 'open-document', label: '打开文档' })
   })
 
   it('routes missing-data items via backend sourceModuleKey with targetDate params and safely degrades null', () => {

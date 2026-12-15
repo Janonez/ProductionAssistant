@@ -559,8 +559,28 @@ public sealed class GroupSubmissionPreflightService
                 new("TargetCellHasFormula", $"目标单元格 {workerItem.Target.Address} 包含公式，禁止覆盖写入。"));
         }
 
-        // 5. Live Fail-Closed permission check.
+        // 5. Value-first equivalence check: even if the cell/sheet is locked (protected/readonly),
+        //    an existing value that already matches the source is already_same and needs no write.
         var permission = workerItem.Permission;
+        if (string.Equals(sourceOutcome.Status, "ok", StringComparison.Ordinal) &&
+            !workerItem.Existing.IsEmpty &&
+            sourceOutcome.SourceValue.RawNumber is { } matchedNumber &&
+            AreValuesEquivalent(matchedNumber, workerItem.Existing))
+        {
+            return new(
+                business.Id,
+                business.Name,
+                "already_same",
+                sourceOutcome.SourceValue,
+                workerItem.Target,
+                workerItem.Existing,
+                permission,
+                workerItem.OriginalFingerprint,
+                "skip_same",
+                new("AlreadySame", $"目标单元格 {workerItem.Target.Address} 当前值与待填值一致，将跳过写入。"));
+        }
+
+        // 6. Live Fail-Closed permission check (only blocks when a write or unverified check is still needed).
         if (permission is null || !string.Equals(permission.Status, "writable", StringComparison.Ordinal))
         {
             var permCode = !string.IsNullOrWhiteSpace(permission?.Code)
@@ -586,7 +606,7 @@ public sealed class GroupSubmissionPreflightService
                 new(permCode, permMsg));
         }
 
-        // 6. Missing source data (after verifying position, formula, and permission).
+        // 7. Missing source data (after verifying position, formula, and permission).
         if (sourceOutcome.Status == "missing")
         {
             var missingAction = string.Equals(rules.MissingData, "skip", StringComparison.Ordinal)
@@ -605,7 +625,7 @@ public sealed class GroupSubmissionPreflightService
                 new("MissingData", sourceOutcome.ErrorMessage ?? "当日暂无记录，数据尚未录完。"));
         }
 
-        // 7. Empty target cell -> ready_to_write (explicit 0 + empty cell MUST enter here!).
+        // 8. Empty target cell -> ready_to_write (explicit 0 + empty cell MUST enter here!).
         if (workerItem.Existing.IsEmpty)
         {
             return new(
@@ -619,23 +639,6 @@ public sealed class GroupSubmissionPreflightService
                 workerItem.OriginalFingerprint,
                 "write",
                 null);
-        }
-
-        // 8. Non-empty target cell: numeric equivalence check (|a - b| < 1e-6).
-        if (sourceOutcome.SourceValue.RawNumber is { } rawNumber &&
-            AreValuesEquivalent(rawNumber, workerItem.Existing))
-        {
-            return new(
-                business.Id,
-                business.Name,
-                "already_same",
-                sourceOutcome.SourceValue,
-                workerItem.Target,
-                workerItem.Existing,
-                permission,
-                workerItem.OriginalFingerprint,
-                "skip_same",
-                new("AlreadySame", $"目标单元格 {workerItem.Target.Address} 当前值与待填值一致，将跳过写入。"));
         }
 
         // 9. Conflict: non-empty, no formula, different value.
@@ -701,14 +704,29 @@ public sealed class GroupSubmissionPreflightService
         if (string.IsNullOrWhiteSpace(text))
             return false;
 
-        var trimmed = text.Trim();
-        if (decimal.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var decValue))
+        var trimmed = text.Replace("\u200B", string.Empty, StringComparison.Ordinal)
+            .Replace("\u200C", string.Empty, StringComparison.Ordinal)
+            .Replace("\u200D", string.Empty, StringComparison.Ordinal)
+            .Replace("\uFEFF", string.Empty, StringComparison.Ordinal)
+            .Trim();
+        if (trimmed.Length == 0)
+            return false;
+
+        // Accounting zero representation in spreadsheets (e.g., "-", "—", "–").
+        if (trimmed is "-" or "—" or "–")
+        {
+            value = 0d;
+            return true;
+        }
+
+        const NumberStyles styles = NumberStyles.Float | NumberStyles.AllowThousands;
+        if (decimal.TryParse(trimmed, styles, CultureInfo.InvariantCulture, out var decValue))
         {
             value = (double)decValue;
             return double.IsFinite(value);
         }
 
-        return double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+        return double.TryParse(trimmed, styles, CultureInfo.InvariantCulture, out value) &&
                double.IsFinite(value);
     }
 

@@ -153,10 +153,10 @@ describe('SubmissionWorkbench', () => {
     })
     expect(container.querySelector('[data-workbench-state="uptodate"]')).not.toBeNull()
     expect(container.textContent).toContain('文档里已经是最新数据')
-    expect(container.textContent).toContain('另有 1 项无需处理')
+    expect(container.textContent).toContain('已有 1 项一致，无需写入')
     assertNoModeBadgesOrDevCopy()
 
-    // 5. clean (read-only ready state)
+    // 5. clean (ready to write)
     await renderWorkbench({
       plan: makePlan({
         items: [
@@ -175,7 +175,9 @@ describe('SubmissionWorkbench', () => {
       }),
     })
     expect(container.querySelector('[data-workbench-state="clean"]')).not.toBeNull()
+    expect(container.textContent).toContain('可以写入')
     expect(container.textContent).toContain('1 项数据已核对，没有冲突')
+    expect(findButton('确认写入 1 项')).toBeDefined()
     expect(container.textContent).toContain('待写入 1 项')
     assertNoModeBadgesOrDevCopy()
 
@@ -278,5 +280,175 @@ describe('SubmissionWorkbench', () => {
 
     await act(async () => lastRunSection.querySelector('button')!.click())
     expect(onOpenHistory).toHaveBeenCalledTimes(1)
+  })
+
+  it('strictly separates already_same from ready_to_write in collapsible section and primary write count', async () => {
+    await renderWorkbench({
+      plan: makePlan({
+        items: [
+          {
+            businessId: 'cut',
+            businessName: '下料量',
+            status: 'ready_to_write',
+            action: 'write',
+            sourceValue: { status: 'ok', rawNumber: 12, text: '12', rowCount: 1, unit: '吨' },
+            target: { sheetId: 's1', sheetName: '12月', row: 1, col: 1, address: 'F9' },
+            existing: { rawValue: '', displayText: '', isEmpty: true, hasFormula: false },
+            permission: { status: 'writable' },
+            reason: null,
+          },
+          {
+            businessId: 'zero-1',
+            businessName: '型材入库量',
+            status: 'already_same',
+            action: 'skip_same',
+            sourceValue: { status: 'ok', rawNumber: 0, text: '0', rowCount: 1, unit: '吨' },
+            target: { sheetId: 's1', sheetName: '12月', row: 2, col: 1, address: 'F10' },
+            existing: { rawValue: '0', displayText: '0', isEmpty: false, hasFormula: false },
+            permission: { status: 'protected' },
+            reason: { code: 'AlreadySame', message: '一致' },
+          },
+          {
+            businessId: 'zero-2',
+            businessName: '板材入库量',
+            status: 'already_same',
+            action: 'skip_same',
+            sourceValue: { status: 'ok', rawNumber: 0, text: '0', rowCount: 1, unit: '吨' },
+            target: { sheetId: 's1', sheetName: '12月', row: 3, col: 1, address: 'F11' },
+            existing: { rawValue: '-', displayText: '-', isEmpty: false, hasFormula: false },
+            permission: { status: 'writable' },
+            reason: { code: 'AlreadySame', message: '一致' },
+          },
+        ],
+      }),
+    })
+
+    expect(findButton('确认写入 1 项')).toBeDefined()
+    expect(container.textContent).toContain('待写入 1 项，另有 2 项已一致无需写入')
+    expect(container.textContent).not.toContain('待写入 3 项')
+    expect(container.textContent).not.toMatch(/删除运行记录|清空记录/)
+
+    // All 4 items already_same (including locked and 0) -> uptodate
+    await renderWorkbench({
+      plan: makePlan({
+        items: ['a', 'b', 'c', 'd'].map(id => ({
+          businessId: id,
+          businessName: `指标-${id}`,
+          status: 'already_same',
+          action: 'skip_same',
+          sourceValue: { status: 'ok', rawNumber: 0, text: '0', rowCount: 1, unit: '吨' },
+          target: { sheetId: 's1', sheetName: '12月', row: 1, col: 1, address: 'F9' },
+          existing: { rawValue: '0', displayText: '0', isEmpty: false, hasFormula: false },
+          permission: { status: 'protected' },
+          reason: { code: 'AlreadySame', message: '一致' },
+        })),
+      }),
+    })
+    expect(container.querySelector('[data-workbench-state="uptodate"]')).not.toBeNull()
+    expect(container.textContent).toContain('文档里已经是最新数据')
+    expect(container.textContent).toContain('已有 4 项一致，无需写入')
+  })
+
+  it('renders writing, partial, uncertain, failed, busy states and per-item conflict decisions without bulk overwrite', async () => {
+    // 1. writing
+    await renderWorkbench({ writing: true })
+    expect(container.querySelector('[data-workbench-state="writing"]')).not.toBeNull()
+    expect(container.textContent).toContain('正在写入')
+    expect(container.querySelector('[aria-label="最近一次运行"]')).toBeNull()
+
+    // 2. partial
+    const onRetryUnwritten = vi.fn()
+    await renderWorkbench({
+      runs: [baseRun],
+      onRetryUnwritten,
+      activeRun: {
+        ...baseRun,
+        status: 'partial',
+        summary: { ...baseRun.summary, total: 3, completed: 2, failed: 1 },
+        items: [
+          { businessId: 'b1', businessName: '下料', status: 'completed' },
+          { businessId: 'b2', businessName: '焊接', status: 'failed', errorCode: 'WriteFailed', errorMessage: '写入失败' },
+        ],
+      },
+    })
+    expect(container.querySelector('[data-workbench-state="partial"]')).not.toBeNull()
+    expect(container.textContent).toContain('写入了 2 项，1 项没有写入')
+    await act(async () => findButton('重试未写入项')!.click())
+    expect(onRetryUnwritten).toHaveBeenCalledWith(['b2'])
+
+    // 3. uncertain
+    await renderWorkbench({
+      runs: [baseRun],
+      activeRun: {
+        ...baseRun,
+        status: 'uncertain',
+        summary: { ...baseRun.summary, total: 1, completed: 0, uncertain: 1 },
+        items: [
+          { businessId: 'b1', businessName: '下料', status: 'uncertain', errorCode: 'WriteStateUncertain', errorMessage: '同步未知' },
+        ],
+      },
+    })
+    expect(container.querySelector('[data-workbench-state="uncertain"]')).not.toBeNull()
+    expect(container.textContent).toContain('1 项不确定是否写入')
+    expect(findButton('打开文档核对')).toBeDefined()
+
+    // 4. failed
+    await renderWorkbench({ runs: [baseRun], writeFailureMessage: '网络连接中断' })
+    expect(container.querySelector('[data-workbench-state="failed"]')).not.toBeNull()
+    expect(container.textContent).toContain('填报失败')
+    expect(container.textContent).toContain('网络连接中断')
+    expect(findButton('重试')).toBeDefined()
+
+    // 5. busy
+    await renderWorkbench({ runs: [baseRun], busyError: { code: 'OperationBusy' } })
+    expect(container.querySelector('[data-workbench-state="busy"]')).not.toBeNull()
+    expect(container.textContent).toContain('有另一个写入任务正在进行')
+    expect(container.textContent).toContain('它结束后会自动继续这次填报。')
+
+    // 6. per-item conflict decision without bulk overwrite
+    const onConflictDecisionChange = vi.fn()
+    await renderWorkbench({
+      conflictDecisions: {},
+      onConflictDecisionChange,
+      plan: makePlan({
+        status: 'needs_attention',
+        items: [
+          {
+            businessId: 'c1',
+            businessName: '下料量',
+            status: 'conflict',
+            action: 'ask_overwrite',
+            sourceValue: { status: 'ok', rawNumber: 120, text: '120', rowCount: 1, unit: '吨' },
+            target: { sheetId: 's1', sheetName: '12月', row: 1, col: 1, address: 'F9' },
+            existing: { rawValue: '98', displayText: '98', isEmpty: false, hasFormula: false },
+            permission: { status: 'writable' },
+            reason: { code: 'ValueConflict', message: '冲突' },
+          },
+        ],
+      }),
+    })
+    expect(container.textContent).not.toContain('全部覆盖')
+    expect(findButton('重新核对')).toBeDefined()
+    const overwriteBtn = container.querySelector('[role="group"][aria-label="下料量冲突处理"] button:nth-child(2)') as HTMLButtonElement
+    await act(async () => overwriteBtn.click())
+    expect(onConflictDecisionChange).toHaveBeenCalledWith('c1', 'overwrite')
+  })
+
+  it('determines done state by displayDate + documentUrl regardless of configurationRevision', async () => {
+    await renderWorkbench({
+      documentUrl: 'https://docs.qq.com/sheet/test',
+      businessDate: '2026-12-14',
+      configurationRevision: 999,
+      runs: [{ ...baseRun, configurationRevision: 1 }],
+    })
+    expect(container.querySelector('[data-workbench-state="done"]')).not.toBeNull()
+
+    await renderWorkbench({
+      documentUrl: 'https://docs.qq.com/sheet/other',
+      businessDate: '2026-12-14',
+      configurationRevision: 999,
+      runs: [{ ...baseRun, configurationRevision: 1 }],
+    })
+    expect(container.querySelector('[data-workbench-state="unfetched"]')).not.toBeNull()
   })
 })

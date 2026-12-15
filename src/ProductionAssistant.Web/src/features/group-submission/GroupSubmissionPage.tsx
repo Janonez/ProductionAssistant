@@ -15,10 +15,28 @@ import { SubmissionSettings } from './SubmissionSettings'
 import { SubmissionHistory } from './SubmissionHistory'
 import { useSubmissionConfiguration } from './useSubmissionConfiguration'
 import type {
+  GroupSubmissionAuthorizeConflictResult,
   GroupSubmissionPrepareRunResult,
   GroupSubmissionRunRecord,
   SubmissionJob,
 } from './types'
+
+const BUSY_ERROR_CODES = new Set(['OperationBusy', 'ProfileBusy', 'PlanExecuting', 'RecorderBusy'])
+
+type BusyRetryState = {
+  code: string
+  message?: string
+  retryAction: 'prepare' | 'execute'
+  retryBusinessIds?: string[]
+}
+
+function getErrorCode(failure: unknown): string | undefined {
+  if (failure && typeof failure === 'object' && 'code' in failure) {
+    const code = (failure as { code?: unknown }).code
+    return typeof code === 'string' && code.trim() ? code.trim() : undefined
+  }
+  return undefined
+}
 
 export function GroupSubmissionPage({ openSettings }: { openSettings?: () => void } = {}) {
   const local = useLocalData()
@@ -39,7 +57,14 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
   const [jobReload, setJobReload] = useState(0)
 
   const [plan, setPlan] = useState<GroupSubmissionPrepareRunResult | null>(null)
+  const [activeRun, setActiveRun] = useState<GroupSubmissionRunRecord | null>(null)
+  const [manualDate, setManualDate] = useState<string | null>(null)
+  const [conflictDecisions, setConflictDecisions] = useState<Record<string, 'skip' | 'overwrite'>>({})
+  const [authorizingConflictId, setAuthorizingConflictId] = useState<string | null>(null)
+  const [busyError, setBusyError] = useState<BusyRetryState | null>(null)
+  const [writeFailureMessage, setWriteFailureMessage] = useState<string | null>(null)
   const [preparing, setPreparing] = useState(false)
+  const [writing, setWriting] = useState(false)
   const [openingDocument, setOpeningDocument] = useState(false)
   const [recentRuns, setRecentRuns] = useState<GroupSubmissionRunRecord[]>(
     () => selectedId
@@ -47,6 +72,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
       : [],
   )
   const prepareInFlight = useRef(false)
+  const executeInFlight = useRef(false)
   const openInFlight = useRef(false)
 
   const { connections } = useGlobalConnections({ ids: ['tencent', 'teable'] })
@@ -76,6 +102,10 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
     setJob(current => current?.id === selectedId ? current : undefined)
     setJobError('')
     setPlan(null)
+    setActiveRun(null)
+    setConflictDecisions({})
+    setBusyError(null)
+    setWriteFailureMessage(null)
     if (!selectedId) {
       setLoadingJob(false)
       return
@@ -118,24 +148,213 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
     return () => { active = false }
   }, [selectedId, local, historyRefreshNonce])
 
-  const handlePrepareRun = useCallback(async () => {
-    if (!selectedId || prepareInFlight.current) return
+  const ruleDate = job?.businessDate?.trim() || undefined
+  const displayDate = manualDate ?? ruleDate
+  const isManualDate = Boolean(manualDate && ruleDate && manualDate !== ruleDate)
+
+  const refreshRuns = useCallback(async () => {
+    if (!selectedId) return
+    try {
+      const result = await local.read<{ runs: GroupSubmissionRunRecord[] }>(
+        'groupSubmission.getRuns',
+        { documentId: selectedId },
+        true,
+      )
+      if (Array.isArray(result.runs)) {
+        setRecentRuns(result.runs)
+      }
+      setHistoryRefreshNonce(n => n + 1)
+    } catch {
+      // Overview treats history refresh failure non-destructively.
+    }
+  }, [selectedId, local])
+
+  const handleDateChange = useCallback((nextDate: string) => {
+    const trimmed = nextDate.trim()
+    if (!trimmed) return
+    setManualDate(ruleDate && trimmed === ruleDate ? null : trimmed)
+    setPlan(null)
+    setActiveRun(null)
+    setConflictDecisions({})
+    setBusyError(null)
+    setWriteFailureMessage(null)
+  }, [ruleDate])
+
+  const handleResetDate = useCallback(() => {
+    setManualDate(null)
+    setPlan(null)
+    setActiveRun(null)
+    setConflictDecisions({})
+    setBusyError(null)
+    setWriteFailureMessage(null)
+  }, [])
+
+  const handlePrepareRun = useCallback(async (businessIds?: string[]) => {
+    if (!selectedId || prepareInFlight.current || executeInFlight.current) return
     prepareInFlight.current = true
     setPreparing(true)
+    setActiveRun(null)
+    setWriteFailureMessage(null)
+    setBusyError(null)
+    setConflictDecisions({})
     try {
       const result = await invoke<GroupSubmissionPrepareRunResult>(
         'groupSubmission.prepareRun',
-        { documentId: selectedId, trigger: 'manual' },
+        {
+          documentId: selectedId,
+          trigger: 'manual',
+          ...(displayDate ? { targetDate: displayDate } : {}),
+          ...(businessIds && businessIds.length > 0 ? { businessIds } : {}),
+        },
         60000,
       )
+      const blockCode = result.blockingError?.code?.trim()
+      if (blockCode && BUSY_ERROR_CODES.has(blockCode)) {
+        setPlan(null)
+        setBusyError({
+          code: blockCode,
+          message: result.blockingError?.message,
+          retryAction: 'prepare',
+          retryBusinessIds: businessIds,
+        })
+        return
+      }
       setPlan(result)
     } catch (failure) {
+      const code = getErrorCode(failure)
+      if (code && BUSY_ERROR_CODES.has(code)) {
+        setBusyError({
+          code,
+          message: failure instanceof Error ? failure.message : undefined,
+          retryAction: 'prepare',
+          retryBusinessIds: businessIds,
+        })
+        return
+      }
       toast.error(failure instanceof Error ? failure.message : '核对失败，请重试。')
     } finally {
       prepareInFlight.current = false
       setPreparing(false)
     }
-  }, [selectedId])
+  }, [selectedId, displayDate])
+
+  const handleConflictDecisionChange = useCallback(async (businessId: string, decision: 'skip' | 'overwrite') => {
+    if (!plan?.planToken || prepareInFlight.current || executeInFlight.current) return
+    const previous = conflictDecisions[businessId] ?? 'skip'
+    setConflictDecisions(current => ({ ...current, [businessId]: decision }))
+    setAuthorizingConflictId(businessId)
+    try {
+      const result = await invoke<GroupSubmissionAuthorizeConflictResult>(
+        'groupSubmission.authorizeConflict',
+        {
+          planToken: plan.planToken,
+          businessId,
+          decision,
+        },
+        30000,
+      )
+      if (result?.conflictDecisions) {
+        const normalized: Record<string, 'skip' | 'overwrite'> = {}
+        for (const [key, value] of Object.entries(result.conflictDecisions)) {
+          if (value === 'overwrite' || value === 'skip') {
+            normalized[key] = value
+          }
+        }
+        setConflictDecisions(normalized)
+      }
+    } catch (failure) {
+      setConflictDecisions(current => ({ ...current, [businessId]: previous }))
+      const code = getErrorCode(failure)
+      if (code === 'PlanExpired' || code === 'PlanStale') {
+        setPlan(null)
+        setConflictDecisions({})
+        toast.error(failure instanceof Error ? failure.message : '核对结果已过期，请重新核对。')
+        return
+      }
+      toast.error(failure instanceof Error ? failure.message : '更新冲突处理决定失败，请重试。')
+    } finally {
+      setAuthorizingConflictId(current => current === businessId ? null : current)
+    }
+  }, [plan?.planToken, conflictDecisions])
+
+  const handleExecuteRun = useCallback(async () => {
+    if (!plan?.planToken || prepareInFlight.current || executeInFlight.current) return
+    executeInFlight.current = true
+    setWriting(true)
+    setBusyError(null)
+    setWriteFailureMessage(null)
+
+    const fullDecisions: Record<string, 'skip' | 'overwrite'> = {}
+    for (const item of plan.items) {
+      if (item.status === 'conflict' && item.action === 'ask_overwrite') {
+        fullDecisions[item.businessId] = conflictDecisions[item.businessId] ?? 'skip'
+      }
+    }
+
+    try {
+      const run = await invoke<GroupSubmissionRunRecord>(
+        'groupSubmission.executeRun',
+        {
+          planToken: plan.planToken,
+          conflictDecisions: fullDecisions,
+        },
+        120000,
+      )
+      await refreshRuns()
+      const blockCode = run.blockingError?.code?.trim()
+      if (blockCode && BUSY_ERROR_CODES.has(blockCode)) {
+        setPlan(null)
+        setConflictDecisions({})
+        setBusyError({
+          code: blockCode,
+          message: run.blockingError?.message,
+          retryAction: 'prepare',
+        })
+        return
+      }
+      setPlan(null)
+      setConflictDecisions({})
+      if (run.status === 'completed' || run.status === 'succeeded') {
+        setActiveRun(null)
+      } else {
+        setActiveRun(run)
+      }
+    } catch (failure) {
+      const code = getErrorCode(failure)
+      if (code && BUSY_ERROR_CODES.has(code)) {
+        setBusyError({
+          code,
+          message: failure instanceof Error ? failure.message : undefined,
+          retryAction: 'execute',
+        })
+        return
+      }
+      if (code === 'PlanExpired' || code === 'PlanStale') {
+        setPlan(null)
+        setConflictDecisions({})
+        toast.error(failure instanceof Error ? failure.message : '核对结果已过期，请重新核对。')
+        return
+      }
+      setPlan(null)
+      setConflictDecisions({})
+      setWriteFailureMessage(failure instanceof Error ? failure.message : '写入失败，请重试。')
+    } finally {
+      executeInFlight.current = false
+      setWriting(false)
+    }
+  }, [plan, conflictDecisions, refreshRuns])
+
+  useEffect(() => {
+    if (!busyError) return
+    const timer = window.setTimeout(() => {
+      if (busyError.retryAction === 'execute' && plan?.planToken) {
+        void handleExecuteRun()
+      } else {
+        void handlePrepareRun(busyError.retryBusinessIds)
+      }
+    }, 2500)
+    return () => window.clearTimeout(timer)
+  }, [busyError, plan?.planToken, handleExecuteRun, handlePrepareRun])
 
   const handleOpenDocument = useCallback(async () => {
     const targetUrl = plan?.document?.documentUrl?.trim() || job?.config?.documentUrl?.trim()
@@ -214,18 +433,31 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
               documentId={selectedId || undefined}
               documentName={plan?.document?.documentName ?? job?.name}
               documentUrl={plan?.document?.documentUrl ?? job?.config?.documentUrl}
-              businessDate={plan?.targetDate ?? job?.businessDate}
+              businessDate={plan?.targetDate ?? displayDate}
+              defaultBusinessDate={ruleDate}
+              isManualDate={isManualDate}
               configurationRevision={configuration?.revision}
               readiness={configuration?.readiness}
               plan={plan}
+              activeRun={activeRun}
               runs={recentRuns}
               preparing={preparing}
+              writing={writing}
               openingDocument={openingDocument}
               loading={!ready && !configurationError}
+              busyError={busyError}
+              writeFailureMessage={writeFailureMessage}
+              conflictDecisions={conflictDecisions}
+              authorizingConflictId={authorizingConflictId}
               error={configurationError}
               tencentConnectionStatus={tencentConnection?.status}
               teableConnectionStatus={teableConnection?.status}
-              onPrepareRun={handlePrepareRun}
+              onPrepareRun={() => { void handlePrepareRun() }}
+              onExecuteRun={() => { void handleExecuteRun() }}
+              onRetryUnwritten={businessIds => { void handlePrepareRun(businessIds) }}
+              onDateChange={handleDateChange}
+              onResetDate={handleResetDate}
+              onConflictDecisionChange={(businessId, decision) => { void handleConflictDecisionChange(businessId, decision) }}
               onOpenDocument={handleOpenDocument}
               onOpenHistory={() => { setHistoryOpened(true); setTab('history') }}
               onConfigure={() => { setSettingsOpened(true); setTab('settings') }}

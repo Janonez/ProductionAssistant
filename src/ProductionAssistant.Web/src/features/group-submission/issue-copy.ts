@@ -1,5 +1,5 @@
 import type { NavigateInDocumentOptions } from '../../routes/navigation'
-import type { GroupSubmissionPlanItem } from './types'
+import type { GroupSubmissionPlanItem, GroupSubmissionRunRecord } from './types'
 
 export type SourceValueStatus = 'ok' | 'missing' | 'needs_rebind' | 'error'
 
@@ -27,10 +27,12 @@ export type WorkbenchIssueAction =
   | { kind: 'open-document'; label: string }
   | { kind: 'configure'; label: string }
   | { kind: 'open-settings'; item: 'tencent' | 'teable'; label: string }
+  | { kind: 'conflict-decision'; businessId: string }
   | { kind: 'readonly-tag'; label: string }
 
 export type WorkbenchIssueItem = {
   key: string
+  businessId?: string
   title: string
   reason: string
   severity: IssueSeverity
@@ -661,10 +663,21 @@ export function buildWorkbenchIssues(
     ) {
       const permCode = code || (item.permission?.status === 'protected' ? 'CellProtected' : 'PermissionUnverified')
       const copy = resolveIssueCopy(permCode, rawMsg)
+      let reason = copy.description
+      if (item.existing?.isEmpty === true) {
+        reason = '目标单元格已锁定且未填入数据，请打开文档确认或联系管理员解除保护'
+      } else if (item.existing && !item.existing.isEmpty && item.sourceValue?.status === 'ok') {
+        const existingText = item.existing.displayText?.trim() || item.existing.rawValue?.trim() || '已有内容'
+        const incomingText = item.sourceValue.text?.trim() || (
+          typeof item.sourceValue.rawNumber === 'number' ? String(item.sourceValue.rawNumber) : '新数值'
+        )
+        reason = `文档里已有 ${existingText}（已锁定），本次是 ${incomingText}，如需修改请联系管理员解除保护`
+      }
       actionRequired.push({
         key: `perm:${item.businessId}`,
+        businessId: item.businessId,
         title: item.businessName,
-        reason: copy.description,
+        reason,
         severity: 'blocking',
         category: 'permission',
         action: { kind: 'open-document', label: '打开文档' },
@@ -678,13 +691,17 @@ export function buildWorkbenchIssues(
       const incomingText = item.sourceValue?.text?.trim() || (
         typeof item.sourceValue?.rawNumber === 'number' ? String(item.sourceValue.rawNumber) : '新数值'
       )
+      const isPolicySkip = item.action === 'skip_conflict'
       actionRequired.push({
         key: `conflict:${item.businessId}`,
+        businessId: item.businessId,
         title: item.businessName,
         reason: `文档里已有 ${existingText}，本次是 ${incomingText}`,
-        severity: 'decision',
+        severity: isPolicySkip ? 'readonly' : 'decision',
         category: 'conflict',
-        action: { kind: 'readonly-tag', label: '需决定处理方式' },
+        action: isPolicySkip
+          ? { kind: 'readonly-tag', label: '已按规则跳过' }
+          : { kind: 'conflict-decision', businessId: item.businessId },
         technicalDetail: buildTechnicalDetail(code || 'ValueConflict', rawMsg),
       })
       continue
@@ -761,4 +778,37 @@ export function buildWorkbenchIssues(
     autoSkipped,
     normalItems,
   }
+}
+
+export function buildRunIssueItems(run: GroupSubmissionRunRecord): WorkbenchIssueItem[] {
+  const issues: WorkbenchIssueItem[] = []
+  for (const item of run.items ?? []) {
+    if (item.status === 'uncertain') {
+      issues.push({
+        key: `run-uncertain:${item.businessId}`,
+        businessId: item.businessId,
+        title: item.businessName,
+        reason: item.errorMessage?.trim() || '同步状态未知，请到文档里确认。',
+        severity: 'blocking',
+        category: 'busy',
+        action: { kind: 'open-document', label: '打开文档核对' },
+        technicalDetail: buildTechnicalDetail(item.errorCode || 'WriteStateUncertain', item.errorMessage, item.writeStage ? `阶段：${item.writeStage}` : undefined),
+      })
+      continue
+    }
+
+    if (item.status === 'failed' || item.status === 'blocked' || item.status === 'conflict_pending') {
+      issues.push({
+        key: `run-failed:${item.businessId}`,
+        businessId: item.businessId,
+        title: item.businessName,
+        reason: item.errorMessage?.trim() || '该项未能写入，请打开文档确认或重试。',
+        severity: 'blocking',
+        category: 'unknown',
+        action: { kind: 'open-document', label: '打开文档' },
+        technicalDetail: buildTechnicalDetail(item.errorCode || 'WriteFailed', item.errorMessage, item.writeStage ? `阶段：${item.writeStage}` : undefined),
+      })
+    }
+  }
+  return issues
 }

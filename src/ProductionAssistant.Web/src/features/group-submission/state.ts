@@ -1,5 +1,6 @@
 import type { SubmissionReadiness } from './business-configuration.types'
 import {
+  buildRunIssueItems,
   buildWorkbenchIssues,
   resolveIssueCopy,
   type WorkbenchAutoSkippedItem,
@@ -24,6 +25,8 @@ export type GroupSubmissionWorkbenchState =
   | 'writing'
   | 'partial'
   | 'uncertain'
+  | 'failed'
+  | 'busy'
   | 'scheduled_waiting'
   | 'scheduled_retrying'
   | 'issues_auto'
@@ -32,6 +35,8 @@ export type StatusTone = 'success' | 'warning' | 'destructive' | 'info' | 'neutr
 
 export type StatusPrimaryAction =
   | { kind: 'prepare'; label: string; variant: 'default' | 'outline' }
+  | { kind: 'execute'; label: string; variant: 'default' | 'outline' }
+  | { kind: 'retry-unwritten'; label: string; variant: 'default' | 'outline'; businessIds: string[] }
   | { kind: 'history'; label: string; variant: 'default' | 'outline' }
   | { kind: 'settings'; item: 'tencent' | 'teable'; label: string; variant: 'default' | 'outline' }
   | { kind: 'configure'; label: string; variant: 'default' | 'outline' }
@@ -55,13 +60,22 @@ export type WorkbenchDerivedModel = {
   actionRequired: WorkbenchIssueItem[]
   autoSkipped: WorkbenchAutoSkippedItem[]
   normalItems: WorkbenchNormalItem[]
+  readyItems: WorkbenchNormalItem[]
+  alreadySameItems: WorkbenchNormalItem[]
+  writableCount: number
 }
 
 export type DeriveWorkbenchInput = {
   preparing: boolean
+  writing?: boolean
   plan: GroupSubmissionPrepareRunResult | null
+  activeRun?: GroupSubmissionRunRecord | null
+  busyError?: { code: string; message?: string } | null
+  writeFailureMessage?: string | null
+  conflictDecisions?: Record<string, 'skip' | 'overwrite'>
   runs: readonly GroupSubmissionRunRecord[]
   documentId?: string
+  documentUrl?: string
   businessDate?: string
   configurationRevision?: number
   readiness?: SubmissionReadiness
@@ -72,6 +86,7 @@ export type DeriveWorkbenchInput = {
 
 const LOGIN_BLOCKING_CODES = new Set(['LoginRequired', 'AccountLoginRequired'])
 const DB_FAIL_BLOCKING_CODES = new Set(['CatalogUnavailable', 'DataFetchFailed', 'DataSourceNeedsRebind'])
+const BUSY_BLOCKING_CODES = new Set(['OperationBusy', 'ProfileBusy', 'PlanExecuting', 'RecorderBusy'])
 
 function parseTimestamp(value?: string | null): number {
   if (!value) return Number.NEGATIVE_INFINITY
@@ -116,19 +131,68 @@ function isPlanExpired(
 }
 
 function isRunDoneForToday(
-  latestRun: GroupSubmissionRunRecord | null,
+  runs: readonly GroupSubmissionRunRecord[],
   documentId?: string,
+  documentUrl?: string,
   businessDate?: string,
-): boolean {
-  if (!latestRun) return false
-  if (latestRun.status !== 'completed' && latestRun.status !== 'succeeded') return false
-  if (documentId && latestRun.documentId && latestRun.documentId !== documentId) return false
-  if (businessDate && latestRun.targetDate && latestRun.targetDate !== businessDate) return false
-  return true
+): GroupSubmissionRunRecord | null {
+  const normalizedUrl = documentUrl?.trim()
+  const matching = runs.filter(run => {
+    if (businessDate && run.targetDate !== businessDate) return false
+    if (normalizedUrl) {
+      if (run.documentUrl?.trim() !== normalizedUrl) return false
+    } else if (documentId && run.documentId && run.documentId !== documentId) {
+      return false
+    }
+    return true
+  })
+  const latestForDate = pickLatestRun(matching)
+  if (!latestForDate) return null
+  if (latestForDate.status !== 'completed' && latestForDate.status !== 'succeeded') return null
+  return latestForDate
+}
+
+const EMPTY_LISTS = {
+  actionRequired: [] as WorkbenchIssueItem[],
+  autoSkipped: [] as WorkbenchAutoSkippedItem[],
+  normalItems: [] as WorkbenchNormalItem[],
+  readyItems: [] as WorkbenchNormalItem[],
+  alreadySameItems: [] as WorkbenchNormalItem[],
+  writableCount: 0,
 }
 
 export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDerivedModel {
   const latestRun = pickLatestRun(input.runs)
+
+  if (input.busyError && BUSY_BLOCKING_CODES.has(input.busyError.code)) {
+    return {
+      state: 'busy',
+      tone: 'info',
+      title: '有另一个写入任务正在进行',
+      description: '它结束后会自动继续这次填报。',
+      primaryAction: null,
+      hideDetails: true,
+      showLastRun: Boolean(latestRun),
+      latestRun,
+      dbConnectionAlert: null,
+      ...EMPTY_LISTS,
+    }
+  }
+
+  if (input.writing) {
+    return {
+      state: 'writing',
+      tone: 'info',
+      title: '正在写入',
+      description: '正在向共享表写入已核对的数据，请勿重复操作…',
+      primaryAction: null,
+      hideDetails: true,
+      showLastRun: false,
+      latestRun,
+      dbConnectionAlert: null,
+      ...EMPTY_LISTS,
+    }
+  }
 
   if (input.preparing) {
     return {
@@ -141,9 +205,108 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
       showLastRun: false,
       latestRun,
       dbConnectionAlert: null,
-      actionRequired: [],
-      autoSkipped: [],
-      normalItems: [],
+      ...EMPTY_LISTS,
+    }
+  }
+
+  const activeRun = input.activeRun
+  if (activeRun) {
+    if (activeRun.blockingError?.code && BUSY_BLOCKING_CODES.has(activeRun.blockingError.code)) {
+      return {
+        state: 'busy',
+        tone: 'info',
+        title: '有另一个写入任务正在进行',
+        description: '它结束后会自动继续这次填报。',
+        primaryAction: null,
+        hideDetails: true,
+        showLastRun: Boolean(latestRun),
+        latestRun,
+        dbConnectionAlert: null,
+        ...EMPTY_LISTS,
+      }
+    }
+
+    const runIssues = buildRunIssueItems(activeRun)
+    if (activeRun.status === 'uncertain' || (activeRun.summary?.uncertain ?? 0) > 0) {
+      const uncertainCount = activeRun.summary?.uncertain || runIssues.length || 1
+      return {
+        state: 'uncertain',
+        tone: 'warning',
+        title: `${uncertainCount} 项不确定是否写入`,
+        description: '同步状态未知，请到文档里确认。',
+        primaryAction: { kind: 'prepare', label: '重新核对', variant: 'outline' },
+        hideDetails: false,
+        showLastRun: Boolean(latestRun),
+        latestRun,
+        dbConnectionAlert: null,
+        actionRequired: runIssues,
+        autoSkipped: [],
+        normalItems: [],
+        readyItems: [],
+        alreadySameItems: [],
+        writableCount: 0,
+      }
+    }
+
+    if (activeRun.status === 'partial') {
+      const completedCount = activeRun.summary?.completed ?? 0
+      const unwrittenIds = (activeRun.items ?? [])
+        .filter(item => item.status === 'failed' || item.status === 'blocked' || item.status === 'conflict_pending')
+        .map(item => item.businessId)
+      const unwrittenCount = unwrittenIds.length ||
+        ((activeRun.summary?.failed ?? 0) + (activeRun.summary?.blocked ?? 0) + (activeRun.summary?.conflictPending ?? 0))
+      return {
+        state: 'partial',
+        tone: 'warning',
+        title: `写入了 ${completedCount} 项，${unwrittenCount} 项没有写入`,
+        description: activeRun.blockingError?.message?.trim() || '部分指标未写入成功，请检查后重试未写入项。',
+        primaryAction: unwrittenIds.length > 0
+          ? { kind: 'retry-unwritten', label: '重试未写入项', variant: 'default', businessIds: unwrittenIds }
+          : { kind: 'prepare', label: '重试未写入项', variant: 'default' },
+        hideDetails: false,
+        showLastRun: Boolean(latestRun),
+        latestRun,
+        dbConnectionAlert: null,
+        actionRequired: runIssues,
+        autoSkipped: [],
+        normalItems: [],
+        readyItems: [],
+        alreadySameItems: [],
+        writableCount: 0,
+      }
+    }
+
+    if (activeRun.status === 'failed' || activeRun.status === 'blocked') {
+      const firstError = activeRun.blockingError?.message?.trim() ||
+        activeRun.items?.find(item => item.errorMessage?.trim())?.errorMessage?.trim() ||
+        '写入过程发生异常，请重试。'
+      return {
+        state: 'failed',
+        tone: 'destructive',
+        title: '填报失败',
+        description: firstError,
+        primaryAction: { kind: 'prepare', label: '重试', variant: 'default' },
+        hideDetails: true,
+        showLastRun: Boolean(latestRun),
+        latestRun,
+        dbConnectionAlert: null,
+        ...EMPTY_LISTS,
+      }
+    }
+  }
+
+  if (input.writeFailureMessage?.trim()) {
+    return {
+      state: 'failed',
+      tone: 'destructive',
+      title: '填报失败',
+      description: input.writeFailureMessage.trim(),
+      primaryAction: { kind: 'prepare', label: '重试', variant: 'default' },
+      hideDetails: true,
+      showLastRun: Boolean(latestRun),
+      latestRun,
+      dbConnectionAlert: null,
+      ...EMPTY_LISTS,
     }
   }
 
@@ -151,6 +314,21 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
   if (plan) {
     const blockCode = plan.blockingError?.code?.trim() ?? ''
     if (blockCode) {
+      if (BUSY_BLOCKING_CODES.has(blockCode)) {
+        return {
+          state: 'busy',
+          tone: 'info',
+          title: '有另一个写入任务正在进行',
+          description: '它结束后会自动继续这次填报。',
+          primaryAction: null,
+          hideDetails: true,
+          showLastRun: Boolean(latestRun),
+          latestRun,
+          dbConnectionAlert: null,
+          ...EMPTY_LISTS,
+        }
+      }
+
       if (LOGIN_BLOCKING_CODES.has(blockCode)) {
         return {
           state: 'login',
@@ -162,9 +340,7 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
           showLastRun: Boolean(latestRun),
           latestRun,
           dbConnectionAlert: null,
-          actionRequired: [],
-          autoSkipped: [],
-          normalItems: [],
+          ...EMPTY_LISTS,
         }
       }
 
@@ -189,9 +365,7 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
             autoRecoverable: !isRebind,
             actionLabel: isRebind ? '重新绑定' : '去设置检查',
           },
-          actionRequired: [],
-          autoSkipped: [],
-          normalItems: [],
+          ...EMPTY_LISTS,
         }
       }
 
@@ -206,9 +380,7 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
         showLastRun: Boolean(latestRun),
         latestRun,
         dbConnectionAlert: null,
-        actionRequired: [],
-        autoSkipped: [],
-        normalItems: [],
+        ...EMPTY_LISTS,
       }
     }
 
@@ -223,13 +395,17 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
         showLastRun: Boolean(latestRun),
         latestRun,
         dbConnectionAlert: null,
-        actionRequired: [],
-        autoSkipped: [],
-        normalItems: [],
+        ...EMPTY_LISTS,
       }
     }
 
     const built = buildWorkbenchIssues(plan.items, { targetDate: plan.targetDate })
+    const readyItems = built.normalItems.filter(item => !item.alreadySame)
+    const alreadySameItems = built.normalItems.filter(item => item.alreadySame)
+    const overwriteItems = built.actionRequired.filter(
+      item => item.action.kind === 'conflict-decision' && input.conflictDecisions?.[item.action.businessId] === 'overwrite',
+    )
+    const writableCount = readyItems.length + overwriteItems.length
 
     if (built.actionRequired.length > 0) {
       const onlyDataFailures = built.actionRequired.every(item => item.category === 'data_error')
@@ -256,20 +432,30 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
           actionRequired: built.actionRequired,
           autoSkipped: built.autoSkipped,
           normalItems: built.normalItems,
+          readyItems,
+          alreadySameItems,
+          writableCount,
         }
       }
 
       const normalCount = built.normalItems.length
       const description = normalCount > 0
         ? `其余 ${normalCount} 项已核对`
-        : '请先处理下方异常项后再重新核对。'
+        : '请先处理下方异常项后再核对或写入。'
+
+      let primaryAction: StatusPrimaryAction = { kind: 'prepare', label: '重新核对', variant: 'outline' }
+      if (writableCount === 1 && readyItems.length === 0) {
+        primaryAction = { kind: 'execute', label: `写入 ${overwriteItems[0].title}（覆盖）`, variant: 'default' }
+      } else if (writableCount > 0) {
+        primaryAction = { kind: 'execute', label: `确认写入 ${writableCount} 项`, variant: 'default' }
+      }
 
       return {
         state: 'issues_manual',
         tone: 'warning',
         title: `有 ${built.actionRequired.length} 项需要你处理`,
         description,
-        primaryAction: { kind: 'prepare', label: '重新核对', variant: 'outline' },
+        primaryAction,
         hideDetails: false,
         showLastRun: Boolean(latestRun),
         latestRun,
@@ -277,15 +463,18 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
         actionRequired: built.actionRequired,
         autoSkipped: built.autoSkipped,
         normalItems: built.normalItems,
+        readyItems,
+        alreadySameItems,
+        writableCount,
       }
     }
 
-    if (built.normalItems.length > 0 && built.normalItems.every(item => item.alreadySame)) {
+    if (built.normalItems.length > 0 && readyItems.length === 0) {
       return {
         state: 'uptodate',
         tone: 'success',
         title: '文档里已经是最新数据',
-        description: `共核对 ${built.normalItems.length} 项指标，当前无需修改。`,
+        description: `共核对 ${alreadySameItems.length} 项指标，当前无需修改。`,
         primaryAction: null,
         hideDetails: false,
         showLastRun: Boolean(latestRun),
@@ -294,15 +483,18 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
         actionRequired: [],
         autoSkipped: built.autoSkipped,
         normalItems: built.normalItems,
+        readyItems,
+        alreadySameItems,
+        writableCount: 0,
       }
     }
 
     return {
       state: 'clean',
-      tone: 'success',
-      title: `${built.normalItems.length} 项数据已核对，没有冲突`,
-      description: '已核对业务数据与目标单元格，可直接查看待写入明细。',
-      primaryAction: { kind: 'prepare', label: '重新核对', variant: 'outline' },
+      tone: 'info',
+      title: '可以写入',
+      description: `${readyItems.length} 项数据已核对，没有冲突。`,
+      primaryAction: { kind: 'execute', label: `确认写入 ${readyItems.length} 项`, variant: 'default' },
       hideDetails: false,
       showLastRun: Boolean(latestRun),
       latestRun,
@@ -310,6 +502,9 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
       actionRequired: [],
       autoSkipped: built.autoSkipped,
       normalItems: built.normalItems,
+      readyItems,
+      alreadySameItems,
+      writableCount: readyItems.length,
     }
   }
 
@@ -324,9 +519,7 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
       showLastRun: Boolean(latestRun),
       latestRun,
       dbConnectionAlert: null,
-      actionRequired: [],
-      autoSkipped: [],
-      normalItems: [],
+      ...EMPTY_LISTS,
     }
   }
 
@@ -356,13 +549,12 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
         autoRecoverable: !isRebind,
         actionLabel: isRebind ? '重新绑定' : '去设置检查',
       },
-      actionRequired: [],
-      autoSkipped: [],
-      normalItems: [],
+      ...EMPTY_LISTS,
     }
   }
 
-  if (isRunDoneForToday(latestRun, input.documentId, input.businessDate)) {
+  const doneRun = isRunDoneForToday(input.runs, input.documentId, input.documentUrl, input.businessDate)
+  if (doneRun) {
     return {
       state: 'done',
       tone: 'success',
@@ -371,11 +563,9 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
       primaryAction: { kind: 'history', label: '查看记录', variant: 'outline' },
       hideDetails: false,
       showLastRun: true,
-      latestRun,
+      latestRun: doneRun,
       dbConnectionAlert: null,
-      actionRequired: [],
-      autoSkipped: [],
-      normalItems: [],
+      ...EMPTY_LISTS,
     }
   }
 
@@ -389,8 +579,6 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
     showLastRun: Boolean(latestRun),
     latestRun,
     dbConnectionAlert: null,
-    actionRequired: [],
-    autoSkipped: [],
-    normalItems: [],
+    ...EMPTY_LISTS,
   }
 }

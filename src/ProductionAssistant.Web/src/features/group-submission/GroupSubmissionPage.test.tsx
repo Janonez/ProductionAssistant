@@ -306,3 +306,114 @@ it('contains no in-module TencentLoginDialog or removed tencentSheet.session* re
     expect(source, file).not.toMatch(/tencentSheet\.session(Status|Verify|Clear|LoginBegin|LoginStatus|LoginCancel)/)
   }
 })
+
+it('supports manual date selection, invalidates planToken on date switch, and executes authorized conflict run', async () => {
+  const normal = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (operation: string, payload: any) => {
+    if (operation === 'groupSubmission.prepareRun') {
+      return {
+        status: 'needs_attention',
+        planToken: 'plan-c12',
+        expiresAt: '2099-12-31T23:59:59Z',
+        configurationRevision: 0,
+        targetDate: payload.targetDate ?? '2026-11-10',
+        businessDateMode: 'yesterday',
+        conflictPolicy: 'ask',
+        trigger: 'manual',
+        document: {
+          documentId: 'group',
+          documentRevision: 8,
+          documentUrl: job.config.documentUrl,
+          documentName: '现有文档',
+        },
+        blockingError: null,
+        summary: { total: 1, readyToWrite: 0, alreadySame: 0, conflictAsk: 1, conflictSkip: 0, missingData: 0, blocked: 0 },
+        items: [
+          {
+            businessId: 'c1',
+            businessName: '下料量',
+            status: 'conflict',
+            action: 'ask_overwrite',
+            sourceValue: { status: 'ok', rawNumber: 120, text: '120', rowCount: 1, unit: '吨' },
+            target: { sheetId: 's1', sheetName: '11月', row: 1, col: 1, address: 'F9' },
+            existing: { rawValue: '98', displayText: '98', isEmpty: false, hasFormula: false },
+            permission: { status: 'writable' },
+            originalFingerprint: 'fp-1',
+            reason: { code: 'ValueConflict', message: '冲突' },
+          },
+        ],
+      }
+    }
+    if (operation === 'groupSubmission.authorizeConflict') {
+      return {
+        mode: 'plan_updated',
+        planToken: payload.planToken,
+        runId: null,
+        conflictDecisions: { [payload.businessId]: payload.decision },
+        run: null,
+      }
+    }
+    if (operation === 'groupSubmission.executeRun') {
+      const completedRun: GroupSubmissionRunRecord = {
+        runId: 'run-c12',
+        planToken: payload.planToken,
+        configurationRevision: 1,
+        documentId: 'group',
+        documentRevision: 8,
+        documentUrl: job.config.documentUrl,
+        documentName: '现有文档',
+        targetDate: '2026-11-28',
+        businessDateMode: 'yesterday',
+        conflictPolicy: 'ask',
+        trigger: 'manual',
+        status: 'completed',
+        startedAt: '2026-11-11T08:00:00Z',
+        finishedAt: '2026-11-11T08:00:05Z',
+        blockingError: null,
+        summary: { total: 1, attempted: 1, completed: 1, alreadySame: 0, conflictPending: 0, conflictSkipped: 0, missingData: 0, blocked: 0, failed: 0, uncertain: 0 },
+        diagnostics: { closedPreviewWindow: false },
+        items: [{ businessId: 'c1', businessName: '下料量', status: 'completed', conflictDecision: 'overwrite' }],
+      }
+      runs = [completedRun]
+      return completedRun
+    }
+    return normal(operation, payload)
+  })
+
+  await mount()
+  const dateInput = container.querySelector<HTMLInputElement>('input[aria-label="数据日期"]')!
+  expect(dateInput.value).toBe('2026-11-10')
+
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(dateInput, '2026-11-28')
+    dateInput.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(container.textContent).toContain('手动选择')
+  expect(button('恢复默认')).toBeDefined()
+
+  await act(async () => button('获取数据').click())
+  expect(invoke).toHaveBeenCalledWith('groupSubmission.prepareRun', expect.objectContaining({ targetDate: '2026-11-28' }), 60000)
+  expect(container.querySelector('[data-workbench-state="issues_manual"]')).not.toBeNull()
+  expect(button('重新核对')).toBeDefined()
+
+  // Switching date invalidates planToken and returns to unfetched.
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(dateInput, '2026-11-29')
+    dateInput.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(container.querySelector('[data-workbench-state="unfetched"]')).not.toBeNull()
+
+  // Switch back to 2026-11-28, prepare, authorize overwrite, execute -> done.
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(dateInput, '2026-11-28')
+    dateInput.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => button('获取数据').click())
+  await act(async () => button('覆盖').click())
+  expect(invoke).toHaveBeenCalledWith('groupSubmission.authorizeConflict', { planToken: 'plan-c12', businessId: 'c1', decision: 'overwrite' }, 30000)
+  expect(button('写入 下料量（覆盖）')).toBeDefined()
+
+  await act(async () => button('写入 下料量（覆盖）').click())
+  expect(invoke).toHaveBeenCalledWith('groupSubmission.executeRun', { planToken: 'plan-c12', conflictDecisions: { c1: 'overwrite' } }, 120000)
+  expect(container.querySelector('[data-workbench-state="done"]')).not.toBeNull()
+})

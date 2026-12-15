@@ -613,6 +613,84 @@ public sealed class GroupSubmissionPreflightTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(RuntimeEnvironment.DataDirectory, "tencent-sheet-profile")));
     }
 
+    [Fact]
+    public async Task Preflight_checks_value_equivalence_before_lock_and_handles_zero_representations()
+    {
+        var provider = new StubDataProvider(q => q.Aggregation!.FieldId switch
+        {
+            "fldSameLocked" => OkQuery(42.5d),
+            "fldDiffLocked" => OkQuery(50.0d),
+            "fldEmptyLocked" => OkQuery(10.0d),
+            "fldZeroDash" => OkQuery(0d),
+            "fldZeroFixed" => OkQuery(0d),
+            "fldMissingZero" => EmptyQuery(),
+            "fldZeroEmpty" => OkQuery(0d),
+            _ => OkQuery(1d)
+        });
+
+        var service = CreateService(provider, (req, _) =>
+        {
+            return Task.FromResult(WorkerItemsResponse(
+                WorkerOkItem("sameLocked", "D2", "42.5", "42.50", isEmpty: false, permStatus: "protected"),
+                WorkerOkItem("diffLocked", "D3", "12", "12.00", isEmpty: false, permStatus: "protected"),
+                WorkerOkItem("emptyLocked", "D4", "", "", isEmpty: true, permStatus: "protected"),
+                new
+                {
+                    businessId = "noSnap",
+                    businessName = "无快照",
+                    ok = false,
+                    error = new { code = "SnapshotIncomplete", message = "快照未完整加载" }
+                },
+                WorkerOkItem("zeroDash", "D6", "", "-", isEmpty: false, permStatus: "protected"),
+                WorkerOkItem("zeroFixed", "D7", "0", "0.00", isEmpty: false, permStatus: "writable"),
+                WorkerOkItem("missingZero", "D8", "0", "-", isEmpty: false, permStatus: "writable"),
+                WorkerOkItem("zeroEmpty", "D9", "", "", isEmpty: true, permStatus: "writable")));
+        });
+
+        var businesses = new[]
+        {
+            MakeBusiness("sameLocked", "封表一致", "fldSameLocked", position: MakeConfiguredPosition("封表一致", "D2")),
+            MakeBusiness("diffLocked", "封表不一致", "fldDiffLocked", position: MakeConfiguredPosition("封表不一致", "D3")),
+            MakeBusiness("emptyLocked", "封表空白", "fldEmptyLocked", position: MakeConfiguredPosition("封表空白", "D4")),
+            MakeBusiness("noSnap", "无快照", "fldSameLocked", position: MakeConfiguredPosition("无快照", "D5")),
+            MakeBusiness("zeroDash", "会计零", "fldZeroDash", position: MakeConfiguredPosition("会计零", "D6")),
+            MakeBusiness("zeroFixed", "小数零", "fldZeroFixed", position: MakeConfiguredPosition("小数零", "D7")),
+            MakeBusiness("missingZero", "缺数不推零", "fldMissingZero", position: MakeConfiguredPosition("缺数不推零", "D8")),
+            MakeBusiness("zeroEmpty", "空格写零", "fldZeroEmpty", position: MakeConfiguredPosition("空格写零", "D9")),
+        };
+
+        var result = await service.PrepareRunAsync(
+            new GroupSubmissionPrepareRunRequest(TargetDate: "2026-12-06"),
+            MakeConfig(businesses),
+            new GroupSubmissionDocument("doc-1", 1),
+            "https://docs.qq.com/sheet/test",
+            BuildSampleCatalog());
+
+        var byId = result.Items.ToDictionary(i => i.BusinessId, StringComparer.Ordinal);
+
+        // 1. Value-first: locked cell with matching value is already_same, not blocked.
+        Assert.Equal("already_same", byId["sameLocked"].Status);
+        Assert.Equal("skip_same", byId["sameLocked"].Action);
+
+        // 2. Locked cell with different value or empty cell remains blocked.
+        Assert.Equal("blocked", byId["diffLocked"].Status);
+        Assert.Equal("CellProtected", byId["diffLocked"].Reason?.Code);
+        Assert.Equal("12.00", byId["diffLocked"].Existing?.DisplayText);
+        Assert.Equal("blocked", byId["emptyLocked"].Status);
+        Assert.Equal("CellProtected", byId["emptyLocked"].Reason?.Code);
+
+        // 3. Missing snapshot remains blocked.
+        Assert.Equal("blocked", byId["noSnap"].Status);
+        Assert.Equal("SnapshotIncomplete", byId["noSnap"].Reason?.Code);
+
+        // 4. Zero equivalence: "-", "0.00" with source 0 -> already_same; missing source -> missing_data; empty + 0 -> ready_to_write.
+        Assert.Equal("already_same", byId["zeroDash"].Status);
+        Assert.Equal("already_same", byId["zeroFixed"].Status);
+        Assert.Equal("missing_data", byId["missingZero"].Status);
+        Assert.Equal("ready_to_write", byId["zeroEmpty"].Status);
+        Assert.Equal("0", byId["zeroEmpty"].SourceValue?.Text);
+    }
+
     private sealed class NullBridgeHost : IBridgeHost
     {
         public string? AppVersion => "1.8.1-test";

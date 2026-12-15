@@ -2,9 +2,15 @@ namespace ProductionAssistant;
 
 internal sealed class OperationRegistry
 {
+    internal const string BusyMessage = "该操作正在进行中，请等待完成。";
+
     private readonly object _gate = new();
     private readonly Dictionary<string, Lease> _requests = new(StringComparer.Ordinal);
     private readonly List<Lease> _order = [];
+
+    internal static bool IsBusyException(Exception exception) =>
+        exception is InvalidOperationException &&
+        string.Equals(exception.Message, BusyMessage, StringComparison.Ordinal);
 
     internal Lease Begin(string id, string operation, bool exclusive)
     {
@@ -13,7 +19,7 @@ internal sealed class OperationRegistry
             if (_requests.ContainsKey(id))
                 throw new InvalidOperationException("请求标识重复。");
             if (exclusive && _requests.Values.Any(request => request.Operation == operation))
-                throw new InvalidOperationException("该操作正在进行中，请等待完成。");
+                throw new InvalidOperationException(BusyMessage);
 
             var lease = new Lease(this, id, operation);
             _requests.Add(id, lease);

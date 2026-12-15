@@ -106,17 +106,30 @@ export type SubmissionWorkbenchProps = {
   documentName?: string
   documentUrl?: string
   businessDate?: string
+  defaultBusinessDate?: string
+  isManualDate?: boolean
   configurationRevision?: number
   readiness?: SubmissionReadiness
   plan?: GroupSubmissionPrepareRunResult | null
+  activeRun?: GroupSubmissionRunRecord | null
   runs?: readonly GroupSubmissionRunRecord[]
   preparing?: boolean
+  writing?: boolean
   openingDocument?: boolean
   loading?: boolean
+  busyError?: { code: string; message?: string } | null
+  writeFailureMessage?: string | null
+  conflictDecisions?: Record<string, 'skip' | 'overwrite'>
+  authorizingConflictId?: string | null
   error?: ReactNode
   tencentConnectionStatus?: string
   teableConnectionStatus?: string
   onPrepareRun?: () => void
+  onExecuteRun?: () => void
+  onRetryUnwritten?: (businessIds: string[]) => void
+  onDateChange?: (nextDate: string) => void
+  onResetDate?: () => void
+  onConflictDecisionChange?: (businessId: string, decision: 'skip' | 'overwrite') => void
   onOpenDocument?: () => void
   onOpenHistory?: () => void
   onConfigure?: () => void
@@ -129,17 +142,30 @@ export function SubmissionWorkbench({
   documentName,
   documentUrl,
   businessDate,
+  defaultBusinessDate,
+  isManualDate = false,
   configurationRevision,
   readiness,
   plan = null,
+  activeRun = null,
   runs = [],
   preparing = false,
+  writing = false,
   openingDocument = false,
   loading = false,
+  busyError = null,
+  writeFailureMessage = null,
+  conflictDecisions = {},
+  authorizingConflictId = null,
   error,
   tencentConnectionStatus,
   teableConnectionStatus,
   onPrepareRun,
+  onExecuteRun,
+  onRetryUnwritten,
+  onDateChange,
+  onResetDate,
+  onConflictDecisionChange,
   onOpenDocument,
   onOpenHistory,
   onConfigure,
@@ -150,9 +176,15 @@ export function SubmissionWorkbench({
 
   const model = deriveWorkbenchModel({
     preparing,
+    writing,
     plan,
+    activeRun,
+    busyError,
+    writeFailureMessage,
+    conflictDecisions,
     runs,
     documentId,
+    documentUrl,
     businessDate,
     configurationRevision,
     readiness,
@@ -162,12 +194,21 @@ export function SubmissionWorkbench({
 
   const resolvedDocName = plan?.document?.documentName?.trim() || documentName?.trim() || (documentUrl ? '腾讯文档' : '未配置目标文档')
   const resolvedDate = plan?.targetDate?.trim() || businessDate?.trim() || '未记录日期'
+  const inputDateValue = /^\d{4}-\d{2}-\d{2}$/.test(resolvedDate) ? resolvedDate : ''
+  const showManualBadge = isManualDate || (Boolean(defaultBusinessDate) && Boolean(inputDateValue) && inputDateValue !== defaultBusinessDate)
   const hasDocumentUrl = Boolean(plan?.document?.documentUrl?.trim() || documentUrl?.trim())
+  const isActionLocked = preparing || writing || model.state === 'busy'
 
   const handlePrimaryAction = (action: StatusPrimaryAction) => {
     switch (action.kind) {
       case 'prepare':
         onPrepareRun?.()
+        break
+      case 'execute':
+        onExecuteRun?.()
+        break
+      case 'retry-unwritten':
+        onRetryUnwritten?.(action.businessIds)
         break
       case 'history':
         onOpenHistory?.()
@@ -237,6 +278,46 @@ export function SubmissionWorkbench({
             <ExternalLink className="size-3.5" aria-hidden="true" />
           </Button>
         )
+      case 'conflict-decision': {
+        const decision = conflictDecisions[action.businessId] ?? 'skip'
+        const isAuthorizing = authorizingConflictId === action.businessId
+        return (
+          <div
+            role="group"
+            aria-label={`${item.title}冲突处理`}
+            className="inline-flex shrink-0 items-center rounded-md border border-border bg-muted p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={decision === 'skip'}
+              disabled={isActionLocked || isAuthorizing}
+              onClick={() => onConflictDecisionChange?.(action.businessId, 'skip')}
+              className={cn(
+                'rounded-sm px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+                decision === 'skip'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              跳过
+            </button>
+            <button
+              type="button"
+              aria-pressed={decision === 'overwrite'}
+              disabled={isActionLocked || isAuthorizing}
+              onClick={() => onConflictDecisionChange?.(action.businessId, 'overwrite')}
+              className={cn(
+                'rounded-sm px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+                decision === 'overwrite'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              覆盖
+            </button>
+          </div>
+        )
+      }
       case 'readonly-tag':
         return (
           <Badge variant="warning" className="shrink-0">
@@ -265,7 +346,10 @@ export function SubmissionWorkbench({
       >
         <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
           <div className="flex min-w-0 flex-1 items-center gap-3.5">
-            <StatusGlyph tone={model.tone} spinning={model.state === 'running'} />
+            <StatusGlyph
+              tone={model.tone}
+              spinning={model.state === 'running' || model.state === 'writing' || model.state === 'busy'}
+            />
             <div className="min-w-0 flex-1 space-y-0.5">
               <h2 className="m-0 text-base font-semibold leading-snug text-foreground">
                 {loading && !plan ? '正在读取配置…' : model.title}
@@ -282,7 +366,7 @@ export function SubmissionWorkbench({
               variant={model.primaryAction.variant}
               size="sm"
               className="shrink-0 gap-1.5"
-              disabled={preparing}
+              disabled={isActionLocked}
               onClick={() => handlePrimaryAction(model.primaryAction!)}
             >
               {model.primaryAction.label}
@@ -304,9 +388,45 @@ export function SubmissionWorkbench({
             <span aria-hidden="true">·</span>
             <span className="truncate font-medium text-foreground">{resolvedDocName}</span>
             <span aria-hidden="true">·</span>
-            <span className="shrink-0 tabular-nums" aria-label="数据日期">
-              {resolvedDate}
-            </span>
+            {onDateChange ? (
+              <div className="inline-flex shrink-0 items-center gap-1.5">
+                <input
+                  type="date"
+                  aria-label="数据日期"
+                  value={inputDateValue}
+                  disabled={isActionLocked || loading}
+                  onChange={event => {
+                    const next = event.target.value
+                    if (next) onDateChange(next)
+                  }}
+                  className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                />
+                <span className="sr-only">{resolvedDate}</span>
+                {showManualBadge && (
+                  <>
+                    <Badge variant="secondary" className="shrink-0">
+                      手动选择
+                    </Badge>
+                    {onResetDate && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 shrink-0 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                        disabled={isActionLocked || loading}
+                        onClick={() => onResetDate()}
+                      >
+                        恢复默认
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : (
+              <span className="shrink-0 tabular-nums" aria-label="数据日期">
+                {resolvedDate}
+              </span>
+            )}
           </div>
           <Button
             type="button"
@@ -427,21 +547,28 @@ export function SubmissionWorkbench({
               aria-hidden="true"
             />
             <span className="tabular-nums">
-              {model.state === 'uptodate'
-                ? `另有 ${model.normalItems.length} 项无需处理`
-                : `待写入 ${model.normalItems.length} 项`}
+              {model.readyItems.length > 0 && model.alreadySameItems.length > 0
+                ? `待写入 ${model.readyItems.length} 项，另有 ${model.alreadySameItems.length} 项已一致无需写入`
+                : model.readyItems.length > 0
+                  ? `待写入 ${model.readyItems.length} 项`
+                  : `已有 ${model.alreadySameItems.length} 项一致，无需写入`}
             </span>
           </button>
 
           {normalExpanded && (
             <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
-              {model.normalItems.map((item, index) => (
+              {[...model.readyItems, ...model.alreadySameItems].map((item, index) => (
                 <div key={item.key}>
                   {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                    <span className="pa-settings-row-title min-w-0 truncate text-foreground">
-                      {item.title}
-                    </span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="pa-settings-row-title truncate text-foreground">
+                        {item.title}
+                      </span>
+                      <Badge variant={item.alreadySame ? 'outline' : 'secondary'} className="shrink-0">
+                        {item.alreadySame ? '已一致' : '待写入'}
+                      </Badge>
+                    </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <span className="pa-settings-row-title text-right text-foreground tabular-nums">
                         {item.valueText} {item.unit}

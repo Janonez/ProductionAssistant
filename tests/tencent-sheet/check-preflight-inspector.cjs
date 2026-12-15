@@ -218,6 +218,7 @@ async function runUnitChecks() {
     '1,1': { raw: '=SUM(A1:A1)', formatted: '0', isFormula: true },
     '1,2': { raw: '', formatted: '' },
     '1,3': { raw: undefined, formula: '=A2*2', formulaResult: 0 },
+    '1,4': { raw: { value: 0 }, formatted: '-' },
   };
   const sheet = {
     getSheetId: () => 's1',
@@ -225,7 +226,7 @@ async function runUnitChecks() {
     getIsInitialized: () => true,
     getRowCount: () => 10,
     getColCount: () => 10,
-    cellDataGrid: { getLastRow: () => 2, getLastCol: () => 4 },
+    cellDataGrid: { getLastRow: () => 2, getLastCol: () => 5 },
     mergeManager: { mergeList: [] },
     getCellDataAtPosition: (r, c) => makeCell(cells[`${r},${c}`]),
   };
@@ -255,6 +256,15 @@ async function runUnitChecks() {
     merge: null,
     originRow: 1,
     originCol: 0,
+  });
+  assert.deepEqual(effectiveCellDetails(res.snapshot, 1, 4), {
+    rawValue: '0',
+    displayText: '-',
+    isEmpty: false,
+    hasFormula: false,
+    merge: null,
+    originRow: 1,
+    originCol: 4,
   });
   assert.deepEqual(effectiveCellDetails(res.snapshot, 1, 1), {
     rawValue: '=SUM(A1:A1)',

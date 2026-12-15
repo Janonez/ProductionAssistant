@@ -461,6 +461,42 @@ public sealed class GroupSubmissionExecutionTests : IDisposable
         Assert.Equal("FingerprintMismatch", fpResult.Run.Items.Single(i => i.BusinessId == "c2").ErrorCode);
     }
 
+    [Fact]
+    public async Task OperationDispatcher_enforces_exclusive_lock_with_OperationBusy_errorCode_for_group_submission_writes()
+    {
+        var registryField = typeof(OperationDispatcher).GetField("_registry", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var host = new CapturingBridgeHost();
+        var dispatcher = new OperationDispatcher(host);
+        var registry = (OperationRegistry)registryField.GetValue(dispatcher)!;
+
+        foreach (var op in new[] { "groupSubmission.executeRun", "groupSubmission.authorizeConflict" })
+        {
+            using var activeLease = registry.Begin("in-flight-1", op, exclusive: true);
+            var req = JsonSerializer.SerializeToElement(new
+            {
+                id = $"req-{op}",
+                operation = op,
+                payload = new { planToken = "t-1" }
+            }, JsonOptions);
+
+            await dispatcher.HandleAsync(req);
+
+            var lastMsg = host.Messages.Last();
+            using var doc = JsonDocument.Parse(lastMsg);
+            Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal("OperationBusy", doc.RootElement.GetProperty("errorCode").GetString());
+        }
+    }
+
+    private sealed class CapturingBridgeHost : IBridgeHost
+    {
+        public List<string> Messages { get; } = [];
+        public string? AppVersion => "1.8.1-test";
+        public void Post(string json) => Messages.Add(json);
+        public nint GetWindowHandle() => 0;
+        public void Mark(string stage) { }
+    }
+
     private sealed class NullBridgeHost : IBridgeHost
     {
         public string? AppVersion => "1.8.1-test";
