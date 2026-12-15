@@ -84,7 +84,7 @@ async function main(){
       else await page.setViewportSize({width,height:width===960?600:860});
       await page.emulateMedia({colorScheme:theme});
       await page.goto(baseUrl+'?route=daily-report&taskType=tencent_sheet_fill&fixture='+state);
-      await page.getByRole('tab',{name:'设置',exact:true}).click();
+      await page.getByRole('tab',{name:'配置',exact:true}).click();
       const item=page.locator('#submission-settings-web [data-slot=item]');
       if(state==='checking')await item.getByRole('button',{name:'连接',exact:true}).click();
       if(state==='restored'){

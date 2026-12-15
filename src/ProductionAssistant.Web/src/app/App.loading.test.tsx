@@ -20,7 +20,27 @@ it.each([
   invoke.mockImplementation(async (operation: string) => {
     if (operation === 'automation.list') return { tasks: [{ id: job.id, name: '文档', taskType: 'tencent_sheet_fill' }] }
     if (operation === 'tencentSheet.get') return job
-    if (operation === 'tencentSheet.runs') return { runs: [{ id: 'run', time: '2026-11-18 09:00', businessDate: '2026-11-17', status: '待确认' }] }
+    if (operation === 'groupSubmission.getRuns') return {
+      runs: [{
+        runId: 'run',
+        planToken: 'plan',
+        configurationRevision: 1,
+        documentId: job.id,
+        documentRevision: 1,
+        targetDate: '2026-11-17',
+        businessDateMode: 'yesterday',
+        conflictPolicy: 'ask',
+        trigger: 'manual',
+        status: 'uncertain',
+        startedAt: '2026-11-18T09:00:00+08:00',
+        finishedAt: '2026-11-18T09:00:05+08:00',
+        blockingError: null,
+        summary: { total: 0, attempted: 0, completed: 0, alreadySame: 0, conflictPending: 0, conflictSkipped: 0, missingData: 0, blocked: 0, failed: 0, uncertain: 1 },
+        diagnostics: { closedPreviewWindow: false },
+        items: [],
+      }],
+    }
+    if (operation === 'tencentSheet.runs') return { runs: [] }
     if (operation === 'tencentSheet.getConnectionSummary') return new Promise(resolve => { finishSummary = resolve })
     if (operation === 'production.getBindings') return { selected: {}, sources: [], cutting: {}, towerDaily: {}, towerMonthly: {}, towerYearly: {} }
     if (operation === 'settings.open') return { notion: { configured: false, sources: [] }, notification: { rules: [] }, version: 'test' }
@@ -35,7 +55,7 @@ it.each([
   const navigate = (query: string) => act(async () => { history.pushState({}, '', query); window.dispatchEvent(new PopStateEvent('popstate')) })
   try {
     await act(async () => root.render(<App />))
-    await clickTab('设置')
+    await clickTab('配置')
     const settings = container.querySelector('[aria-label="集团填报设置"]')!
     expect(settings).not.toBeNull()
     const connection = settings.querySelector('[aria-label="文档连接"]')!
@@ -52,8 +72,8 @@ it.each([
     if (state === 'NotConnected') expect([...connection.querySelectorAll('button')].some(button => button.textContent === '连接')).toBe(true)
     await clickTab('记录')
     const table = container.querySelector('[aria-label="集团填报历史"]')!
-    expect(table.textContent).toContain('待确认')
-    await clickTab('设置'); await clickTab('记录'); await clickTab('设置')
+    expect(table.textContent).toContain('结果待确认')
+    await clickTab('配置'); await clickTab('记录'); await clickTab('配置')
     expect(container.querySelector('[aria-label="集团填报历史"]')).toBe(table)
     expect(container.querySelector('[aria-label="文档连接"]')).toBe(connection)
     await navigate('?route=production-message')
@@ -63,7 +83,7 @@ it.each([
     expect(container.querySelector('[aria-label="文档连接"]')).toBe(connection)
     expect(container.querySelectorAll('.skeleton-block, [data-slot=skeleton]')).toHaveLength(0)
     expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session') || /^settings\.tencentSession(Verify|Clear|Login)/.test(operation))).toBe(false)
-    for (const operation of ['automation.list', 'tencentSheet.get', 'tencentSheet.runs', 'tencentSheet.getConnectionSummary', 'settings.open'])
+    for (const operation of ['automation.list', 'tencentSheet.get', 'groupSubmission.getRuns', 'tencentSheet.getConnectionSummary', 'settings.open'])
       expect(calls(operation), operation).toBe(1)
   } finally { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
 })

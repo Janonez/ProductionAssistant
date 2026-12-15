@@ -8,6 +8,7 @@ const alertVariants = cva('relative w-full rounded-lg border px-4 py-3 text-sm g
   variants: { variant: {
     default: 'bg-card text-card-foreground',
     destructive: 'text-destructive bg-card [&>svg]:text-current *:data-[slot=alert-description]:text-destructive/90',
+    warning: 'border-warning/30 bg-warning/10 text-warn-text [&>svg]:text-current *:data-[slot=alert-description]:text-warn-text/90',
   } }, defaultVariants: { variant: 'default' },
 })
 function Alert({ className, variant, ...props }: React.ComponentProps<'div'> & VariantProps<typeof alertVariants>) {

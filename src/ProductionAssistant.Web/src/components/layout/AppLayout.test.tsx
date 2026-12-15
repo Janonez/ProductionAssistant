@@ -135,7 +135,7 @@ describe('transplanted shadcn application shell', () => {
       if (module.taskType === 'tencent_sheet_fill') {
         const workbench = container.querySelector('[aria-label="集团填报工作台"]')!
         expect(workbench).not.toBeNull()
-        expect([...workbench.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(['概览', '记录', '设置'])
+        expect([...workbench.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(['概览', '记录', '配置'])
         expect(container.querySelector('[data-page-route] [data-business-page]')).toBeNull()
       } else {
         const business = container.querySelector('[data-page-route] [data-business-page]')!

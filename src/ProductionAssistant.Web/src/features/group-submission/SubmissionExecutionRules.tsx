@@ -2,11 +2,10 @@ import { useEffect, useId, useState } from 'react'
 import { useLocalData } from '../../app/LocalData'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
-import { Card } from '../../components/ui/card'
 import { Collapsible, CollapsibleContent } from '../../components/ui/collapsible'
 import { Field, FieldError, FieldLabel } from '../../components/ui/field'
 import { Input } from '../../components/ui/input'
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemSeparator } from '../../components/ui/item'
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup } from '../../components/ui/item'
 import { RadioGroup, RadioGroupItem } from '../../components/ui/radio-group'
 import { Switch } from '../../components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group'
@@ -136,14 +135,14 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
   const nextRun = configuration.nextRunAt ? nextRunFormat.format(new Date(configuration.nextRunAt)) : '—'
   const status = failure ? '保存失败' : retryManually ? '有未保存的修改' : draft && hasErrors ? '待修正' : draft || saving ? '保存中…' : '已保存'
   const timeError = errors['rules.time'], weekdaysError = errors['rules.weekdays'], untilError = errors['rules.retryUntil'], intervalError = errors['rules.retryMinutes']
-  return <section aria-labelledby="execution-rules-title" className="min-w-0 space-y-3">
-    <div className="flex items-center justify-between gap-3"><h2 id="execution-rules-title" className="text-base font-semibold">执行规则</h2>
-      <span role="status" className={failure ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>{status}</span></div>
+  return <section aria-labelledby="execution-rules-title" className="min-w-0 space-y-2">
+    <div className="flex items-baseline justify-between gap-3"><h2 id="execution-rules-title" className="pa-settings-group-title mb-0 text-foreground">执行规则</h2>
+      <span role="status" className={failure ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{status}</span></div>
     {failure && <Alert variant="destructive"><AlertDescription>{failure.error ?? '执行规则保存失败，请重试。'}
       {failure.conflict ? <Button variant="outline" size="sm" onClick={() => void refreshAfterConflict()}>刷新配置</Button> : !failure.fieldErrors && <Button variant="outline" size="sm" onClick={() => setFailure(undefined)}>重试保存</Button>}
     </AlertDescription></Alert>}
     {retryManually && <Alert><AlertDescription>已刷新配置。请核对当前修改后再重试保存。<Button variant="outline" size="sm" disabled={hasErrors} onClick={() => setRetryManually(false)}>重试保存</Button></AlertDescription></Alert>}
-    <Card className="gap-0 overflow-hidden py-0 shadow-none">
+    <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
       <Collapsible open={expanded}>
         <ItemGroup><Item size="sm" role="listitem" className={rowClass}>
           <ItemContent className="min-w-0"><FieldLabel htmlFor="submission-auto">自动填报</FieldLabel>
@@ -153,7 +152,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
           <FieldError className="basis-full">{errors['rules.automatic']}</FieldError>
         </Item></ItemGroup>
         <CollapsibleContent id={contentId} className="overflow-hidden data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up motion-reduce:animate-none">
-          <ItemSeparator />
+          <div aria-hidden="true" className="mx-4 h-px bg-border" />
           {(loginRequired || !configuration.hasBusiness) && <div className="space-y-2 px-4 pt-3">
             {loginRequired && <SettingsDeepLinkHint item="tencent" message="腾讯文档登录已过期或尚未登录，请先在设置中重新登录。" />}
             {!configuration.hasBusiness && <Alert><AlertDescription>没有可填报的业务，自动填报不会填任何内容</AlertDescription></Alert>}
@@ -172,7 +171,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                 <FieldError id="submission-date-mode-error">{errors['rules.businessDateMode']}</FieldError>
               </Field>
             </Item>
-            <ItemSeparator />
+            <div aria-hidden="true" className="mx-4 h-px bg-border" />
             <Item size="sm" role="listitem" className={rowClass}>
               <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!timeError}>
                 <FieldLabel htmlFor="submission-time">执行时间</FieldLabel>
@@ -180,13 +179,13 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                 <FieldError id="submission-time-error" className="basis-full">{timeError}</FieldError>
               </Field>
             </Item>
-            <ItemSeparator />
+            <div aria-hidden="true" className="mx-4 h-px bg-border" />
             <Item size="sm" role="listitem" className={rowClass}>
               <ItemContent className="min-w-0"><span id="submission-weekdays-label" className="font-medium">执行日</span></ItemContent>
               <ItemActions className="ml-auto min-w-0"><ToggleGroup type="multiple" variant="outline" size="sm" aria-labelledby="submission-weekdays-label" aria-invalid={!!weekdaysError} aria-describedby={weekdaysError ? 'submission-weekdays-error' : undefined} value={rules.weekdays.map(String)} onValueChange={values => change({ weekdays: values.map(Number) })}>{weekdays.map(day => <ToggleGroupItem key={day.value} value={String(day.value)} aria-label={'星期' + day.label} className="px-2.5">{day.label}</ToggleGroupItem>)}</ToggleGroup></ItemActions>
               <FieldError id="submission-weekdays-error" className="basis-full">{weekdaysError}</FieldError>
             </Item>
-            <ItemSeparator />
+            <div aria-hidden="true" className="mx-4 h-px bg-border" />
             <Item size="sm" role="listitem" className={rowClass + ' items-start'}>
               <ItemContent className="min-w-0"><span id="submission-missing-data-label" className="font-medium">{rules.businessDateMode === 'today' ? '当日数据没录完时' : '昨日数据没录完时'}</span></ItemContent>
               <Field className="min-w-0 flex-1 basis-72 gap-3">
@@ -210,7 +209,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                 <FieldError id="submission-retry-error">{untilError}</FieldError>
               </Field>
             </Item>
-            <ItemSeparator />
+            <div aria-hidden="true" className="mx-4 h-px bg-border" />
             <Item size="sm" role="listitem" className={rowClass + ' items-start'}>
               <ItemContent className="min-w-0">
                 <span id="submission-conflict-policy-label" className="font-medium">目标格已有不同内容时</span>
@@ -227,6 +226,6 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
           </ItemGroup>
         </CollapsibleContent>
       </Collapsible>
-    </Card>
+    </div>
   </section>
 }

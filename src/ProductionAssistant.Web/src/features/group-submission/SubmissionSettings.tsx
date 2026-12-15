@@ -26,7 +26,7 @@ export function SubmissionSettings({ configurationLoading, configurationError, o
   const [canPick, setCanPick] = useState(false)
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('unconfigured')
   const connected = connectionStatus === 'connected'
-  return <div className="min-w-0 space-y-6" aria-label="集团填报设置">
+  return <div className="min-w-0 space-y-5" aria-label="集团填报设置">
     {configurationLoading || configurationError
       ? <SubmissionSettingsLoading error={configurationError} />
       : <SubmissionConnection key={props.job?.id} {...props} onReady={setCanPick} onStatusChange={setConnectionStatus} />}

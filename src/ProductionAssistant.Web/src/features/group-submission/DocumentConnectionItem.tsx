@@ -48,17 +48,17 @@ export type DocumentSessionEvidence = Omit<TencentSessionStatus, 'editPermission
 export type ConnectionStatus = 'unconfigured' | 'loadingSummary' | 'summaryUnavailable' | 'notConnected' | 'checking' | 'connected' | 'notLoggedIn' | 'invalidLink' | 'readOnly' | 'accessDenied'
 export type DocumentConnectionState = { state: ConnectionStatus; documentName?: string; checkedAt?: string; reason?: string }
 export type ConnectionAction = 'connect' | 'readSummary' | 'check' | 'open' | 'replace'
-const states: Record<ConnectionStatus, { label?: string; action?: ConnectionAction; button?: string; className?: string }> = {
+const states: Record<ConnectionStatus, { label?: string; action?: ConnectionAction; button?: string; variant?: 'outline' | 'success' | 'warning' | 'destructive'; className?: string }> = {
   unconfigured: { action: 'connect', button: '连接' },
-  loadingSummary: { label: '读取连接状态…', className: 'text-muted-foreground' },
-  summaryUnavailable: { label: '连接状态读取失败', action: 'readSummary', button: '重新读取', className: 'text-muted-foreground' },
-  notConnected: { label: '未连接', action: 'check', button: '连接' },
-  checking: { label: '检测中…' },
-  connected: { label: '已连接', action: 'open', button: '打开文档', className: 'border-emerald-600/30 text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-400' },
-  notLoggedIn: { label: '需要重新登录', className: 'border-destructive/40 text-destructive' },
-  invalidLink: { label: '不是表格链接', action: 'replace', button: '更换文档', className: 'border-destructive/40 text-destructive' },
-  readOnly: { label: '只读', action: 'open', button: '打开文档', className: 'border-destructive/40 text-destructive' },
-  accessDenied: { label: '无编辑权限', action: 'check', button: '重新检测', className: 'border-destructive/40 text-destructive' },
+  loadingSummary: { label: '读取连接状态…', variant: 'outline', className: 'text-muted-foreground' },
+  summaryUnavailable: { label: '连接状态读取失败', action: 'readSummary', button: '重新读取', variant: 'outline', className: 'text-muted-foreground' },
+  notConnected: { label: '未连接', action: 'check', button: '连接', variant: 'outline' },
+  checking: { label: '检测中…', variant: 'outline' },
+  connected: { label: '已连接', action: 'open', button: '打开文档', variant: 'success' },
+  notLoggedIn: { label: '需要重新登录', variant: 'warning' },
+  invalidLink: { label: '不是表格链接', action: 'replace', button: '更换文档', variant: 'destructive' },
+  readOnly: { label: '只读', action: 'open', button: '打开文档', variant: 'destructive' },
+  accessDenied: { label: '无编辑权限', action: 'check', button: '重新检测', variant: 'destructive' },
 }
 
 export function documentLink(value: string) {
@@ -86,13 +86,13 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
   const view = states[connection.state]
   const age = connection.state === 'connected' ? confirmationAge(connection.checkedAt) : undefined
   const statusBadge = view.label && (
-    <Badge variant="outline" className={'shrink-0 gap-1 ' + (age?.stale ? 'text-muted-foreground' : view.className ?? '')} role="status" aria-live="polite" tabIndex={age ? 0 : undefined}>
+    <Badge variant={age?.stale ? 'outline' : (view.variant ?? 'outline')} className={'shrink-0 gap-1 ' + (age?.stale ? 'text-muted-foreground' : view.className ?? '')} role="status" aria-live="polite" tabIndex={age ? 0 : undefined}>
       {(checking || connection.state === 'checking') && <Spinner aria-label="正在检测文档连接" />}
       {view.label}{age && <span> · {age.label}</span>}
     </Badge>
   )
   const name = connection.documentName?.trim() || '腾讯文档'
-  return <Item variant="outline" size="sm" className="h-14 min-w-0 flex-nowrap gap-3 py-0 has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-[3px] has-[input:focus-visible]:ring-ring/50" data-connection-state={connection.state} aria-label="文档连接" aria-busy={busy || connection.state === 'loadingSummary'}>
+  return <Item variant="outline" size="sm" className="h-14 min-w-0 flex-nowrap gap-3 rounded-lg border-border bg-surface-group py-0 has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-[3px] has-[input:focus-visible]:ring-ring/50" data-connection-state={connection.state} aria-label="文档连接" aria-busy={busy || connection.state === 'loadingSummary'}>
     <ItemMedia><FileText className="size-5 text-muted-foreground" aria-hidden="true" /></ItemMedia>
     <ItemContent className="min-w-0 flex-row items-center gap-2">
       {editing ? <Input id="submission-document-url" aria-label="文档链接" type="text" inputMode="url" autoComplete="off" autoFocus={!!url} value={draft} placeholder="粘贴腾讯文档链接" disabled={busy || locked} onChange={event => onDraft(event.target.value)} className="h-9 min-w-0 rounded-none border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent" />

@@ -117,7 +117,7 @@ afterEach(async () => {
 })
 
 it('shows the primary header button and a compact clickable empty state', async () => {
-  expect(button('添加业务', container).classList.contains('bg-primary')).toBe(true)
+  expect(button('添加业务', container).disabled).toBe(false)
   expect(container.querySelectorAll('[data-slot=card]')).toHaveLength(0)
   const empty = container.querySelector<HTMLButtonElement>('button.border-dashed')!
   expect(empty.textContent).toContain('尚无业务')
@@ -175,7 +175,7 @@ it('supports batch-selecting data sources, marks added items, validates names, a
   })
   expect(dialog()).toBeNull()
   expect(listItems()).toHaveLength(3)
-  expect(container.textContent).toContain('1/3 已定位')
+  expect(container.textContent).toContain('1 / 3 已定位')
 })
 
 it('supports batch add and immediately records positions with polling, skip, single re-record, preview and confirm save', async () => {
@@ -430,7 +430,7 @@ it('supports batch add and immediately records positions with polling, skip, sin
     ],
   })
   expect(dialog()).toBeNull()
-  expect(container.textContent).toContain('2/2 已定位')
+  expect(container.textContent).toContain('2 / 2 已定位')
   // Confirm save writes position.verification directly and shows unified 2-line layout with NO second shell
   expect(clearSpy).toHaveBeenCalled()
   expect(button('收起核对', container)).toBeUndefined()
@@ -458,7 +458,7 @@ it('shows unified 2-line states and persists position.verification when clicking
     { id: 'inv-1', name: '失效业务', dataSource: options[2], position: { status: 'invalid' } },
   ])
 
-  expect(container.textContent).toContain('2/4 已定位')
+  expect(container.textContent).toContain('2 / 4 已定位')
   expect(button('录制填写位置', container)).not.toBeUndefined()
   expect(button('收起核对', container)).toBeUndefined()
   expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)

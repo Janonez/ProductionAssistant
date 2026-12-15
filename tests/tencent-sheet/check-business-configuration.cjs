@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 // Real React dist with the existing localhost Bridge fixture. Position recording uses the Bridge fixture.
 module.exports = async function checkBusinessConfiguration(page) {
   const workbench = page.getByRole('region', { name: '集团填报工作台', exact: true });
-  await workbench.getByRole('tab', { name: '设置', exact: true }).click();
+  await workbench.getByRole('tab', { name: '配置', exact: true }).click();
   const settings = page.locator('[aria-label="集团填报设置"]');
-  const business = settings.getByRole('region', { name: '业务配置', exact: true, includeHidden: true });
+  const business = settings.locator('[aria-labelledby="business-configuration-title"]');
   const rows = business.locator('[aria-label="业务列表"] > [data-slot=item]');
   const addDialog = page.getByRole('dialog', { name: '添加业务', exact: true });
   const editDialog = page.getByRole('dialog', { name: '编辑业务', exact: true });
@@ -15,7 +15,7 @@ module.exports = async function checkBusinessConfiguration(page) {
 
   await settings.getByRole('heading', { name: '执行规则', exact: true }).waitFor();
   assert.equal(await settings.locator('nav').count(), 0);
-  assert.deepEqual(await settings.locator('h2').allTextContents(), ['网页配置', '业务配置', '执行规则']);
+  assert.deepEqual(await settings.locator('h2').allTextContents(), ['目标文档', '业务', '执行规则']);
   assert.equal(await settings.locator('[data-slot=separator]').count(), 0);
 
   const addButton = business.getByRole('button', { name: '添加业务', exact: true });
@@ -68,7 +68,7 @@ module.exports = async function checkBusinessConfiguration(page) {
   await previewConfirmDialog.waitFor({ state: 'hidden' });
 
   assert.equal(await rows.count(), 2);
-  await business.getByText('2/2 已定位', { exact: true }).waitFor();
+  await business.getByText('· 2 / 2 已定位', { exact: true }).waitFor();
   // Confirm save writes position.verification directly and renders the unified 2-line row with no second shell
   assert.equal(await business.getByRole('button', { name: '收起核对', exact: true }).count(), 0);
   assert.equal(await business.locator('[data-slot=preview-permission-summary]').count(), 0);

@@ -48,7 +48,7 @@ afterEach(async () => {
 
 it('keeps the top row visible and uses one Collapsible for edits', async () => {
   await mount()
-  expect(container.querySelectorAll('[data-slot=card]')).toHaveLength(1)
+  expect(container.querySelectorAll('[data-slot=collapsible]')).toHaveLength(1)
   expect(container.querySelector('[data-slot=collapsible-trigger], button button')).toBeNull()
   expect(get('[data-slot=collapsible]').getAttribute('data-state')).toBe('closed')
   expect(container.textContent).toContain('下次执行：— · 上次：尚未执行')

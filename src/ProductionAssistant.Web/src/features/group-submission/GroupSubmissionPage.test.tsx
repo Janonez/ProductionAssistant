@@ -5,11 +5,11 @@ import { toast } from 'sonner'
 import { GroupSubmissionPage } from './GroupSubmissionPage'
 import { configurationFixture } from './submission-configuration.test-fixture'
 import { settleModuleImports } from '../../test-utils/settle-module-imports'
-import type { SubmissionJob, SubmissionRun } from './types'
+import type { GroupSubmissionRunRecord, SubmissionJob } from './types'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('../../bridge/index', () => ({ invoke }))
-let container: HTMLDivElement, root: Root, job: SubmissionJob, tasks: { id: string; name: string; taskType: string }[], runs: SubmissionRun[]
+let container: HTMLDivElement, root: Root, job: SubmissionJob, tasks: { id: string; name: string; taskType: string }[], runs: GroupSubmissionRunRecord[]
 const closed = { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '当前没有浏览器会话。' }
 const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(element => element.textContent?.trim() === label)!
 const tab = async (label: string) => {
@@ -51,8 +51,8 @@ beforeEach(() => {
       return structuredClone(job)
     }
     if (operation === 'tencentSheet.getConnectionSummary') return { state: 'NotConnected', configRevision: job.configRevision }
-    if (operation === 'groupSubmission.getRuns') return { runs: [] }
-    if (operation === 'tencentSheet.runs') return { runs }
+    if (operation === 'groupSubmission.getRuns') return { runs }
+    if (operation === 'tencentSheet.runs') return { runs: [] }
     if (operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession')) return closed
     throw new Error(`Unexpected operation: ${operation}`)
   })
@@ -67,7 +67,8 @@ afterEach(async () => {
 
 it('opens the business workbench with four empty metrics, backend date, and no runnable write actions', async () => {
   await mount()
-  expect([...container.querySelectorAll('[role=tab]')].map(element => element.textContent)).toEqual(['概览', '记录', '设置'])
+  expect([...container.querySelectorAll('[role=tab]')].map(element => element.textContent)).toEqual(['概览', '记录', '配置'])
+  expect(container.querySelector('[aria-label="刷新记录"]')).toBeNull()
   const panel = container.querySelector('[role=tabpanel][data-state=active]')!
   expect([...panel.querySelectorAll('tbody tr')].map(element => element.textContent)).toEqual(['下料量—吨', '焊接量—吨', '板材入库量—吨', '型材入库量—吨'])
   expect(panel.querySelector<HTMLInputElement>('input[type=date]')?.value).toBe('2026-11-10')
@@ -79,8 +80,9 @@ it('opens the business workbench with four empty metrics, backend date, and no r
   expect(invoke.mock.calls.some(([operation]) => /fetch|inspect|write|setEnabled|backgroundTest/.test(operation))).toBe(false)
   await act(async () => button('检查文档连接').click())
   await settleModuleImports()
-  expect(button('设置').getAttribute('aria-selected')).toBe('true')
+  expect(button('配置').getAttribute('aria-selected')).toBe('true')
   expect(container.querySelector('[data-slot=item][data-variant=outline]')).not.toBeNull()
+  expect(container.querySelector('[aria-label="刷新记录"]')).toBeNull()
 })
 
 it('omits the document chooser with multiple connections and retains the original connection load', async () => {
@@ -88,7 +90,7 @@ it('omits the document chooser with multiple connections and retains the origina
   await mount()
   expect(button('选择文档连接')).toBeUndefined()
   expect(invoke).toHaveBeenCalledWith('tencentSheet.get', { id: 'group' })
-  await tab('设置')
+  await tab('配置')
   expect(container.querySelector('[aria-label="文档名称"]')?.textContent).toBe('腾讯文档')
 })
 
@@ -96,25 +98,27 @@ it('loads history independently while configuration is pending', async () => {
   const normal = invoke.getMockImplementation()!
   invoke.mockImplementation((operation: string, payload: any) => operation === 'tencentSheet.get' ? new Promise(() => {}) : normal(operation, payload))
   await mount(); await tab('记录')
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.runs', { id: 'group' })
+  expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: 'group' })
   expect(container.querySelector('[aria-label="集团填报历史"]')).not.toBeNull()
+  expect(container.querySelector('[aria-label="刷新记录"]')).not.toBeNull()
   expect(container.querySelector('[aria-label="正在读取集团填报配置"]')).toBeNull()
 })
 
 it('shows all settings sections without secondary navigation and retains the overview shortcut', async () => {
-  await mount(); await tab('设置')
+  await mount(); await tab('配置')
   expect(container.querySelector('nav[aria-label="填报设置"]')).toBeNull()
-  expect([...container.querySelectorAll('[aria-label="集团填报设置"] h2')].map(element => element.textContent)).toEqual(['网页配置', '业务配置', '执行规则'])
+  expect([...container.querySelectorAll('[aria-label="集团填报设置"] h2')].map(element => element.textContent)).toEqual(['目标文档', '业务', '执行规则'])
+  expect(container.querySelector('[aria-label="引用的全局连接"]')).not.toBeNull()
   expect(container.querySelectorAll('[aria-label="集团填报设置"] [data-slot=separator]')).toHaveLength(0)
   await tab('概览')
   await act(async () => button('检查文档连接').click())
-  expect(button('设置').getAttribute('aria-selected')).toBe('true')
+  expect(button('配置').getAttribute('aria-selected')).toBe('true')
   expect(container.querySelector('#submission-settings-web')!.hasAttribute('hidden')).toBe(false)
   expect(container.querySelector('[aria-labelledby="business-configuration-title"]')).not.toBeNull()
 })
 
 it('saves the real document link with its revision and checks the newly saved target', async () => {
-  await mount(); await tab('设置'); await changeUrl('https://docs.qq.com/sheet/new')
+  await mount(); await tab('配置'); await changeUrl('https://docs.qq.com/sheet/new')
   expect(container.querySelector('[data-connection-state=notConnected]')).not.toBeNull()
   await act(async () => { submit() })
   expect(invoke).toHaveBeenCalledWith('tencentSheet.save', { id: 'group', config: { documentUrl: 'https://docs.qq.com/sheet/new' }, configRevision: 8 })
@@ -126,11 +130,11 @@ it('saves the real document link with its revision and checks the newly saved ta
   expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.tencentSessionVerify')).toHaveLength(1)
 })
 it('returns to the configured row after save and preserves a replacement draft across tabs until cancelled', async () => {
-  await mount(); await tab('设置'); await changeUrl('https://docs.qq.com/sheet/saved')
+  await mount(); await tab('配置'); await changeUrl('https://docs.qq.com/sheet/saved')
   await act(async () => { submit() })
   expect(container.querySelector('#submission-document-url')).toBeNull()
   await changeUrl('https://docs.qq.com/sheet/next-draft')
-  await tab('概览'); await tab('设置')
+  await tab('概览'); await tab('配置')
   expect(container.querySelector<HTMLInputElement>('#submission-document-url')!.value).toBe('https://docs.qq.com/sheet/next-draft')
   expect(job.config.documentUrl).toBe('https://docs.qq.com/sheet/saved')
   await act(async () => button('取消').click())
@@ -140,8 +144,8 @@ it('returns to the configured row after save and preserves a replacement draft a
 })
 
 it('keeps a draft across tabs without persisting or checking the unsaved target', async () => {
-  await mount(); await tab('设置'); await changeUrl('https://docs.qq.com/sheet/draft')
-  await tab('概览'); await tab('设置')
+  await mount(); await tab('配置'); await changeUrl('https://docs.qq.com/sheet/draft')
+  await tab('概览'); await tab('配置')
   expect(container.querySelector<HTMLInputElement>('#submission-document-url')!.value).toContain('/draft')
   expect(container.querySelector('[data-connection-state=notConnected]')).not.toBeNull()
   expect(job.config.documentUrl).toContain('/original')
@@ -150,7 +154,7 @@ it('keeps a draft across tabs without persisting or checking the unsaved target'
 })
 
 it('does not overwrite the saved target on a rejected save and blocks duplicate submissions', async () => {
-  await mount(); await tab('设置'); await changeUrl('https://docs.qq.com/sheet/rejected')
+  await mount(); await tab('配置'); await changeUrl('https://docs.qq.com/sheet/rejected')
   let reject!: (error: Error) => void
   invoke.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
   await act(async () => { submit(); submit() })
@@ -165,14 +169,14 @@ it('does not overwrite the saved target on a rejected save and blocks duplicate 
 
 it('creates one persisted connection without a generic task wizard and restores it on remount', async () => {
   tasks = []
-  await mount(); await tab('设置'); await changeUrl('https://docs.qq.com/sheet/new-connection')
+  await mount(); await tab('配置'); await changeUrl('https://docs.qq.com/sheet/new-connection')
   await act(async () => { submit(); submit() })
   expect(invoke.mock.calls.filter(([operation]) => operation === 'tencentSheet.create')).toEqual([['tencentSheet.create', { documentUrl: 'https://docs.qq.com/sheet/new-connection', requestId: expect.stringMatching(/^[a-f0-9]{32}$/) }]])
   expect(invoke).toHaveBeenCalledWith('tencentSheet.get', { id: 'created' })
   expect(container.querySelector('.automation-create-dialog')).toBeNull()
   tasks = [{ id: 'created', name: '恢复的文档', taskType: 'tencent_sheet_fill' }]
   invoke.mockClear()
-  await act(async () => root.unmount()); root = createRoot(container); await mount(); await tab('设置')
+  await act(async () => root.unmount()); root = createRoot(container); await mount(); await tab('配置')
   expect(invoke).toHaveBeenCalledWith('tencentSheet.get', { id: 'created' })
   expect(container.querySelector('[aria-label="文档名称"]')?.textContent).toBe('腾讯文档')
 })
@@ -182,19 +186,19 @@ it('allows all tabs while a document probe runs and reuses that request when ret
   let finish!: (value: typeof closed) => void
   invoke.mockImplementation((operation, payload) => operation === 'settings.tencentSessionVerify'
     ? new Promise(resolve => { finish = resolve }) : normal(operation, payload))
-  await mount(); await tab('设置')
+  await mount(); await tab('配置')
   await act(async () => button('连接').click())
   expect(container.querySelector('[data-connection-state=checking]')).not.toBeNull()
   expect(button('添加业务').disabled).toBe(true)
   await tab('记录')
   expect(button('记录').getAttribute('aria-selected')).toBe('true')
-  await tab('概览'); await tab('设置')
+  await tab('概览'); await tab('配置')
   expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.tencentSessionVerify')).toHaveLength(1)
   await act(async () => finish(closed))
 })
 
 it('keeps the created identity when its first read fails, so retry cannot create another record', async () => {
-  tasks = []; await mount(); await tab('设置'); await changeUrl('https://docs.qq.com/sheet/created')
+  tasks = []; await mount(); await tab('配置'); await changeUrl('https://docs.qq.com/sheet/created')
   const normal = invoke.getMockImplementation()!
   invoke.mockImplementation((operation: string, payload: any) => operation === 'tencentSheet.get' ? Promise.reject(new Error('读取中断')) : normal(operation, payload))
   await act(async () => { submit() })
@@ -206,34 +210,56 @@ it('keeps the created identity when its first read fails, so retry cannot create
   expect(container.querySelector('[aria-label="文档名称"]')?.textContent).toBe('腾讯文档')
 })
 
-it('reads existing history and preserves uncertain outcomes and PascalCase stored snapshots', async () => {
-  runs = [{ id: 'run', businessDate: '2026-11-09', time: '2026-11-10 08:30:00', source: 'automatic', status: '失败或待确认', phase: 'write', error: '刷新回读未确认', data: [{ Id: 'cut', Name: '下料量', Value: 0, Unit: '吨', Source: '正式数据库', Period: '2026-11-09', RecordCount: 1 }] }]
+it('reads existing history and opens top-11 read-only Sheet on whole-row click', async () => {
+  runs = [{
+    runId: 'run-1',
+    planToken: 'plan-1',
+    configurationRevision: 8,
+    documentId: 'group',
+    documentRevision: 1,
+    targetDate: '2026-11-09',
+    businessDateMode: 'yesterday',
+    conflictPolicy: 'ask',
+    trigger: 'automatic',
+    status: 'uncertain',
+    startedAt: '2026-11-10T08:30:00+08:00',
+    finishedAt: '2026-11-10T08:30:05+08:00',
+    blockingError: null,
+    summary: { total: 1, attempted: 1, completed: 0, alreadySame: 0, conflictPending: 0, conflictSkipped: 0, missingData: 0, blocked: 0, failed: 0, uncertain: 1 },
+    diagnostics: { closedPreviewWindow: false },
+    items: [{ businessId: 'cut', businessName: '下料量', status: 'uncertain', valueText: '0', numericValue: 0, unit: '吨', errorMessage: '刷新回读未确认' }],
+  }]
   await mount(); await tab('记录')
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.runs', { id: 'group' })
-  expect(container.querySelector('[aria-label="集团填报历史"]')?.textContent).toContain('定时填报失败或待确认')
-  await act(async () => button('查看详情').click())
-  const dialog = document.querySelector('[role=dialog]')!
-  expect(dialog.textContent).toContain('刷新回读未确认')
-  expect(dialog.querySelector('[aria-label="历史取数快照"]')?.textContent).toContain('下料量0 吨正式数据库')
-  expect(dialog.textContent).toContain('取数快照不代表文档已保存')
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click())
+  expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: 'group' })
+  const historyRegion = container.querySelector('[aria-label="集团填报历史"]')!
+  expect(historyRegion.textContent).toContain('自动填报')
+  expect(historyRegion.textContent).toContain('结果待确认')
+  expect(historyRegion.textContent).not.toContain('查看详情')
+  await act(async () => historyRegion.querySelector<HTMLButtonElement>('button')!.click())
+  const sheet = document.querySelector('[data-slot="sheet-content"]')!
+  expect(sheet).not.toBeNull()
+  expect(sheet.getAttribute('data-below-titlebar')).toBe('true')
+  expect(sheet.textContent).toContain('刷新回读未确认')
+  expect(sheet.textContent).toContain('下料量')
+  expect(sheet.textContent).toContain('0 吨')
+  await act(async () => [...sheet.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('关闭'))!.click())
 })
 
 it('shows a history transport error without reporting an empty successful result and allows retry', async () => {
   await mount()
   const normal = invoke.getMockImplementation()!
-  invoke.mockImplementation((operation: string, payload: any) => operation === 'tencentSheet.runs' ? Promise.reject(new Error('记录服务不可用')) : normal(operation, payload))
+  invoke.mockImplementation((operation: string, payload: any) => operation === 'groupSubmission.getRuns' ? Promise.reject(new Error('记录服务不可用')) : normal(operation, payload))
   await tab('记录')
   expect(container.querySelector('[role=alert]')?.textContent).toContain('记录服务不可用')
   expect(container.querySelector('[aria-label="集团填报历史"]')?.textContent).not.toContain('暂无执行记录')
   invoke.mockImplementation(normal)
-  await act(async () => button('刷新记录').click())
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="刷新记录"]')!.click())
   expect(container.querySelector('[role=tabpanel][data-state=active] [role=alert]')).toBeNull()
   expect(container.querySelector('[aria-label="集团填报历史"]')?.textContent).toContain('暂无执行记录')
 })
 
 it('blocks configuration changes on an enabled task and does not expose unsupported scheduler actions', async () => {
-  job.enabled = true; await mount(); await tab('设置')
+  job.enabled = true; await mount(); await tab('配置')
   expect(container.querySelector('#submission-document-url')).toBeNull()
   const trigger = container.querySelector<HTMLButtonElement>('[aria-label="文档更多操作"]')!
   await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
@@ -254,7 +280,7 @@ it('rejects a mismatched configuration identity without starting its session and
   expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession'))).toBe(false)
   invoke.mockImplementation(normal)
   await act(async () => button('重新读取文档配置').click())
-  await tab('设置')
+  await tab('配置')
   expect(container.querySelector('[aria-label="文档名称"]')?.textContent).toBe('腾讯文档')
 })
 
@@ -265,4 +291,13 @@ it('shows a list failure before offering creation and can reload without selecti
   await act(async () => button('重新读取连接列表').click())
   expect(invoke).toHaveBeenCalledWith('tencentSheet.get', { id: 'group' })
   expect(invoke.mock.calls.some(([operation, payload]) => operation === 'tencentSheet.get' && payload.id === 'other')).toBe(false)
+})
+
+it('contains no in-module TencentLoginDialog or removed tencentSheet.session* references', () => {
+  const modules = import.meta.glob('./*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+  for (const [file, source] of Object.entries(modules)) {
+    if (file.endsWith('.test.ts') || file.endsWith('.test.tsx') || file.endsWith('/TencentLoginDialog.tsx')) continue
+    expect(source, file).not.toContain('TencentLoginDialog')
+    expect(source, file).not.toMatch(/tencentSheet\.session(Status|Verify|Clear|LoginBegin|LoginStatus|LoginCancel)/)
+  }
 })
