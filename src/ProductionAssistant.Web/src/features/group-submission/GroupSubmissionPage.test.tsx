@@ -4,7 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { GroupSubmissionPage } from './GroupSubmissionPage'
 import { configurationFixture } from './submission-configuration.test-fixture'
+import { PageActiveProvider } from '../../components/layout/HeaderActionsContext'
 import { settleModuleImports } from '../../test-utils/settle-module-imports'
+import { invalidateWeldMonthReminderCache } from './weld-month-reminder'
 import type { GroupSubmissionRunRecord, SubmissionJob } from './types'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -33,6 +35,8 @@ const changeUrl = async (value: string) => {
 const submit = () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
 const mount = async () => act(async () => root.render(<GroupSubmissionPage />))
 beforeEach(() => {
+  vi.useRealTimers()
+  invalidateWeldMonthReminderCache()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.spyOn(toast, 'error').mockReturnValue('error')
   job = { id: 'group', name: '现有文档', businessDate: '2026-11-10', configRevision: 8, config: { documentUrl: 'https://docs.qq.com/sheet/original', fields: [{ id: 'custom', name: '自定义指标', notion: { sourceName: '现有来源' } }], rules: { custom: { rowStep: 3 } } } }
@@ -63,7 +67,7 @@ afterEach(async () => {
   try {
     await act(async () => root.unmount())
     expect(container.childElementCount).toBe(0)
-  } finally { container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
+  } finally { container.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
 })
 
 it('opens the left-aligned overview workbench with target document line, backend date, and no write calls', async () => {
@@ -461,4 +465,123 @@ it('retains hoisted configuration across tab switches without spinner and keeps 
   await act(async () => {
     resolvePendingRefresh?.(configurationFixture())
   })
+})
+
+it('shows weld month reminder from the 28th, caches tab switches, and clears after returning from daily-weld', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 11, 27, 23, 59, 0))
+
+  const normal = invoke.getMockImplementation()!
+  let janRecords: Array<{ fldDate: string; fldWeld: number }> = []
+  let weldQueryCount = 0
+
+  invoke.mockImplementation(async (operation: string, payload: any) => {
+    if (operation === 'weld.getState') {
+      weldQueryCount += 1
+      return {
+        configured: true,
+        binding: { bound: true, name: '焊接产量记录', path: '生产数据 / 焊接产量记录' },
+        selected: 'table-weld-daily',
+      }
+    }
+    if (operation === 'data.queryTable') {
+      return {
+        succeeded: true,
+        status: 'ok',
+        message: '查询成功。',
+        value: null,
+        rowCount: payload?.limit === 1 ? 1 : janRecords.length,
+        metadata: { executionPath: 'detail_records', timeZone: 'Asia/Shanghai', elapsedMilliseconds: 1, requestCount: 1 },
+        columns: [
+          { fieldId: 'fldDate', displayName: '日期', normalizedType: 'date', rawType: 'date', isNumeric: false, isDate: true, isPrimary: false },
+          { fieldId: 'fldWeld', displayName: '焊接（吨）', normalizedType: 'number', rawType: 'number', isNumeric: true, isDate: false, isPrimary: false },
+        ],
+        records: payload?.limit === 1 ? janRecords.slice(0, 1) : janRecords,
+      }
+    }
+    return normal(operation, payload)
+  })
+
+  await mount()
+  expect(weldQueryCount).toBe(0)
+  expect(container.querySelector('section[aria-label="提醒"]')).toBeNull()
+
+  await act(async () => root.unmount())
+  vi.setSystemTime(new Date(2026, 11, 28, 0, 0, 0))
+  invalidateWeldMonthReminderCache()
+  root = createRoot(container)
+
+  await act(async () => {
+    root.render(
+      <PageActiveProvider active={true}>
+        <GroupSubmissionPage />
+      </PageActiveProvider>,
+    )
+  })
+
+  expect(weldQueryCount).toBe(1)
+  const reminder = container.querySelector('section[aria-label="提醒"]')
+  expect(reminder).not.toBeNull()
+  expect(reminder?.textContent).toContain('下个月的焊接数据还没有分解')
+  expect(reminder?.textContent).toContain('1 月的每日焊接量要在月底前分解好，否则 1 日起每天都会缺焊接量')
+
+  await tab('记录')
+  await tab('概览')
+  expect(weldQueryCount).toBe(1)
+
+  const navBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('去每日焊接'))!
+  await act(async () => {
+    navBtn.click()
+  })
+  const searchParams = new URLSearchParams(window.location.search)
+  expect(searchParams.get('route')).toBe('daily-weld')
+  expect(searchParams.get('month')).toBe('2027-01')
+  expect(searchParams.get('source')).toBe('group-submission')
+
+  janRecords = Array.from({ length: 31 }, (_, i) => ({
+    fldDate: `2027-01-${String(i + 1).padStart(2, '0')}`,
+    fldWeld: i === 0 ? 0 : 12,
+  }))
+
+  await act(async () => {
+    root.render(
+      <PageActiveProvider active={false}>
+        <GroupSubmissionPage />
+      </PageActiveProvider>,
+    )
+  })
+  await act(async () => {
+    root.render(
+      <PageActiveProvider active={true}>
+        <GroupSubmissionPage />
+      </PageActiveProvider>,
+    )
+  })
+
+  expect(weldQueryCount).toBe(2)
+  expect(container.querySelector('section[aria-label="提醒"]')).toBeNull()
+})
+
+it('degrades silently when Teable weld reminder query fails without breaking the status card', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 11, 28, 12, 0, 0))
+
+  const normal = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (operation: string, payload: any) => {
+    if (operation === 'weld.getState') {
+      return {
+        configured: true,
+        binding: { bound: true, name: '焊接产量记录', path: '生产数据 / 焊接产量记录' },
+        selected: 'table-weld-daily',
+      }
+    }
+    if (operation === 'data.queryTable') {
+      throw new Error('Teable network timeout')
+    }
+    return normal(operation, payload)
+  })
+
+  await mount()
+  expect(container.querySelector('section[aria-label="提醒"]')).toBeNull()
+  expect(container.querySelector('[aria-label="填报状态"]')?.textContent).toContain('还没有取今天的数据')
 })

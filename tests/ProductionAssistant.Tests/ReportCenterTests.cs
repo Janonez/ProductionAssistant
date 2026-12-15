@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using ClosedXML.Excel;
 using ProductionAssistant.Models;
 using ProductionAssistant.Services;
@@ -105,7 +108,9 @@ public sealed class ReportCenterTests
         Assert.Contains(".locator('.bi-basic-button.cursor-pointer.bi-node').click", script, StringComparison.Ordinal);
         Assert.Contains("await download.saveAs(target)", script, StringComparison.Ordinal);
         Assert.DoesNotContain(".downloads", script, StringComparison.Ordinal);
-        Assert.Contains("chromium.launch({ headless: true })", script, StringComparison.Ordinal);
+        Assert.Contains("chromium.launch(buildLaunchOptions(config.reportUrl))", script, StringComparison.Ordinal);
+        Assert.Contains("--proxy-bypass-list=", script, StringComparison.Ordinal);
+        Assert.Contains("emit({ type: 'result', data: { authenticated: true } })", script, StringComparison.Ordinal);
         Assert.DoesNotContain("if (!File.Exists(target))", File.ReadAllText(Path.Combine(directory.FullName,
             "src", "ProductionAssistant.Infrastructure", "Services", "ReportCenterService.cs")), StringComparison.Ordinal);
         var collector = File.ReadAllText(Path.Combine(directory.FullName, "src", "ProductionAssistant.Infrastructure", "Services", "FineReportCollector.cs"));
@@ -247,5 +252,111 @@ public sealed class ReportCenterTests
             Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", originalDataDir);
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
         }
+    }
+
+    [Fact]
+    public async Task FineReportCollector_strips_stale_proxies_sets_no_proxy_and_logs_sanitized_diagnostics()
+    {
+        var info = new ProcessStartInfo("node");
+        info.Environment["HTTP_PROXY"] = "http://stale-proxy:8080";
+        info.Environment["HTTPS_PROXY"] = "http://stale-proxy:8080";
+        info.Environment["ALL_PROXY"] = "socks5://stale-proxy:1080";
+        info.Environment["http_proxy"] = "http://stale-proxy:8080";
+        info.Environment["https_proxy"] = "http://stale-proxy:8080";
+        info.Environment["all_proxy"] = "socks5://stale-proxy:1080";
+
+        FineReportCollector.ConfigureProcessEnvironment(info, "https://fr.tz.com.cn:8443/webroot/decision");
+        Assert.False(info.Environment.ContainsKey("HTTP_PROXY"));
+        Assert.False(info.Environment.ContainsKey("HTTPS_PROXY"));
+        Assert.False(info.Environment.ContainsKey("ALL_PROXY"));
+        Assert.False(info.Environment.ContainsKey("http_proxy"));
+        Assert.False(info.Environment.ContainsKey("https_proxy"));
+        Assert.False(info.Environment.ContainsKey("all_proxy"));
+        Assert.Contains("fr.tz.com.cn", info.Environment["NO_PROXY"], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("fr.tz.com.cn", info.Environment["no_proxy"], StringComparison.OrdinalIgnoreCase);
+
+        var originalDataDir = Environment.GetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR");
+        var folder = Path.Combine(Path.GetTempPath(), "ProductionAssistant.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", folder);
+        try
+        {
+            ReportCenterCredentialsStore.Save("alice", "SecretPass!999");
+
+            var failScript = Path.Combine(folder, "fail-runner.cjs");
+            File.WriteAllText(failScript, "console.error('login failed with SecretPass!999'); process.exit(2);");
+            var failCollector = new FineReportCollector(() => failScript, () => folder);
+            var failEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                failCollector.CaptureAuthenticationAsync(new ReportCenterConfig { ReportUrl = "https://fr.tz.com.cn" }, CancellationToken.None));
+            Assert.Contains("ExitCode=2", failEx.Message, StringComparison.Ordinal);
+            Assert.Contains("ElapsedMs=", failEx.Message, StringComparison.Ordinal);
+            Assert.Contains("[REDACTED]", failEx.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("SecretPass!999", failEx.Message, StringComparison.Ordinal);
+
+            var noResultScript = Path.Combine(folder, "no-result-runner.cjs");
+            File.WriteAllText(noResultScript, "console.log('unexpected line');");
+            var noResultCollector = new FineReportCollector(() => noResultScript, () => folder);
+            var noResultEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                noResultCollector.CaptureAuthenticationAsync(new ReportCenterConfig { ReportUrl = "https://fr.tz.com.cn" }, CancellationToken.None));
+            Assert.Contains("FineReport 自动化没有返回执行结果", noResultEx.Message, StringComparison.Ordinal);
+            Assert.Contains("ExitCode=0", noResultEx.Message, StringComparison.Ordinal);
+            Assert.Contains("stdout=unexpected line", noResultEx.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", originalDataDir);
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
+    public async Task ReportCenterService_resets_handler_on_network_reset_and_preserves_socket_error_details()
+    {
+        var originalDataDir = Environment.GetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR");
+        var folder = Path.Combine(Path.GetTempPath(), "ProductionAssistant.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", folder);
+        try
+        {
+            var createdHandlers = 0;
+            var service = new ReportCenterService(() =>
+            {
+                createdHandlers++;
+                var attempt = createdHandlers;
+                return new StubHttpMessageHandler((_, _) =>
+                {
+                    if (attempt == 1)
+                    {
+                        throw new HttpRequestException(
+                            "connect failed",
+                            new SocketException((int)SocketError.HostUnreachable));
+                    }
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+                });
+            });
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SaveBaseUrlAsync("https://fr.tz.com.cn/webroot", CancellationToken.None));
+            Assert.Contains("SocketException", error.Message, StringComparison.Ordinal);
+            Assert.Contains("HostUnreachable", error.Message, StringComparison.Ordinal);
+            Assert.Equal(1, createdHandlers);
+
+            service.ResetNetworkHandler();
+            await service.SaveBaseUrlAsync("https://fr.tz.com.cn/webroot", CancellationToken.None);
+            Assert.Equal(2, createdHandlers);
+            Assert.Equal("https://fr.tz.com.cn/webroot", ReportCenterConfigStore.Load().ReportUrl);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", originalDataDir);
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    private sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            handler(request, cancellationToken);
     }
 }

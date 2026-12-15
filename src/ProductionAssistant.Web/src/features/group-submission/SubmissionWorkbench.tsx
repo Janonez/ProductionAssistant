@@ -20,8 +20,10 @@ import {
   type StatusTone,
 } from './state'
 import type { NavigateInDocumentOptions } from '../../routes/navigation'
+import { ROUTES } from '../../routes/routeTable'
 import type { WorkbenchIssueItem } from './issue-copy'
 import type { SubmissionReadiness } from './business-configuration.types'
+import type { WeldMonthReminderData } from './weld-month-reminder'
 import type {
   GroupSubmissionPrepareRunResult,
   GroupSubmissionRunRecord,
@@ -125,6 +127,7 @@ export type SubmissionWorkbenchProps = {
   error?: ReactNode
   tencentConnectionStatus?: string
   teableConnectionStatus?: string
+  weldMonthReminder?: WeldMonthReminderData | null
   onPrepareRun?: () => void
   onExecuteRun?: () => void
   onRetryUnwritten?: (businessIds: string[]) => void
@@ -161,6 +164,7 @@ export function SubmissionWorkbench({
   error,
   tencentConnectionStatus,
   teableConnectionStatus,
+  weldMonthReminder = null,
   onPrepareRun,
   onExecuteRun,
   onRetryUnwritten,
@@ -584,6 +588,44 @@ export function SubmissionWorkbench({
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {weldMonthReminder && (
+        <section aria-label="提醒" className="space-y-2">
+          <h3 className="pa-settings-group-title mb-0 text-foreground">提醒</h3>
+          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+            <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-warning" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="pa-settings-row-title text-foreground">
+                    下个月的焊接数据还没有分解
+                  </div>
+                  <p className="pa-settings-row-desc m-0 text-muted-foreground">
+                    {weldMonthReminder.monthNumber} 月的每日焊接量要在月底前分解好，否则 1 日起每天都会缺焊接量
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center self-center">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0 gap-1 text-primary hover:text-primary"
+                  onClick={() =>
+                    onNavigateModule?.(ROUTES.dailyWeld, {
+                      month: weldMonthReminder.targetMonth,
+                      source: 'group-submission',
+                    })
+                  }
+                >
+                  去每日焊接
+                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          </div>
         </section>
       )}
 

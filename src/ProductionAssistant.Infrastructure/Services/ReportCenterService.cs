@@ -1,3 +1,6 @@
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.Json;
 using ProductionAssistant.Models;
 
@@ -6,8 +9,55 @@ namespace ProductionAssistant.Services;
 public sealed class ReportCenterService
 {
     private const string MaskedCredentialPlaceholder = "••••••••••••";
-    private readonly FineReportCollector _collector = new();
+    private readonly FineReportCollector _collector;
     private readonly MachineReportExcelService _excel = new();
+    private readonly Func<HttpMessageHandler> _handlerFactory;
+    private readonly object _httpLock = new();
+    private HttpClient? _httpClient;
+
+    public ReportCenterService()
+        : this(null, null, subscribeNetworkChange: true)
+    {
+    }
+
+    internal ReportCenterService(
+        Func<HttpMessageHandler>? handlerFactory = null,
+        FineReportCollector? collector = null,
+        bool subscribeNetworkChange = false)
+    {
+        _handlerFactory = handlerFactory ?? CreateDefaultHandler;
+        _collector = collector ?? new FineReportCollector();
+        if (subscribeNetworkChange)
+        {
+            NetworkChange.NetworkAddressChanged += (_, _) => ResetNetworkHandler();
+            NetworkChange.NetworkAvailabilityChanged += (_, _) => ResetNetworkHandler();
+        }
+    }
+
+    private static HttpMessageHandler CreateDefaultHandler() =>
+        new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromSeconds(30),
+            UseProxy = false,
+            AllowAutoRedirect = false
+        };
+
+    public void ResetNetworkHandler()
+    {
+        lock (_httpLock)
+        {
+            _httpClient = null;
+        }
+    }
+
+    private HttpClient GetHttpClient()
+    {
+        lock (_httpLock)
+        {
+            _httpClient ??= new HttpClient(_handlerFactory(), disposeHandler: true);
+            return _httpClient;
+        }
+    }
 
     private static string CleanReportUrl(string? reportUrl) =>
         (reportUrl ?? string.Empty).Trim().TrimEnd('/');
@@ -58,6 +108,7 @@ public sealed class ReportCenterService
 
     public object ClearSession(bool clearCredentials = false)
     {
+        ResetNetworkHandler();
         if (File.Exists(ReportCenterConfigStore.AuthStatePath)) File.Delete(ReportCenterConfigStore.AuthStatePath);
         if (clearCredentials) ReportCenterCredentialsStore.Clear();
         return GetState();
@@ -71,6 +122,7 @@ public sealed class ReportCenterService
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        ResetNetworkHandler();
         var cleanedUrl = CleanReportUrl(reportUrl);
         if (!Uri.TryCreate(cleanedUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new InvalidOperationException("请输入有效的内网系统或帆软地址（以 http:// 或 https:// 开头）。");
@@ -129,13 +181,12 @@ public sealed class ReportCenterService
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new InvalidOperationException("请输入有效的内网系统或帆软地址（以 http:// 或 https:// 开头）。");
 
-        using var client = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
-        {
-            Timeout = TimeSpan.FromSeconds(8)
-        };
+        var client = GetHttpClient();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
         try
         {
-            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -143,7 +194,7 @@ public sealed class ReportCenterService
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"无法连接到内网地址 {trimmed}：{ex.Message}", ex);
+            throw new InvalidOperationException($"无法连接到内网地址 {trimmed}：{FormatNetworkExceptionDetail(ex)}", ex);
         }
 
         var config = ReportCenterConfigStore.Load();
@@ -154,8 +205,27 @@ public sealed class ReportCenterService
         return GetState();
     }
 
-    public Task CaptureAuthenticationAsync(CancellationToken cancellationToken) =>
-        _collector.CaptureAuthenticationAsync(ReportCenterConfigStore.Load(), cancellationToken);
+    public Task CaptureAuthenticationAsync(CancellationToken cancellationToken)
+    {
+        ResetNetworkHandler();
+        return _collector.CaptureAuthenticationAsync(ReportCenterConfigStore.Load(), cancellationToken);
+    }
+
+    private static string FormatNetworkExceptionDetail(Exception exception)
+    {
+        var parts = new List<string>();
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            var segment = current switch
+            {
+                SocketException socketEx => $"{current.GetType().Name}({socketEx.SocketErrorCode}): {current.Message}",
+                AuthenticationException => $"{current.GetType().Name}(SslStream): {current.Message}",
+                _ => $"{current.GetType().Name}: {current.Message}"
+            };
+            parts.Add(segment);
+        }
+        return string.Join(" -> ", parts);
+    }
 
     public async Task<ReportRunSummary> RunAsync(
         DateOnly startDate,

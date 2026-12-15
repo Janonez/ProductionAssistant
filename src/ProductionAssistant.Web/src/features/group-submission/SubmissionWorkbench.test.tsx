@@ -483,4 +483,64 @@ describe('SubmissionWorkbench', () => {
       expect(container.textContent).toContain('去生产消息录入')
     }
   })
+
+  it('renders weld month reminder between status card and last run even in done and uptodate states', async () => {
+    const onNavigateModule = vi.fn()
+    const reminder = {
+      targetMonth: '2027-01',
+      monthNumber: 1,
+      expectedDays: 31,
+      completedDays: 0,
+      missingDays: 31,
+    }
+
+    await renderWorkbench({
+      businessDate: '2026-12-14',
+      runs: [baseRun],
+      weldMonthReminder: reminder,
+      onNavigateModule,
+    })
+    expect(container.querySelector('[data-workbench-state="done"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="需要处理的异常"]')).toBeNull()
+
+    const doneSections = [...container.querySelectorAll('section[aria-label]')].map(el => el.getAttribute('aria-label'))
+    expect(doneSections).toEqual(['填报状态', '提醒', '最近一次运行'])
+    const reminderSection = container.querySelector('section[aria-label="提醒"]')!
+    expect(reminderSection.textContent).toContain('下个月的焊接数据还没有分解')
+    expect(reminderSection.textContent).toContain('1 月的每日焊接量要在月底前分解好，否则 1 日起每天都会缺焊接量')
+
+    const navButton = findButton('去每日焊接')!
+    expect(navButton).toBeDefined()
+    await act(async () => {
+      navButton.click()
+    })
+    expect(onNavigateModule).toHaveBeenCalledWith('daily-weld', {
+      month: '2027-01',
+      source: 'group-submission',
+    })
+
+    await renderWorkbench({
+      plan: makePlan({
+        status: 'ready',
+        planToken: null,
+        items: [
+          {
+            businessId: 'b1',
+            businessName: '下料量',
+            status: 'already_same',
+            action: 'skip_same',
+            sourceValue: { status: 'ok', rawNumber: 10, text: '10.00', rowCount: 1, unit: '吨' },
+            target: { sheetId: 's1', sheetName: '12月', row: 1, col: 1, address: 'F9' },
+            existing: { rawValue: '10', displayText: '10', isEmpty: false, hasFormula: false },
+            permission: { status: 'writable' },
+            reason: null,
+          },
+        ],
+      }),
+      runs: [baseRun],
+      weldMonthReminder: reminder,
+    })
+    expect(container.querySelector('[data-workbench-state="uptodate"]')).not.toBeNull()
+    expect(container.querySelector('section[aria-label="提醒"]')).not.toBeNull()
+  })
 })

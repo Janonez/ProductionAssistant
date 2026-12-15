@@ -346,4 +346,63 @@ describe('SettingsPage', () => {
     expect(details.querySelector('summary')?.textContent).toBe('查看技术详情')
     expect(details.textContent).toContain('HTTP 401 Invalid credentials')
   })
+
+  it('shows neutral loading state and hides unconfigured/去配置 until report.getState and settings.open resolve', async () => {
+    let resolveSettings!: (value: SettingsStateSnapshot) => void
+    let resolveReport!: (value: Record<string, unknown>) => void
+
+    invoke.mockImplementation((operation: string) => {
+      if (operation === 'settings.open') {
+        return new Promise<SettingsStateSnapshot>(resolve => {
+          resolveSettings = resolve
+        })
+      }
+      if (operation === 'report.getState') {
+        return new Promise<Record<string, unknown>>(resolve => {
+          resolveReport = resolve
+        })
+      }
+      if (operation === 'settings.tencentSessionStatus') {
+        return Promise.resolve({
+          state: 'closed',
+          browserOpen: false,
+          authentication: 'unknown',
+          documentAccess: 'unknown',
+          editPermission: 'unknown',
+          verifiedAt: null,
+          message: '',
+        })
+      }
+      return Promise.resolve({})
+    })
+
+    await mount()
+
+    const intranetRow = container.querySelector<HTMLElement>('[data-settings-item="intranet"]')!
+    const teableRow = container.querySelector<HTMLElement>('[data-settings-item="teable"]')!
+    expect(intranetRow.textContent).toContain('正在读取配置…')
+    expect(teableRow.textContent).toContain('正在读取配置…')
+    expect(intranetRow.textContent).not.toContain('未配置')
+    expect(teableRow.textContent).not.toContain('未配置')
+    expect(button('去配置', intranetRow)).toBeUndefined()
+    expect(button('去配置', teableRow)).toBeUndefined()
+
+    await act(async () => {
+      resolveSettings(structuredClone(currentSettings))
+      resolveReport({
+        reportUrl: 'https://fr.internal.local',
+        username: 'alice',
+        authenticated: true,
+        credentialsConfigured: true,
+        hasPassword: true,
+        passwordConfigured: true,
+      })
+    })
+
+    expect(intranetRow.textContent).toContain('https://fr.internal.local')
+    expect(intranetRow.textContent).toContain('已连接')
+    expect(intranetRow.textContent).not.toContain('正在读取配置…')
+    expect(teableRow.textContent).toContain('https://app.teable.cn')
+    expect(teableRow.textContent).toContain('已连接')
+  })
 })
