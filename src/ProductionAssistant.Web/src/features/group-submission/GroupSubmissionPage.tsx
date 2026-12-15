@@ -4,16 +4,23 @@ import { toast } from 'sonner'
 import { useLocalData } from '../../app/LocalData'
 import { invoke } from '../../bridge/index'
 import { PageShell } from '../../components/layout/PageShell'
+import { usePageActive } from '../../components/layout/HeaderActionsContext'
 import { cn } from '../../components/layout/utils'
 import { Button } from '../../components/ui/button'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs'
 import { navigateInDocument, openSettingsRoute, type NavigateInDocumentOptions, type SettingsDeepLinkItem } from '../../routes/navigation'
+import { ROUTES } from '../../routes/routeTable'
 import { useGlobalConnections } from '../settings/useGlobalConnections'
 import { SubmissionWorkbench } from './SubmissionWorkbench'
 import { SubmissionSettings } from './SubmissionSettings'
 import { SubmissionHistory } from './SubmissionHistory'
 import { useSubmissionConfiguration } from './useSubmissionConfiguration'
+import {
+  checkNextMonthWeldReminder,
+  invalidateWeldMonthReminderCache,
+  type WeldMonthReminderData,
+} from './weld-month-reminder'
 import type {
   GroupSubmissionAuthorizeConflictResult,
   GroupSubmissionPrepareRunResult,
@@ -74,6 +81,12 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
   const prepareInFlight = useRef(false)
   const executeInFlight = useRef(false)
   const openInFlight = useRef(false)
+  const pageActive = usePageActive()
+  const [weldMonthReminder, setWeldMonthReminder] = useState<WeldMonthReminderData | null>(null)
+  const navigatedToDailyWeldRef = useRef(false)
+  const wasPageActiveRef = useRef(pageActive)
+  const lastCheckedDateRef = useRef('')
+  const reminderRequestIdRef = useRef(0)
 
   const { connections } = useGlobalConnections({ ids: ['tencent', 'teable'] })
   const tencentConnection = connections.tencent
@@ -148,6 +161,44 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
     return () => { active = false }
   }, [selectedId, local, historyRefreshNonce])
 
+  const refreshWeldMonthReminder = useCallback(async (force = false) => {
+    const requestId = ++reminderRequestIdRef.current
+    const now = new Date()
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    if (lastCheckedDateRef.current && lastCheckedDateRef.current !== todayKey) {
+      invalidateWeldMonthReminderCache()
+    }
+    lastCheckedDateRef.current = todayKey
+    if (force) {
+      invalidateWeldMonthReminderCache()
+    }
+    const next = await checkNextMonthWeldReminder({ now, force })
+    if (reminderRequestIdRef.current === requestId) {
+      setWeldMonthReminder(next)
+    }
+  }, [])
+
+  useEffect(() => {
+    const wasActive = wasPageActiveRef.current
+    wasPageActiveRef.current = pageActive
+    if (!pageActive) return
+
+    const now = new Date()
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const dateChanged = Boolean(lastCheckedDateRef.current && lastCheckedDateRef.current !== todayKey)
+    const returningFromDailyWeld = !wasActive && navigatedToDailyWeldRef.current
+
+    if (returningFromDailyWeld) {
+      navigatedToDailyWeldRef.current = false
+      void refreshWeldMonthReminder(true)
+      return
+    }
+
+    if (!lastCheckedDateRef.current || dateChanged) {
+      void refreshWeldMonthReminder(dateChanged)
+    }
+  }, [pageActive, refreshWeldMonthReminder])
+
   const ruleDate = job?.businessDate?.trim() || undefined
   const displayDate = manualDate ?? ruleDate
   const isManualDate = Boolean(manualDate && ruleDate && manualDate !== ruleDate)
@@ -191,6 +242,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
 
   const handlePrepareRun = useCallback(async (businessIds?: string[]) => {
     if (!selectedId || prepareInFlight.current || executeInFlight.current) return
+    void refreshWeldMonthReminder(true)
     prepareInFlight.current = true
     setPreparing(true)
     setActiveRun(null)
@@ -236,7 +288,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
       prepareInFlight.current = false
       setPreparing(false)
     }
-  }, [selectedId, displayDate])
+  }, [selectedId, displayDate, refreshWeldMonthReminder])
 
   const handleConflictDecisionChange = useCallback(async (businessId: string, decision: 'skip' | 'overwrite') => {
     if (!plan?.planToken || prepareInFlight.current || executeInFlight.current) return
@@ -384,6 +436,9 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
   }, [])
 
   const handleNavigateModule = useCallback((routeTag: string, params?: NavigateInDocumentOptions) => {
+    if (routeTag === ROUTES.dailyWeld) {
+      navigatedToDailyWeldRef.current = true
+    }
     navigateInDocument(routeTag, params)
   }, [])
 
@@ -452,6 +507,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
               error={configurationError}
               tencentConnectionStatus={tencentConnection?.status}
               teableConnectionStatus={teableConnection?.status}
+              weldMonthReminder={weldMonthReminder}
               onPrepareRun={() => { void handlePrepareRun() }}
               onExecuteRun={() => { void handleExecuteRun() }}
               onRetryUnwritten={businessIds => { void handlePrepareRun(businessIds) }}
