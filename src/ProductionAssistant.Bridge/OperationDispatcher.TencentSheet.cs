@@ -102,14 +102,32 @@ public sealed partial class OperationDispatcher
         return new { acknowledged = true };
     }
 
+    private const string GroupSubmissionDiskCacheFileName = "group-submission-catalog-cache.json";
+    private static readonly TimeSpan GroupSubmissionCatalogCacheTtl = TimeSpan.FromMinutes(5);
     private readonly object _groupSubmissionCatalogLock = new();
     private (string CacheKey, DateTimeOffset CachedAtUtc, GroupSubmissionCatalogContext Context)? _groupSubmissionCatalogCache;
+
+    private sealed record GroupSubmissionDiskCatalogCache(
+        string CacheKey,
+        DateTimeOffset CachedAtUtc,
+        IReadOnlyList<GroupSubmissionSource> Sources,
+        IReadOnlyList<GroupSubmissionCatalogTable> CatalogTables,
+        string? ConnectionName);
 
     internal void InvalidateGroupSubmissionCatalogCache()
     {
         lock (_groupSubmissionCatalogLock)
         {
             _groupSubmissionCatalogCache = null;
+            try
+            {
+                var path = Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionDiskCacheFileName);
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch
+            {
+                // Best-effort cleanup for local cache file.
+            }
         }
     }
 
@@ -123,7 +141,8 @@ public sealed partial class OperationDispatcher
             payload.ValueKind == JsonValueKind.Object &&
             !payload.TryGetProperty("business", out _) &&
             !payload.TryGetProperty("businesses", out _);
-        var catalog = await ResolveGroupSubmissionCatalogAsync(isNonSourceMutatingSave, cancellationToken, providers);
+        var allowCatalogCache = !save || isNonSourceMutatingSave;
+        var catalog = await ResolveGroupSubmissionCatalogAsync(allowCatalogCache, cancellationToken, providers);
         var id = ReadString(payload, "documentId");
         var job = string.IsNullOrEmpty(id) ? null : TencentSheetTaskHandler.Load().OfType<JsonObject>()
             .FirstOrDefault(item => (string?)item["id"] == id);
@@ -452,20 +471,30 @@ public sealed partial class OperationDispatcher
         }
 
         var cacheKey = $"{profile!.ConnectionId}\0{profile.ProviderType}\0{profile.Endpoint}";
+        var provider = resolvedProviders.Get(profile.ProviderType);
         if (providers is null && allowCache)
         {
             lock (_groupSubmissionCatalogLock)
             {
                 if (_groupSubmissionCatalogCache is { } cached &&
                     string.Equals(cached.CacheKey, cacheKey, StringComparison.Ordinal) &&
-                    DateTimeOffset.UtcNow - cached.CachedAtUtc < TimeSpan.FromSeconds(60))
+                    DateTimeOffset.UtcNow - cached.CachedAtUtc < GroupSubmissionCatalogCacheTtl)
                 {
                     return cached.Context;
                 }
             }
+
+            if (TryLoadDiskCatalogCache(cacheKey, resolver) is { } diskContext)
+            {
+                lock (_groupSubmissionCatalogLock)
+                {
+                    _groupSubmissionCatalogCache = (cacheKey, DateTimeOffset.UtcNow, diskContext);
+                }
+                _ = RefreshGroupSubmissionCatalogInBackgroundAsync(cacheKey, profile, provider, resolver);
+                return diskContext;
+            }
         }
 
-        var provider = resolvedProviders.Get(profile.ProviderType);
         DataCatalog catalog;
         try
         {
@@ -485,6 +514,25 @@ public sealed partial class OperationDispatcher
                 ConnectionName: profile.DisplayName);
         }
 
+        var context = BuildCatalogContext(catalog, profile, resolver);
+
+        if (providers is null)
+        {
+            lock (_groupSubmissionCatalogLock)
+            {
+                _groupSubmissionCatalogCache = (cacheKey, DateTimeOffset.UtcNow, context);
+            }
+            SaveDiskCatalogCache(cacheKey, context);
+        }
+
+        return context;
+    }
+
+    private GroupSubmissionCatalogContext BuildCatalogContext(
+        DataCatalog catalog,
+        DataConnectionProfile profile,
+        Func<string?, string?> resolver)
+    {
         var visibility = AppServices.CreateDataTableVisibilityStore().ReconcileWithCatalog(catalog);
         var visibleSet = visibility.VisibleTableIds.ToHashSet(StringComparer.Ordinal);
         var sources = new List<GroupSubmissionSource>();
@@ -563,7 +611,7 @@ public sealed partial class OperationDispatcher
             .OrderByDescending(t => t.DateFields.Count > 0)
             .ToArray();
 
-        var context = new GroupSubmissionCatalogContext(
+        return new GroupSubmissionCatalogContext(
             Sources: sources,
             CatalogStatus: "ready",
             CatalogError: null,
@@ -573,16 +621,83 @@ public sealed partial class OperationDispatcher
             LegacyMapping: LoadLegacyQuerySettingsSafely(),
             CatalogTables: orderedCatalogTables,
             ResolveSourceModuleKey: resolver);
+    }
 
-        if (providers is null)
+    private GroupSubmissionCatalogContext? TryLoadDiskCatalogCache(
+        string cacheKey,
+        Func<string?, string?> resolver)
+    {
+        try
         {
+            var path = Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionDiskCacheFileName);
+            if (!File.Exists(path)) return null;
+            var json = File.ReadAllText(path);
+            var disk = JsonSerializer.Deserialize<GroupSubmissionDiskCatalogCache>(json, JsonOptions);
+            if (disk is null ||
+                !string.Equals(disk.CacheKey, cacheKey, StringComparison.Ordinal) ||
+                disk.Sources is null ||
+                disk.CatalogTables is null)
+            {
+                return null;
+            }
+            return new GroupSubmissionCatalogContext(
+                Sources: disk.Sources,
+                CatalogStatus: "ready",
+                CatalogError: null,
+                ConnectionName: disk.ConnectionName,
+                LegacyMapping: LoadLegacyQuerySettingsSafely(),
+                CatalogTables: disk.CatalogTables,
+                ResolveSourceModuleKey: resolver);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void SaveDiskCatalogCache(string cacheKey, GroupSubmissionCatalogContext context)
+    {
+        try
+        {
+            var path = Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionDiskCacheFileName);
+            var disk = new GroupSubmissionDiskCatalogCache(
+                cacheKey,
+                DateTimeOffset.UtcNow,
+                context.Sources,
+                context.CatalogTables ?? [],
+                context.ConnectionName);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(disk, JsonOptions));
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
+            // Non-fatal: disk cache is only an optimization for cold-start configuration reads.
+        }
+    }
+
+    private async Task RefreshGroupSubmissionCatalogInBackgroundAsync(
+        string cacheKey,
+        DataConnectionProfile profile,
+        IDataProvider provider,
+        Func<string?, string?> resolver)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var liveCatalog = await provider.GetCatalogAsync(profile, cts.Token);
+            var refreshed = BuildCatalogContext(liveCatalog, profile, resolver);
             lock (_groupSubmissionCatalogLock)
             {
-                _groupSubmissionCatalogCache = (cacheKey, DateTimeOffset.UtcNow, context);
+                _groupSubmissionCatalogCache = (cacheKey, DateTimeOffset.UtcNow, refreshed);
             }
+            SaveDiskCatalogCache(cacheKey, refreshed);
         }
-
-        return context;
+        catch
+        {
+            // Background refresh failures never disrupt cached reads.
+        }
     }
 
     private static TeableQuerySettings? LoadLegacyQuerySettingsSafely()
