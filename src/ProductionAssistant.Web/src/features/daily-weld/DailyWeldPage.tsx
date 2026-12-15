@@ -16,6 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import type { WeldCheckResult, WeldProgress, WeldRow, WeldState } from '../../lib/types'
+import { openSettingsRoute } from '../../routes/navigation'
+import { GlobalConnectionRefs } from '../settings/GlobalConnectionRefs'
 
 const WELD_STEPS = ['录入计划', '拆分预览', '完成'] as const
 const EMPTY_STATE: WeldState = { configured: false, binding: { bound: false, name: '', path: '' }, usesBusinessSections: false, businessSections: [], sources: [], selected: '' }
@@ -263,6 +265,13 @@ export function DailyWeldPage({ openSettings }: { openSettings: () => void }) {
                 </>}
               <p className="text-sm text-muted-foreground">月度和周度汇总数据库由系统在写入时自动维护。</p>
               {!canSaveBinding && <p id={saveHintId} className="text-sm text-muted-foreground">当前版本尚未开放保存绑定。</p>}
+              <GlobalConnectionRefs
+                connectionIds={['teable']}
+                onOpenSettings={item => {
+                  setBindingOpen(false)
+                  openSettingsRoute({ item })
+                }}
+              />
               <DialogFooter>
                 <Button variant="outline" disabled={busy === 'binding'} onClick={() => changeBindingOpen(false)}>取消</Button>
                 {(!state.configured || !state.sources.length) && <Button variant="outline" onClick={() => { setBindingOpen(false); openSettings() }}>前往系统设置</Button>}

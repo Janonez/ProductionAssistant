@@ -20,6 +20,9 @@ import { Separator } from '../../components/ui/separator';
 import { Spinner } from '../../components/ui/spinner';
 import { formatDate } from '../../lib/calendar';
 import type { DailyField, DailyJobDetail, DailyRun } from '../../lib/types';
+import { openSettingsRoute, type SettingsDeepLinkItem } from '../../routes/navigation';
+import { GlobalConnectionRefs } from '../settings/GlobalConnectionRefs';
+import { SettingsDeepLinkHint } from '../settings/SettingsDeepLinkHint';
 import { getDailyMetrics } from './dailyFieldCache';
 import { mountStoredDocument, mountTemplate, snapshotEditor, timeScopes, type TokenChoice } from './messageTemplateAdapter';
 
@@ -56,7 +59,7 @@ function todayIso() {
   return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
 }
 
-export function createMessageRuntime(job: Job, callbacks: { back: () => void; changed: () => unknown; openSettings?: () => void; readLocal?: LocalData['read'] }) {
+export function createMessageRuntime(job: Job, callbacks: { back: () => void; changed: () => unknown; openSettings?: (item?: SettingsDeepLinkItem) => void; readLocal?: LocalData['read'] }) {
   let disposed = false;
   let sending = false;
   let serial: Promise<unknown> = Promise.resolve();
@@ -227,7 +230,7 @@ export function createMessageRuntime(job: Job, callbacks: { back: () => void; ch
   return runtime;
 }
 
-export function MessageTemplatePage({ id, back, changed, openSettings }: { id: string; back: () => void; changed: () => unknown; openSettings?: () => void }) {
+export function MessageTemplatePage({ id, back, changed, openSettings }: { id: string; back: () => void; changed: () => unknown; openSettings?: (item?: SettingsDeepLinkItem) => void }) {
   const local = useLocalData();
   const [job, setJob] = useState<Job>();
   const [error, setError] = useState('');
@@ -266,7 +269,7 @@ function MessageTemplateWorkspace({ job: initialJob, back, changed, openSettings
   job: Job;
   back: () => void;
   changed: () => unknown;
-  openSettings?: () => void;
+  openSettings?: (item?: SettingsDeepLinkItem) => void;
   readLocal: LocalData['read'];
 }) {
   const runtime = useMemo(
@@ -629,12 +632,14 @@ function MessageTemplateWorkspace({ job: initialJob, back, changed, openSettings
     />
 
     {!notificationConfigured && (
-      <Alert role="alert">
-        <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-          <span>通知渠道尚未配置。</span>
-          {openSettings && <Button variant="link" size="sm" className="h-auto p-0" onClick={openSettings}>通知设置</Button>}
-        </AlertDescription>
-      </Alert>
+      <SettingsDeepLinkHint
+        item="dingtalk"
+        message="尚未配置钉钉通知渠道，请先在设置中启用并配置。"
+        onOpenSettings={item => {
+          if (openSettings) openSettings(item);
+          else openSettingsRoute({ item });
+        }}
+      />
     )}
 
     <Card className="@container/template gap-0 overflow-hidden border-border/80 py-0 shadow-xs">
@@ -886,7 +891,7 @@ function MessageTemplateWorkspace({ job: initialJob, back, changed, openSettings
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label>本任务的指标范围</Label>
-              {openSettings && <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => { setSettingsOpen(false); openSettings(); }}>数据库设置</Button>}
+              {openSettings && <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => { setSettingsOpen(false); openSettings('teable'); }}>数据库设置</Button>}
             </div>
             <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-border/80 p-3">
               {sources.map(source => {
@@ -903,6 +908,13 @@ function MessageTemplateWorkspace({ job: initialJob, back, changed, openSettings
             </div>
           </div>
           {settingsError && <Alert variant="destructive" role="alert"><AlertDescription>{settingsError}</AlertDescription></Alert>}
+          <GlobalConnectionRefs
+            connectionIds={['teable']}
+            onOpenSettings={item => {
+              setSettingsOpen(false);
+              openSettingsRoute({ item });
+            }}
+          />
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setSettingsOpen(false)}>取消</Button>

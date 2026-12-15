@@ -45,3 +45,5 @@ export function openSettingsRoute(options?: { item?: SettingsDeepLinkItem }): bo
   notifyRouteChanged()
   return true
 }
+
+export const openSettings = openSettingsRoute

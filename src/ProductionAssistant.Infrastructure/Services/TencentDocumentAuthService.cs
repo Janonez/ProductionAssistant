@@ -66,7 +66,7 @@ public sealed class TencentDocumentAuthService(SettingsTencentSessionService set
         if (IsAccountUnauthenticatedOrExpired(verified))
             return BuildAccountLoginRequired(verified);
 
-        if (string.Equals(verified.DocumentAccess, "accessible", StringComparison.OrdinalIgnoreCase) &&
+        if (string.Equals(verified.DocumentAccess, "allowed", StringComparison.OrdinalIgnoreCase) &&
             string.Equals(verified.EditPermission, "editable", StringComparison.OrdinalIgnoreCase))
         {
             return new(
@@ -77,12 +77,13 @@ public sealed class TencentDocumentAuthService(SettingsTencentSessionService set
                 verified);
         }
 
-        if (verified.DocumentAccess is "denied" or "not-found" ||
-            verified.EditPermission is "read-only" or "readonly" or "denied")
+        // Vocabulary emitted by the Tencent worker: documentAccess allowed|denied|unknown, editPermission editable|read-only|unknown.
+        if (verified.DocumentAccess is "denied" ||
+            (verified.DocumentAccess is "allowed" && verified.EditPermission is "read-only"))
         {
             return new(
                 TencentDocumentAuthOutcome.DocumentReadOnlyOrDenied,
-                verified.EditPermission is "read-only" or "readonly" ? "DocumentReadOnly" : "DocumentAccessDenied",
+                verified.DocumentAccess is "denied" ? "DocumentAccessDenied" : "DocumentReadOnly",
                 string.IsNullOrWhiteSpace(verified.Message) ? "当前账号对该文档仅只读或无编辑权限。" : verified.Message,
                 RequiresSettingsRedirect: false,
                 verified);
@@ -96,14 +97,25 @@ public sealed class TencentDocumentAuthService(SettingsTencentSessionService set
             verified);
     }
 
+    // The worker reports authentication = required when the account must sign in (unknown / authenticated otherwise).
     private static bool IsAccountUnauthenticatedOrExpired(TencentSessionStatus status) =>
-        status.Authentication is "unauthenticated" or "expired" ||
-        status.Code is "AccountNotLoggedIn" or "SessionExpired" or "Unauthenticated";
+        status.Authentication is "required" ||
+        status.State is "login-required" ||
+        status.Code is "LoginRequired" or "LoginCredentialsMissing";
+
+    public static (TencentDocumentAuthOutcome Outcome, bool RequiresSettingsRedirect) ClassifySummary(TencentConnectionSummary summary) =>
+        summary.State switch
+        {
+            TencentConnectionState.Connected => (TencentDocumentAuthOutcome.AuthorizedReadWrite, false),
+            TencentConnectionState.NeedsLogin => (TencentDocumentAuthOutcome.AccountLoginRequired, true),
+            TencentConnectionState.AccessDenied or TencentConnectionState.ReadOnly => (TencentDocumentAuthOutcome.DocumentReadOnlyOrDenied, false),
+            _ => (TencentDocumentAuthOutcome.Unavailable, false)
+        };
 
     private static TencentDocumentAuthResult BuildAccountLoginRequired(TencentSessionStatus status)
     {
-        var expired = string.Equals(status.Authentication, "expired", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(status.Code, "SessionExpired", StringComparison.OrdinalIgnoreCase);
+        // A session that was confirmed before and now requires login has expired.
+        var expired = status.AuthenticationPreviouslyConfirmed;
         return new(
             TencentDocumentAuthOutcome.AccountLoginRequired,
             expired ? "SessionExpired" : "AccountNotLoggedIn",

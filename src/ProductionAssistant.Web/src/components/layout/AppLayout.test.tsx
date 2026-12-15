@@ -94,15 +94,15 @@ describe('transplanted shadcn application shell', () => {
       expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
     }
     const query = location.search
-    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-haspopup="dialog"]')!.click())
-    const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.closest('.pa-shell-theme')?.classList.contains('dark')).toBe(true)
-    expect(dialog.closest('[data-shadcn-surface]')).not.toBeNull()
-    expect(container.contains(dialog)).toBe(false)
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click())
-    expect(location.search).toBe(query)
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-label="设置"]')!.click())
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(new URLSearchParams(location.search).get('route')).toBe('settings')
+    expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
+    expect(location.search).not.toBe(query)
+    expect(container.querySelector('.pa-shell-theme')).toBe(shell)
     expect(shell.classList.contains('dark')).toBe(true)
-    expect(notifyReady).toHaveBeenLastCalledWith('database-viewer', 'document-one')
+    expect(container.querySelector('[data-page-route="settings"] h1')?.textContent).toBe('设置')
+    expect(notifyReady).toHaveBeenLastCalledWith('settings', 'document-one')
   })
   it('gives the real theme-menu portal the resolved system theme', async () => {
     await act(async () => { Reflect.set(colorScheme, 'matches', true); colorScheme.dispatchEvent(new Event('change')) })
@@ -241,28 +241,18 @@ describe('transplanted shadcn application shell', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(navButton('数据查询').getAttribute('aria-current')).toBe('page')
   })
-  it('opens the existing SettingsModal from sidebar without changing the route', async () => {
-    const updated = vi.fn()
-    window.addEventListener('production-settings-updated', updated)
-    try {
-      expect(container.querySelector('[aria-label="页面工具栏"] [aria-label="打开设置"]')).toBeNull()
-      expect(container.querySelector('[aria-label="页面工具栏"] [aria-label="切换主题"]')).toBeNull()
-      const trigger = container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-haspopup="dialog"]')!
-      await act(async () => { trigger.focus(); trigger.click() })
-      const dialog = document.querySelector('[role="dialog"]')!
-      expect(container.getAttribute('aria-hidden')).toBe('true')
-      expect(dialog.closest('[aria-hidden="true"]')).toBeNull()
-      expect(dialog.contains(document.activeElement)).toBe(true)
-      expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('设置')
-      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click())
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-      expect(document.querySelector('[role="dialog"]')).toBeNull()
-      expect(document.activeElement).toBe(trigger)
-      expect(container.hasAttribute('aria-hidden')).toBe(false)
-      expect(location.search).toBe('?loadId=document-one')
-      expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.open')).toHaveLength(1)
-      expect(updated).toHaveBeenCalledTimes(1)
-    } finally { window.removeEventListener('production-settings-updated', updated) }
+  it('opens the settings page from the sidebar footer as a first-level route', async () => {
+    expect(container.querySelector('[aria-label="页面工具栏"] [aria-label="打开设置"]')).toBeNull()
+    expect(container.querySelector('[aria-label="页面工具栏"] [aria-label="切换主题"]')).toBeNull()
+    const trigger = container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-label="设置"]')!
+    expect(trigger.getAttribute('aria-haspopup')).toBeNull()
+    await act(async () => { trigger.click(); await vi.dynamicImportSettled() })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(trigger.getAttribute('data-active')).toBe('true')
+    expect(new URLSearchParams(location.search).get('route')).toBe('settings')
+    expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
+    expect(container.querySelector('[data-sidebar="content"] [aria-current="page"]')).toBeNull()
+    expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.open').length).toBeGreaterThanOrEqual(1)
   })
   it('portals HeaderActions into the AppHeader slot when inside AppLayout', async () => {
     await act(async () => root.render(

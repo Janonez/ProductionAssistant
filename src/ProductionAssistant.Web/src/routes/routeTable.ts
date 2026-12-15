@@ -6,6 +6,7 @@ export const ROUTES = {
   productionMeeting: 'production-meeting',
   reportCenter: 'report-center',
   dailyReport: 'daily-report',
+  settings: 'settings',
 } as const
 
 export type RouteKey = typeof ROUTES[keyof typeof ROUTES]
@@ -23,6 +24,7 @@ const ROUTE_LAYOUTS: Partial<Record<RouteKey, RouteLayout>> = {
   [ROUTES.productionMeeting]: 'shell',
   [ROUTES.reportCenter]: 'shell',
   [ROUTES.dailyReport]: 'shell',
+  [ROUTES.settings]: 'shell',
 }
 const TASK_LAYOUTS: Partial<Record<Exclude<AutomationTaskFilter, ''>, RouteLayout>> = {
   tencent_sheet_fill: 'shell',
@@ -68,6 +70,18 @@ export const NAVIGATION_PLAN: { category: string; items: NavigationEntry[] }[] =
   { category: '数据管理', items: [{ name: '数据查询', route: ROUTES.databaseViewer }] },
   { category: '设置', items: [{ name: '设置' }] },
 ]
+export type GlobalConnectionId = 'tencent' | 'intranet' | 'teable'
+
+export const MODULE_CONNECTIONS: Partial<Record<string, readonly GlobalConnectionId[]>> = {
+  'production-message': ['teable'],
+  'daily-weld': ['teable'],
+  'daily-report:notion_fill': ['teable'],
+  'daily-report:daily_report': ['teable'],
+  'report-center': ['intranet'],
+  'daily-report:tencent_sheet_fill': ['tencent', 'teable'],
+  'database-viewer': ['teable'],
+}
+
 export const SIDEBAR_MODULES = NAVIGATION_PLAN.flatMap(group => group.items
   .filter((item): item is NavigationEntry & { route: RouteKey } => !!item.route)
   .map(item => ({ ...item, category: group.category })))

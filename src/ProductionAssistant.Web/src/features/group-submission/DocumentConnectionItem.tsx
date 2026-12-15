@@ -5,7 +5,7 @@ import { Badge } from '../../components/ui/badge'
 import { Item, ItemMedia, ItemContent, ItemTitle, ItemActions } from '../../components/ui/item'
 import { Spinner } from '../../components/ui/spinner'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../../components/ui/tooltip'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '../../components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '../../components/ui/dropdown-menu'
 
 export type TencentSessionStatus = {
   state: 'closed' | 'login-required' | 'authenticated' | 'access-denied' | 'loading' | 'unverified' | 'unavailable' | 'profile-busy'
@@ -46,8 +46,8 @@ export type DocumentSessionEvidence = Omit<TencentSessionStatus, 'editPermission
 }
 
 export type ConnectionStatus = 'unconfigured' | 'loadingSummary' | 'summaryUnavailable' | 'notConnected' | 'checking' | 'connected' | 'notLoggedIn' | 'invalidLink' | 'readOnly' | 'accessDenied'
-export type DocumentConnectionState = { state: ConnectionStatus; documentName?: string; checkedAt?: string }
-export type ConnectionAction = 'connect' | 'readSummary' | 'check' | 'open' | 'login' | 'replace'
+export type DocumentConnectionState = { state: ConnectionStatus; documentName?: string; checkedAt?: string; reason?: string }
+export type ConnectionAction = 'connect' | 'readSummary' | 'check' | 'open' | 'replace'
 const states: Record<ConnectionStatus, { label?: string; action?: ConnectionAction; button?: string; className?: string }> = {
   unconfigured: { action: 'connect', button: '连接' },
   loadingSummary: { label: '读取连接状态…', className: 'text-muted-foreground' },
@@ -55,7 +55,7 @@ const states: Record<ConnectionStatus, { label?: string; action?: ConnectionActi
   notConnected: { label: '未连接', action: 'check', button: '连接' },
   checking: { label: '检测中…' },
   connected: { label: '已连接', action: 'open', button: '打开文档', className: 'border-emerald-600/30 text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-400' },
-  notLoggedIn: { label: '需要重新登录', action: 'login', button: '扫码登录', className: 'border-destructive/40 text-destructive' },
+  notLoggedIn: { label: '需要重新登录', className: 'border-destructive/40 text-destructive' },
   invalidLink: { label: '不是表格链接', action: 'replace', button: '更换文档', className: 'border-destructive/40 text-destructive' },
   readOnly: { label: '只读', action: 'open', button: '打开文档', className: 'border-destructive/40 text-destructive' },
   accessDenied: { label: '无编辑权限', action: 'check', button: '重新检测', className: 'border-destructive/40 text-destructive' },
@@ -79,9 +79,9 @@ function confirmationAge(checkedAt?: string) {
   return { label, stale: minutes >= 1440, absolute: new Date(time).toLocaleString('zh-CN') }
 }
 
-export function DocumentConnectionItem({ connection, url, draft, editing, busy, checking, locked, onDraft, onAction, onCancel, onCopy, onClear }: {
+export function DocumentConnectionItem({ connection, url, draft, editing, busy, checking, locked, onDraft, onAction, onCancel, onCopy }: {
   connection: DocumentConnectionState; url: string; draft: string; editing: boolean; busy: boolean; checking?: boolean; locked?: boolean
-  onDraft: (value: string) => void; onAction: (action: ConnectionAction) => void; onCancel: () => void; onCopy: () => void; onClear: () => void
+  onDraft: (value: string) => void; onAction: (action: ConnectionAction) => void; onCancel: () => void; onCopy: () => void
 }) {
   const view = states[connection.state]
   const age = connection.state === 'connected' ? confirmationAge(connection.checkedAt) : undefined
@@ -107,7 +107,7 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
       {editing ? <><Button type="submit" size="sm" disabled={busy || locked || !draft.trim()}>连接</Button>{url && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>取消</Button>}</>
         : <>{view.action && <Button type="button" size="sm" variant="outline" disabled={busy || (locked && view.action === 'replace')} onClick={() => onAction(view.action!)}>{view.button}{view.action === 'open' && <ExternalLink aria-hidden="true" />}</Button>}
           <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className="size-8" aria-label="文档更多操作" disabled={busy}><MoreHorizontal aria-hidden="true" /></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => onAction('check')}>重新检测</DropdownMenuItem><DropdownMenuItem disabled={locked} onSelect={() => onAction('replace')}>更换文档</DropdownMenuItem><DropdownMenuItem onSelect={onCopy}>复制链接</DropdownMenuItem><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onSelect={onClear}>清除登录状态</DropdownMenuItem></DropdownMenuContent>
+            <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => onAction('check')}>重新检测</DropdownMenuItem><DropdownMenuItem disabled={locked} onSelect={() => onAction('replace')}>更换文档</DropdownMenuItem><DropdownMenuItem onSelect={onCopy}>复制链接</DropdownMenuItem></DropdownMenuContent>
           </DropdownMenu></>}
     </ItemActions>
   </Item>

@@ -17,6 +17,19 @@ public sealed partial class OperationDispatcher
         IDataProvider? dataProvider = null)
     {
         var settings = BusinessDatabaseSettingsStore.Load();
+        if (payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("clear", out var clearEl) &&
+            clearEl.ValueKind == JsonValueKind.True)
+        {
+            TeableSettingsStore.Clear();
+            settings.CachedDataSources.Clear();
+            settings.DataSourcesCachedAtUtc = null;
+            settings.TeableConfigured = false;
+            BusinessDatabaseSettingsStore.Save(settings);
+            InvalidateGroupSubmissionCatalogCache();
+            return SettingsResult("已清空 Teable 本地凭据。", settings);
+        }
+
         var connection = TeableSettingsStore.Load();
         var serverUrl = ReadString(payload, "serverUrl").Trim();
         var newToken = ReadString(payload, "token").Trim();
@@ -139,12 +152,40 @@ public sealed partial class OperationDispatcher
             (payload.TryGetProperty("permissionTargets", out _) || payload.TryGetProperty("refreshPermissions", out _)))
             throw new InvalidOperationException("填写位置权限由填报服务在执行时检查。");
 
+        var documentUrl = ReadString(payload, "documentUrl");
+        var jobId = ReadString(payload, "id");
+        int? configRevision = payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("configRevision", out var revision) &&
+            revision.ValueKind == JsonValueKind.Number &&
+            revision.TryGetInt32(out var value)
+                ? value
+                : null;
+
+        if (action == "Verify" && !string.IsNullOrWhiteSpace(jobId))
+        {
+            var authResult = await AppServices.TencentDocumentAuth.AuthenticateDocumentAsync(
+                documentUrl,
+                cancellationToken,
+                jobId,
+                configRevision);
+            return authResult.Status with
+            {
+                PermissionCheck = null,
+                DocumentAuthOutcome = authResult.Outcome.ToString(),
+                RequiresSettingsRedirect = authResult.RequiresSettingsRedirect,
+                Code = authResult.Status.Code ?? authResult.Code,
+                Message = string.IsNullOrWhiteSpace(authResult.Status.Message)
+                    ? authResult.Message
+                    : authResult.Status.Message
+            };
+        }
+
         var status = await AppServices.SettingsTencentSessions.ExecuteAccountActionAsync(
             action,
-            ReadString(payload, "documentUrl"),
+            documentUrl,
             cancellationToken,
-            ReadString(payload, "id"),
-            payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("configRevision", out var revision) && revision.ValueKind == JsonValueKind.Number && revision.TryGetInt32(out var value) ? value : null,
+            jobId,
+            configRevision,
             ReadString(payload, "loginOperationId"),
             payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("confirmClear", out var confirmation) && confirmation.ValueKind == JsonValueKind.True);
         return status with { PermissionCheck = null };

@@ -143,24 +143,14 @@ describe('App host navigation compatibility', () => {
     expect(navigationCalls()).toEqual([])
   })
 
-  it('dispatches production-settings-updated and no longer requests settings.close', async () => {
-    const order: string[] = []
-    const updated = () => { order.push('production-settings-updated') }
-    window.addEventListener('production-settings-updated', updated)
-    try {
-      await act(async () => { sidebarButton('设置').click() })
-      expect(document.querySelector('[role="dialog"]')).not.toBeNull()
-      invoke.mockImplementation(() => Promise.resolve({}))
-
-      await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click() })
-
-      expect(order).toEqual(['production-settings-updated'])
-      expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.close')).toEqual([])
-      expect(document.querySelector('[role="dialog"]')).toBeNull()
-      expect(navigationCalls()).toEqual([])
-    } finally {
-      window.removeEventListener('production-settings-updated', updated)
-    }
+  it('switches to the settings page route without a dialog or host navigation', async () => {
+    await act(async () => { sidebarButton('设置').click() })
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get('route')).toBe('settings')
+    expect(params.get('loadId')).toBe('initial')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.close')).toEqual([])
+    expect(navigationCalls()).toEqual([])
   })
 })
 
@@ -329,7 +319,7 @@ describe('App host navigation contracts', () => {
     }
   })
 
-  it('opens and closes settings over the current module', async () => {
+  it('opens settings as a page and returns to the current module with the history back button', async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const invoke = vi.fn()
     const notifyReady = vi.fn()
@@ -361,10 +351,10 @@ describe('App host navigation contracts', () => {
       const settings = [...container.querySelectorAll<HTMLButtonElement>('.sidebar button')]
         .find(button => button.textContent?.trim() === '设置')!
       await act(async () => { settings.click() })
-      expect(document.querySelector('[role="dialog"]')).not.toBeNull()
-      expect(container.querySelector('[data-page-route]')?.getAttribute('data-page-route')).toBe('production-message')
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      expect(container.querySelector('[data-page-route]')?.getAttribute('data-page-route')).toBe('settings')
 
-      await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click() })
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-slot="history-back"]')!.click(); await vi.dynamicImportSettled() })
       expect(document.querySelector('[role="dialog"]')).toBeNull()
       expect(container.querySelector('[data-page-route]')?.getAttribute('data-page-route')).toBe('production-message')
     } finally {

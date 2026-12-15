@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { resolveHostRoute } from './index'
 import { notifyRouteChanged } from './navigation'
 
 export type RouteHistoryState = {
@@ -9,6 +10,9 @@ export type RouteHistoryState = {
 export function normalizeHistorySearch(search: string): string {
   const raw = search.startsWith('?') ? search.slice(1) : search
   const params = new URLSearchParams(raw)
+  if (params.has('route')) {
+    params.set('route', resolveHostRoute(raw).route)
+  }
   const serialized = params.toString()
   return serialized ? `?${serialized}` : ''
 }
@@ -50,38 +54,36 @@ export function stepHistoryForward(state: RouteHistoryState): { state: RouteHist
 
 export function useRouteHistory(currentSearch: string) {
   const [history, setHistory] = useState<RouteHistoryState>(() => createInitialHistory(currentSearch))
+  const historyRef = useRef(history)
+  historyRef.current = history
 
   useEffect(() => {
-    setHistory(previous => pushHistoryEntry(previous, currentSearch))
+    setHistory(previous => {
+      const next = pushHistoryEntry(previous, currentSearch)
+      historyRef.current = next
+      return next
+    })
   }, [currentSearch])
 
   const canGoBack = history.index > 0
   const canGoForward = history.index < history.entries.length - 1
 
   const goBack = useCallback(() => {
-    let target: string | null = null
-    setHistory(previous => {
-      const stepped = stepHistoryBack(previous)
-      target = stepped.target
-      return stepped.state
-    })
-    if (target !== null) {
-      window.history.replaceState(null, '', target || window.location.pathname)
-      notifyRouteChanged()
-    }
+    const stepped = stepHistoryBack(historyRef.current)
+    if (stepped.target === null) return
+    historyRef.current = stepped.state
+    setHistory(stepped.state)
+    window.history.replaceState(null, '', stepped.target || window.location.pathname)
+    notifyRouteChanged()
   }, [])
 
   const goForward = useCallback(() => {
-    let target: string | null = null
-    setHistory(previous => {
-      const stepped = stepHistoryForward(previous)
-      target = stepped.target
-      return stepped.state
-    })
-    if (target !== null) {
-      window.history.replaceState(null, '', target || window.location.pathname)
-      notifyRouteChanged()
-    }
+    const stepped = stepHistoryForward(historyRef.current)
+    if (stepped.target === null) return
+    historyRef.current = stepped.state
+    setHistory(stepped.state)
+    window.history.replaceState(null, '', stepped.target || window.location.pathname)
+    notifyRouteChanged()
   }, [])
 
   return {

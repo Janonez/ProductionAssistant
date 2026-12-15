@@ -1,0 +1,257 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ThemeProvider } from '../../components/layout/ThemeProvider'
+import { ThemeSwitch } from '../../components/layout/ThemeSwitch'
+import { SettingsPage } from './SettingsPage'
+import { resetGlobalConnectionsStore, type SettingsStateSnapshot } from './useGlobalConnections'
+
+const { invoke, notifyTheme } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  notifyTheme: vi.fn(),
+}))
+
+vi.mock('../../bridge/index', () => ({
+  invoke,
+  notifyTheme,
+}))
+
+const baseSettings = (): SettingsStateSnapshot => ({
+  notion: {
+    provider: 'Teable',
+    serverUrl: 'https://app.teable.cn',
+    configured: true,
+    rootPageId: '',
+    dataSourceCount: 3,
+    lastSyncedAt: '2026-12-10 08:30',
+    sources: [],
+  },
+  notification: {
+    enabled: true,
+    channelName: '生产管理群',
+    webhookConfigured: true,
+    secretConfigured: true,
+    connected: true,
+    status: '连接正常',
+    checkedAt: '2026-12-10 08:35',
+    rules: [
+      { eventType: 'task_failed', name: '任务执行失败', enabled: true, level: 'error' },
+      { eventType: 'sync_warning', name: '数据同步告警', enabled: false, level: 'warning' },
+    ],
+  },
+  version: '1.8.1',
+})
+
+let container: HTMLDivElement
+let root: Root
+let currentSettings: SettingsStateSnapshot
+
+const button = (text: string, scope: ParentNode = document) =>
+  [...scope.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.trim() === text)!
+
+const setInput = async (input: HTMLInputElement, value: string) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+const mount = async (search = '?route=settings') => {
+  window.history.replaceState(null, '', search)
+  await act(async () => {
+    root.render(
+      <ThemeProvider>
+        <ThemeSwitch />
+        <SettingsPage search={search} />
+      </ThemeProvider>,
+    )
+  })
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  localStorage.clear()
+  resetGlobalConnectionsStore()
+  currentSettings = baseSettings()
+  Element.prototype.scrollIntoView = vi.fn()
+  invoke.mockReset().mockImplementation(async (operation: string, payload?: Record<string, unknown>) => {
+    if (operation === 'settings.open') return structuredClone(currentSettings)
+    if (operation === 'settings.tencentSessionStatus') {
+      return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
+    }
+    if (operation === 'report.getState') {
+      return { reportUrl: 'https://fr.internal.local', authenticated: true, credentialsConfigured: true }
+    }
+    if (operation === 'data.testConnection') {
+      return { succeeded: true, message: 'Teable 连接测试成功', namespaceCount: 2 }
+    }
+    if (operation === 'settings.saveConnection') {
+      if (payload?.clear) {
+        currentSettings = { ...currentSettings, notion: { ...currentSettings.notion, serverUrl: '', configured: false, dataSourceCount: 0, lastSyncedAt: '' } }
+        return { state: structuredClone(currentSettings), message: '已清空 Teable 本地凭据。' }
+      }
+      currentSettings = { ...currentSettings, notion: { ...currentSettings.notion, serverUrl: String(payload?.serverUrl ?? ''), configured: true } }
+      return { state: structuredClone(currentSettings), message: '连接已保存' }
+    }
+    if (operation === 'settings.saveNotification') {
+      currentSettings = {
+        ...currentSettings,
+        notification: {
+          ...currentSettings.notification,
+          enabled: Boolean(payload?.enabled),
+          channelName: String(payload?.channelName || '生产管理群'),
+        },
+      }
+      return { state: structuredClone(currentSettings), message: '通知设置已保存' }
+    }
+    if (operation === 'settings.saveNotificationRules') {
+      currentSettings = {
+        ...currentSettings,
+        notification: { ...currentSettings.notification, rules: (payload?.rules as SettingsStateSnapshot['notification']['rules']) ?? [] },
+      }
+      return { state: structuredClone(currentSettings), message: '通知规则已保存' }
+    }
+    if (operation === 'report.saveConfig') {
+      if (payload?.clearSession) return { reportUrl: 'https://fr.internal.local', authenticated: false, credentialsConfigured: true }
+      return { reportUrl: String(payload?.reportUrl ?? ''), authenticated: false, credentialsConfigured: true }
+    }
+    return {}
+  })
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  resetGlobalConnectionsStore()
+  container.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('SettingsPage', () => {
+  it('enforces whole-page single-open accordion exclusivity and retains drafts across collapse', async () => {
+    await mount('?route=settings&open=teable')
+    const teableItem = container.querySelector<HTMLElement>('[data-settings-item="teable"]')!
+    const dingItem = container.querySelector<HTMLElement>('[data-settings-item="dingtalk"]')!
+    expect(teableItem.getAttribute('data-state')).toBe('open')
+    expect(dingItem.getAttribute('data-state')).toBe('closed')
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+    expect(document.activeElement).toBe(teableItem.querySelector('[data-slot="accordion-trigger"]'))
+
+    // Edit Teable draft URL & check Primary button state
+    const urlInput = container.querySelector<HTMLInputElement>('input[aria-label="实例地址"]')!
+    const saveTeableBtn = button('保存并连接', container)
+    expect(saveTeableBtn.disabled).toBe(true)
+    await setInput(urlInput, 'https://draft.teable.cn///')
+    await act(async () => { urlInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(urlInput.value).toBe('https://draft.teable.cn')
+    expect(saveTeableBtn.disabled).toBe(false)
+
+    // Expanding DingTalk automatically collapses Teable while preserving the Teable draft
+    await act(async () => { dingItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
+    expect(dingItem.getAttribute('data-state')).toBe('open')
+    expect(teableItem.getAttribute('data-state')).toBe('closed')
+
+    await act(async () => { teableItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
+    expect(teableItem.getAttribute('data-state')).toBe('open')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="实例地址"]')!.value).toBe('https://draft.teable.cn')
+  })
+
+  it('masks credentials without plaintext backfill, supports test-before-save, and clears credentials', async () => {
+    await mount('?route=settings&open=teable')
+    const tokenInput = container.querySelector<HTMLInputElement>('input[aria-label="API 令牌"]')!
+    expect(tokenInput.value).toBe('••••••••••••')
+    const selectSpy = vi.spyOn(tokenInput, 'select')
+    await act(async () => { tokenInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    expect(selectSpy).toHaveBeenCalled()
+
+    // Test connection sends draft URL and empty token when mask is untouched
+    const urlInput = container.querySelector<HTMLInputElement>('input[aria-label="实例地址"]')!
+    await setInput(urlInput, 'https://next.teable.cn')
+    await act(async () => { button('测试连接', container).click() })
+    expect(invoke).toHaveBeenCalledWith('data.testConnection', { serverUrl: 'https://next.teable.cn', token: '', tokenChanged: false }, 60000)
+    expect(container.textContent).toContain('Teable 连接测试成功')
+
+    // Save connection sends draft URL and empty token
+    await act(async () => { button('保存并连接', container).click() })
+    expect(invoke).toHaveBeenCalledWith('settings.saveConnection', { serverUrl: 'https://next.teable.cn', token: '', rootPageId: '' }, 60000)
+
+    // Clear credentials calls clear: true
+    await act(async () => { button('清空凭据', container).click() })
+    expect(invoke).toHaveBeenCalledWith('settings.saveConnection', { clear: true }, 60000)
+    expect(urlInput.value).toBe('')
+  })
+
+  it('auto-expands on connection failure with collapsed technical details', async () => {
+    invoke.mockImplementation(async (operation: string) => {
+      if (operation === 'settings.open') return structuredClone(currentSettings)
+      if (operation === 'settings.tencentSessionStatus') {
+        return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
+      }
+      if (operation === 'report.getState') return { reportUrl: 'https://fr.internal.local', authenticated: false, credentialsConfigured: true }
+      if (operation === 'data.testConnection') return { succeeded: false, message: 'HTTP 401 Unauthorized', namespaceCount: 0 }
+      return {}
+    })
+
+    await mount('?route=settings&open=teable')
+    await act(async () => { button('测试连接', container).click() })
+
+    const teableItem = container.querySelector<HTMLElement>('[data-settings-item="teable"]')!
+    expect(teableItem.getAttribute('data-state')).toBe('open')
+    const alert = teableItem.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain('连接 Teable 失败')
+    const details = alert.querySelector('details')!
+    expect(details.open).toBe(false)
+    expect(details.querySelector('summary')?.textContent).toBe('查看技术详情')
+    expect(details.textContent).toContain('HTTP 401 Unauthorized')
+  })
+
+  it('saves notification rules immediately on Switch toggle with no bottom save button', async () => {
+    await mount('?route=settings&open=rules')
+    const rulesItem = container.querySelector<HTMLElement>('[data-settings-item="rules"]')!
+    expect(rulesItem.textContent).toContain('已启用 1 / 2 条')
+    expect([...rulesItem.querySelectorAll('button')].some(b => b.textContent?.includes('保存'))).toBe(false)
+
+    const secondSwitch = rulesItem.querySelector<HTMLButtonElement>('[role="switch"][aria-label="通知规则：数据同步告警"]')!
+    await act(async () => { secondSwitch.click() })
+    expect(invoke).toHaveBeenCalledWith('settings.saveNotificationRules', {
+      rules: [
+        { eventType: 'task_failed', name: '任务执行失败', enabled: true, level: 'error' },
+        { eventType: 'sync_warning', name: '数据同步告警', enabled: true, level: 'warning' },
+      ],
+    })
+  })
+
+  it('handles Tencent QR login inline waiting and cancel rollback using settings.tencentSession* operations', async () => {
+    await mount('?route=settings&open=tencent')
+    expect(invoke).toHaveBeenCalledWith('settings.tencentSessionStatus', {}, 15000)
+
+    await act(async () => { button('重新扫码登录', container).click() })
+    expect(container.textContent).toContain('等待扫码登录…')
+    expect(invoke).toHaveBeenCalledWith('settings.tencentSessionLoginBegin', expect.objectContaining({ documentUrl: 'https://docs.qq.com/' }), 35000)
+    expect(invoke.mock.calls.some(([op]) => /^tencentSheet\.session(Status|Verify|Clear|LoginBegin|LoginStatus|LoginCancel)\b/.test(op))).toBe(false)
+
+    // Cancel rolls back inline waiting state without leaving dialog stuck
+    await act(async () => { button('取消', container).click() })
+    expect(invoke).toHaveBeenCalledWith('settings.tencentSessionLoginCancel', { documentUrl: 'https://docs.qq.com/' }, 15000)
+    expect(container.textContent).not.toContain('等待扫码登录…')
+  })
+
+  it('syncs Appearance segmented Tabs bidirectionally with ThemeSwitch and renders About rows', async () => {
+    await mount('?route=settings')
+    const darkTab = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find(el => el.textContent === '深色')!
+    await act(async () => {
+      darkTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      darkTab.click()
+    })
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+
+    const aboutSection = container.querySelector('section[aria-label="关于"]')!
+    expect(aboutSection.textContent).toContain('1.8.1')
+    expect(aboutSection.textContent).toContain('Electron + .NET Sidecar')
+    expect(aboutSection.textContent).toContain('React + TypeScript')
+    expect(aboutSection.textContent).toContain('Windows 当前用户加密')
+  })
+})

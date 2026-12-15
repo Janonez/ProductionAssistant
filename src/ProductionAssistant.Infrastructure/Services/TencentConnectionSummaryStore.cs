@@ -43,6 +43,12 @@ public sealed record TencentConnectionEvent(DateTimeOffset ObservedAt, TencentCo
 
 public sealed record TencentLegacyConnection(string TaskId, int ConfigRevision, DateTimeOffset CheckedAt, string? DocumentName);
 
+public sealed record TencentProfileSummary(
+    bool HasConfirmedAccount,
+    DateTimeOffset? ConfirmedAt,
+    TencentConnectionInvalidation? ProfileReason,
+    DateTimeOffset? InvalidatedAt);
+
 public sealed class TencentConnectionSummaryStore
 {
     public const string FileName = "tencent-connection-summaries.json";
@@ -53,7 +59,8 @@ public sealed class TencentConnectionSummaryStore
 
     private sealed record Snapshot(Dictionary<string, TencentConnectionSummary> Documents, Guid? ProfileGeneration = null,
         string? AccountId = null, DateTimeOffset? LoginExpiresAt = null, DateTimeOffset? ProfileInvalidatedAt = null,
-        TencentConnectionInvalidation? ProfileReason = null, string? ProfileSource = null, string? ProfileReasonCode = null);
+        TencentConnectionInvalidation? ProfileReason = null, string? ProfileSource = null, string? ProfileReasonCode = null,
+        DateTimeOffset? ProfileConfirmedAt = null);
 
     public TencentConnectionSummaryStore(string dataDirectory, Action<string>? diagnostic = null)
     {
@@ -76,6 +83,27 @@ public sealed class TencentConnectionSummaryStore
             snapshot = _store.Read();
         }
         return ForDocument(snapshot, document);
+    }
+
+    public TencentProfileSummary ReadProfileSummary()
+    {
+        if (!File.Exists(_path)) _diagnostic($"{FileName} 缺失，文档连接状态使用默认值。");
+        var snapshot = _store.Read();
+        if (snapshot.ProfileGeneration is not null && ProfileGeneration(create: false) != snapshot.ProfileGeneration)
+        {
+            Apply(new(DateTimeOffset.UtcNow, Invalidation: TencentConnectionInvalidation.ProfileChanged));
+            snapshot = _store.Read();
+        }
+
+        var hasConfirmedAccount = snapshot.ProfileReason is null &&
+            (snapshot.AccountId is not null || snapshot.Documents.Values.Any(d => d.State == TencentConnectionState.Connected));
+        var confirmedAt = snapshot.ProfileConfirmedAt ?? snapshot.Documents.Values
+            .Where(d => d.State == TencentConnectionState.Connected && d.ConfirmedAt is not null)
+            .Select(d => d.ConfirmedAt)
+            .DefaultIfEmpty()
+            .Max();
+
+        return new(hasConfirmedAccount, confirmedAt, snapshot.ProfileReason, snapshot.ProfileInvalidatedAt);
     }
 
     internal Guid? ProfileGeneration(bool create)
@@ -162,7 +190,8 @@ public sealed class TencentConnectionSummaryStore
                 ProfileInvalidatedAt = shared ? observation.ObservedAt : snapshot.ProfileInvalidatedAt,
                 ProfileReason = shared ? reason : observation.AuthenticationConfirmed ? null : snapshot.ProfileReason,
                 ProfileSource = shared ? source : observation.AuthenticationConfirmed ? null : snapshot.ProfileSource,
-                ProfileReasonCode = shared ? (reasonCode ?? reason?.ToString()) : observation.AuthenticationConfirmed ? null : snapshot.ProfileReasonCode
+                ProfileReasonCode = shared ? (reasonCode ?? reason?.ToString()) : observation.AuthenticationConfirmed ? null : snapshot.ProfileReasonCode,
+                ProfileConfirmedAt = cleared ? null : observation.AuthenticationConfirmed ? observation.ObservedAt : snapshot.ProfileConfirmedAt
             };
             foreach (var row in before.Values)
             {

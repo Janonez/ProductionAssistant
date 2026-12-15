@@ -43,6 +43,7 @@ beforeEach(() => {
       items: [{ date: `${payload!.month}-01T00:00:00`, status: hasExistingData ? 'existing' : 'missing', existingQuantity: hasExistingData ? 4 : null }],
     })
     if (operation === 'weld.write') return Promise.resolve({ succeeded: true, message: '已写入 Teable。' })
+    if (operation === 'settings.open') return Promise.resolve({ serverUrl: 'https://teable.example', tokenMasked: '••••', hasSavedToken: true, dataSourceCount: 1, notificationEnabled: false, notificationChannels: [] })
     throw new Error(`Unexpected operation: ${operation}`)
   })
 })

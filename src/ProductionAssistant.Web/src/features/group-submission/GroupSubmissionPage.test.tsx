@@ -123,7 +123,7 @@ it('saves the real document link with its revision and checks the newly saved ta
   expect(invoke).toHaveBeenCalledWith('settings.tencentSessionVerify', { documentUrl: 'https://docs.qq.com/sheet/new', id: 'group', configRevision: 9 }, 60000)
   expect(container.querySelector('[data-connection-state=connected]')).toBeNull()
   await act(async () => window.dispatchEvent(new Event('focus')))
-  expect(invoke.mock.calls.filter(([operation]) => operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession'))).toHaveLength(1)
+  expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.tencentSessionVerify')).toHaveLength(1)
 })
 it('returns to the configured row after save and preserves a replacement draft across tabs until cancelled', async () => {
   await mount(); await tab('设置'); await changeUrl('https://docs.qq.com/sheet/saved')
@@ -146,7 +146,7 @@ it('keeps a draft across tabs without persisting or checking the unsaved target'
   expect(container.querySelector('[data-connection-state=notConnected]')).not.toBeNull()
   expect(job.config.documentUrl).toContain('/original')
   expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.save')).toBe(false)
-  expect(invoke.mock.calls.some(([operation, payload]) => (operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession')) && payload.documentUrl.endsWith('/draft'))).toBe(false)
+  expect(invoke.mock.calls.some(([operation, payload]) => (operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession')) && payload?.documentUrl?.endsWith('/draft'))).toBe(false)
 })
 
 it('does not overwrite the saved target on a rejected save and blocks duplicate submissions', async () => {

@@ -45,7 +45,8 @@ public sealed class TencentSessionService(TencentSheetService worker, SettingsTe
                 await worker.CloseSessionAsync();
                 return TencentSessionStatus.Closed;
             }
-            var config = new JsonObject { ["documentUrl"] = documentUrl, ["timeout"] = 15,
+            var workerUrl = SettingsTencentSessionService.ResolveWorkerDocumentUrl(documentUrl ?? string.Empty, jobId);
+            var config = new JsonObject { ["documentUrl"] = string.IsNullOrEmpty(workerUrl) ? documentUrl : workerUrl, ["timeout"] = 15,
                 ["configRevision"] = configRevision, ["loginOperationId"] = loginOperationId };
             if (!string.IsNullOrWhiteSpace(jobId))
             {
@@ -68,6 +69,8 @@ public sealed class TencentSessionService(TencentSheetService worker, SettingsTe
             if (status.QrImage is not null && (!status.QrImage.StartsWith("data:image/png;base64,", StringComparison.Ordinal) ||
                 status.QrImage.Length > 133360 || status.LoginState != "waiting" || string.IsNullOrWhiteSpace(status.LoginOperationId)))
                 throw new InvalidOperationException("扫码图像响应无效。");
+            if (!string.IsNullOrEmpty(documentUrl) && workerUrl != documentUrl)
+                status = status with { TargetDocumentUrl = documentUrl };
             return status;
         }
         catch (TencentProfileBusyException) { return TencentSessionStatus.ProfileBusy; }

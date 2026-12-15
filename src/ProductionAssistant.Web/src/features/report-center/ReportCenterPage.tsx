@@ -17,6 +17,9 @@ import { Separator } from '../../components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { formatDate } from '../../lib/calendar'
 import type { ReportCenterState, ReportRunProgress, ReportRunSummary } from '../../lib/types'
+import { openSettingsRoute } from '../../routes/navigation'
+import { GlobalConnectionRefs } from '../settings/GlobalConnectionRefs'
+import { GLOBAL_CONNECTION_MODULES, resolveIntranetConnectionState } from '../settings/useGlobalConnections'
 
 type Config = { sourceRoot: string; outputRoot: string; reportUrl: string; username: string; password: string }
 const period = (offset = 0) => {
@@ -337,6 +340,25 @@ export function ReportCenterPage() {
             </div>
           </fieldset>
           {settingsError && <Alert variant="destructive" role="alert"><AlertDescription>{settingsError}</AlertDescription></Alert>}
+          <GlobalConnectionRefs
+            connectionIds={['intranet']}
+            connectionsOverride={
+              state
+                ? {
+                    intranet: {
+                      id: 'intranet',
+                      name: '内网系统 / 帆软',
+                      ...resolveIntranetConnectionState(state),
+                      modules: GLOBAL_CONNECTION_MODULES.intranet,
+                    },
+                  }
+                : undefined
+            }
+            onOpenSettings={item => {
+              setSettingsOpen(false)
+              openSettingsRoute({ item })
+            }}
+          />
           <DialogFooter>
             <DialogClose asChild>
               <Button variant="outline" type="button" disabled={!!busy}>取消</Button>

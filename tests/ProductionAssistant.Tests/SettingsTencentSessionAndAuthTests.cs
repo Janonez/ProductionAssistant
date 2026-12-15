@@ -63,9 +63,15 @@ public sealed class SettingsTencentSessionAndAuthTests : IDisposable
         using var loginCancelLease = registry.Begin("req-cancel-1", "settings.tencentSessionLoginCancel", exclusive: true);
         using var verifyLease = registry.Begin("req-verify-1", "settings.tencentSessionVerify", exclusive: false);
         using var clearLease = registry.Begin("req-clear-1", "settings.tencentSessionClear", exclusive: true);
+        using var saveRulesLease = registry.Begin("req-rules-1", "settings.saveNotificationRules", exclusive: true);
+        using var saveConnLease = registry.Begin("req-conn-1", "settings.saveConnection", exclusive: true);
 
         Assert.Throws<InvalidOperationException>(() =>
             registry.Begin("req-clear-2", "settings.tencentSessionClear", exclusive: true));
+        Assert.Throws<InvalidOperationException>(() =>
+            registry.Begin("req-rules-2", "settings.saveNotificationRules", exclusive: true));
+        Assert.Throws<InvalidOperationException>(() =>
+            registry.Begin("req-conn-2", "settings.saveConnection", exclusive: true));
     }
 
     [Fact]
@@ -79,13 +85,9 @@ public sealed class SettingsTencentSessionAndAuthTests : IDisposable
         Assert.Equal(TencentDocumentAuthOutcome.InvalidDocumentUrl, invalid.Outcome);
         Assert.False(invalid.RequiresSettingsRedirect);
 
-        // 2. Account unauthenticated -> redirect to Settings
+        // 2. Account requires login (never confirmed) -> redirect to Settings
         await using (var unauthWorker = CreateScriptWorker("unauth.cjs", """
-            if (req.operation === 'sessionStatus') {
-                respond({ state: 'closed', browserOpen: false, authentication: 'unauthenticated', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '未登录。', code: 'AccountNotLoggedIn' });
-            } else {
-                respond({ state: 'closed', browserOpen: false, authentication: 'unauthenticated', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '未登录。', code: 'AccountNotLoggedIn' });
-            }
+            respond({ state: 'login-required', browserOpen: false, authentication: 'required', authenticationSource: 'server', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '需要登录。' });
             """))
         {
             var unauth = await new TencentDocumentAuthService(new SettingsTencentSessionService(unauthWorker))
@@ -95,12 +97,36 @@ public sealed class SettingsTencentSessionAndAuthTests : IDisposable
             Assert.True(unauth.RequiresSettingsRedirect);
         }
 
+        // 2b. Previously confirmed login now requires sign-in -> expired, still redirect to Settings
+        await using (var expiredWorker = CreateScriptWorker("expired.cjs", """
+            respond({ state: 'login-required', browserOpen: false, authentication: 'required', authenticationSource: 'server', authenticationPreviouslyConfirmed: true, documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '登录已过期。' });
+            """))
+        {
+            var expired = await new TencentDocumentAuthService(new SettingsTencentSessionService(expiredWorker))
+                .AuthenticateDocumentAsync("https://docs.qq.com/sheet/fixture");
+            Assert.Equal(TencentDocumentAuthOutcome.AccountLoginRequired, expired.Outcome);
+            Assert.Equal("SessionExpired", expired.Code);
+            Assert.True(expired.RequiresSettingsRedirect);
+        }
+
+        // 2c. Logged in but document access denied -> stay in module
+        await using (var deniedWorker = CreateScriptWorker("denied.cjs", """
+            respond({ state: 'access-denied', browserOpen: true, authentication: 'authenticated', documentAccess: 'denied', editPermission: 'unknown', verifiedAt: null, message: '无权访问该文档。' });
+            """))
+        {
+            var denied = await new TencentDocumentAuthService(new SettingsTencentSessionService(deniedWorker))
+                .AuthenticateDocumentAsync("https://docs.qq.com/sheet/fixture");
+            Assert.Equal(TencentDocumentAuthOutcome.DocumentReadOnlyOrDenied, denied.Outcome);
+            Assert.Equal("DocumentAccessDenied", denied.Code);
+            Assert.False(denied.RequiresSettingsRedirect);
+        }
+
         // 3. Account authenticated, document read-only -> stay in module
         await using (var readOnlyWorker = CreateScriptWorker("readonly.cjs", """
             if (req.operation === 'sessionStatus') {
-                respond({ state: 'ready', browserOpen: true, authentication: 'authenticated', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '已登录' });
+                respond({ state: 'unverified', browserOpen: true, authentication: 'authenticated', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '已登录' });
             } else {
-                respond({ state: 'ready', browserOpen: true, authentication: 'authenticated', documentAccess: 'accessible', editPermission: 'read-only', verifiedAt: null, message: '文档仅只读' });
+                respond({ state: 'authenticated', browserOpen: true, authentication: 'authenticated', documentAccess: 'allowed', editPermission: 'read-only', verifiedAt: null, message: '文档仅只读' });
             }
             """))
         {
@@ -114,9 +140,9 @@ public sealed class SettingsTencentSessionAndAuthTests : IDisposable
         // 4. Account authenticated, document editable -> authorized
         await using (var rwWorker = CreateScriptWorker("rw.cjs", """
             if (req.operation === 'sessionStatus') {
-                respond({ state: 'ready', browserOpen: true, authentication: 'authenticated', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '已登录' });
+                respond({ state: 'unverified', browserOpen: true, authentication: 'authenticated', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '已登录' });
             } else {
-                respond({ state: 'ready', browserOpen: true, authentication: 'authenticated', documentAccess: 'accessible', editPermission: 'editable', verifiedAt: null, message: '可读写' });
+                respond({ state: 'authenticated', browserOpen: true, authentication: 'authenticated', documentAccess: 'allowed', editPermission: 'editable', verifiedAt: null, message: '可读写' });
             }
             """))
         {
@@ -148,6 +174,69 @@ public sealed class SettingsTencentSessionAndAuthTests : IDisposable
         var loaded = NotificationSettingsStore.Load();
         Assert.Equal("https://oapi.dingtalk.com/robot/send?access_token=real-secret", NotificationSettingsStore.ReadWebhook(loaded));
         Assert.Equal("SEC-real-secret", NotificationSettingsStore.ReadSecret(loaded));
+    }
+
+    [Fact]
+    public async Task Document_auth_service_handles_missing_credentials_and_classifies_summary_states()
+    {
+        await using (var missingCredsWorker = CreateScriptWorker("missing-creds.cjs", """
+            respond({ state: 'login-required', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '未发现登录资料', code: 'LoginCredentialsMissing' });
+            """))
+        {
+            var result = await new TencentDocumentAuthService(new SettingsTencentSessionService(missingCredsWorker))
+                .AuthenticateDocumentAsync("https://docs.qq.com/sheet/fixture");
+            Assert.Equal(TencentDocumentAuthOutcome.AccountLoginRequired, result.Outcome);
+            Assert.True(result.RequiresSettingsRedirect);
+        }
+
+        var doc = new TencentConnectionDocument("job-1", 1, "https://docs.qq.com/sheet/fixture");
+        Assert.Equal((TencentDocumentAuthOutcome.AuthorizedReadWrite, false),
+            TencentDocumentAuthService.ClassifySummary(new(doc, null, null, TencentConnectionState.Connected)));
+        Assert.Equal((TencentDocumentAuthOutcome.AccountLoginRequired, true),
+            TencentDocumentAuthService.ClassifySummary(new(doc, null, null, TencentConnectionState.NeedsLogin)));
+        Assert.Equal((TencentDocumentAuthOutcome.DocumentReadOnlyOrDenied, false),
+            TencentDocumentAuthService.ClassifySummary(new(doc, null, null, TencentConnectionState.ReadOnly)));
+        Assert.Equal((TencentDocumentAuthOutcome.DocumentReadOnlyOrDenied, false),
+            TencentDocumentAuthService.ClassifySummary(new(doc, null, null, TencentConnectionState.AccessDenied)));
+        Assert.Equal((TencentDocumentAuthOutcome.Unavailable, false),
+            TencentDocumentAuthService.ClassifySummary(new(doc, null, null, TencentConnectionState.NotConnected)));
+    }
+
+    [Fact]
+    public async Task Passive_settings_status_reflects_persisted_profile_confirmation_and_expiration()
+    {
+        Directory.CreateDirectory(_folder);
+        Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", _folder);
+        await using var worker = Worker();
+        var doc = new TencentConnectionDocument("job-1", 1, "https://docs.qq.com/sheet/fixture");
+        var confirmedAt = new DateTimeOffset(2026, 12, 10, 8, 30, 0, TimeSpan.Zero);
+
+        worker.Connections.Apply(new(confirmedAt, doc, AuthenticationConfirmed: true, AccountId: new string('a', 64), EditableConfirmedAt: confirmedAt));
+        var settingsSessions = new SettingsTencentSessionService(worker);
+        var authenticated = await settingsSessions.GetSharedSessionStatusAsync();
+        Assert.Equal("authenticated", authenticated.State);
+        Assert.Equal("authenticated", authenticated.Authentication);
+        Assert.NotNull(authenticated.VerifiedAt);
+
+        worker.Connections.Apply(new(confirmedAt.AddMinutes(5), doc, Invalidation: TencentConnectionInvalidation.LoginExpired));
+        var expired = await settingsSessions.GetSharedSessionStatusAsync();
+        Assert.Equal("login-required", expired.State);
+        Assert.Equal("required", expired.Authentication);
+        Assert.True(expired.AuthenticationPreviouslyConfirmed);
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void Teable_settings_store_clear_removes_persisted_credentials()
+    {
+        Directory.CreateDirectory(_folder);
+        Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", _folder);
+        TeableSettingsStore.Save(new TeableSettings { ServerUrl = "https://app.teable.cn", Token = "teable-secret-token" });
+        Assert.True(File.Exists(TeableSettingsStore.FilePath));
+
+        TeableSettingsStore.Clear();
+        Assert.False(File.Exists(TeableSettingsStore.FilePath));
+        Assert.Equal(string.Empty, TeableSettingsStore.Load().Token);
     }
 
     private TencentSheetService CreateScriptWorker(string fileName, string body)

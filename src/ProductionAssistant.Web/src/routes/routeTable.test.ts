@@ -41,7 +41,10 @@ describe('route table compatibility', () => {
       { category: '工作管理', name: '任务清单', route: 'daily-report' },
       { category: '数据管理', name: '数据查询', route: 'database-viewer' },
     ])
-    expect(new Set(SIDEBAR_MODULES.map(module => module.route))).toEqual(new Set(Object.values(ROUTES)))
+    // The settings page is a first-level route reached from the sidebar footer, not a business module.
+    expect(new Set(SIDEBAR_MODULES.map(module => module.route)))
+      .toEqual(new Set(Object.values(ROUTES).filter(route => route !== ROUTES.settings)))
+    expect(resolveRouteLayout(ROUTES.settings)).toBe('shell')
     expect(new Set(SIDEBAR_MODULES.map(navigationKey)).size).toBe(10)
   })
 

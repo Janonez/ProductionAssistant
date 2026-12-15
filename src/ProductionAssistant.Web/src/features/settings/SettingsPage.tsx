@@ -1,0 +1,1313 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronDown, LoaderCircle } from 'lucide-react'
+import { invoke } from '../../bridge/index'
+import { useLocalData } from '../../app/LocalData'
+import { PageShell } from '../../components/layout/PageShell'
+import { useTheme } from '../../components/layout/ThemeProvider'
+import { cn } from '../../components/layout/utils'
+import {
+  Accordion,
+  AccordionContent,
+  AccordionHeader,
+  AccordionItem,
+  AccordionTrigger,
+} from '../../components/ui/accordion'
+import { Button } from '../../components/ui/button'
+import { Input } from '../../components/ui/input'
+import { Switch } from '../../components/ui/switch'
+import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
+import { clearDailyFieldCache } from '../daily-report/dailyFieldCache'
+import { testDataConnection } from '../data-sources/api'
+import { TencentLoginDialog } from '../group-submission/TencentLoginDialog'
+import type { TencentSessionStatus } from '../group-submission/DocumentConnectionItem'
+import { navigateInDocument, type SettingsDeepLinkItem } from '../../routes/navigation'
+import type { ReportCenterState } from '../../lib/types'
+import { ConnectionStatusDot, statusTextClass } from './GlobalConnectionRefs'
+import {
+  GLOBAL_CONNECTION_MODULES,
+  useGlobalConnections,
+  type GlobalConnectionId,
+  type SettingsStateSnapshot,
+} from './useGlobalConnections'
+
+const MASKED_CREDENTIAL = '••••••••••••'
+const TENCENT_PORTAL_URL = 'https://docs.qq.com/'
+
+type SettingsResult = { state: SettingsStateSnapshot; message: string }
+type InlineError = { summary: string; detail?: string }
+
+function cleanEndpointInput(value: string): string {
+  return value.trim().replace(/\/+$/, '')
+}
+
+function parseDeepLinkItem(search: string): SettingsDeepLinkItem | '' {
+  const value = new URLSearchParams(search).get('open')
+  if (
+    value === 'tencent' ||
+    value === 'intranet' ||
+    value === 'teable' ||
+    value === 'dingtalk' ||
+    value === 'rules'
+  ) {
+    return value
+  }
+  return ''
+}
+
+function levelLabel(level: string): string {
+  if (level === 'warning') return '警告'
+  if (level === 'info') return '信息'
+  return '错误'
+}
+
+function InlineErrorBanner({ error }: { error: InlineError }) {
+  return (
+    <div
+      role="alert"
+      className="mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-danger-text"
+    >
+      <p className="m-0 font-medium">{error.summary}</p>
+      {error.detail && (
+        <details className="mt-1.5">
+          <summary className="cursor-pointer text-muted-foreground select-none">查看技术详情</summary>
+          <pre className="mt-1 overflow-x-auto font-mono text-xs whitespace-pre-wrap text-text-code">
+            {error.detail}
+          </pre>
+        </details>
+      )}
+    </div>
+  )
+}
+
+function ModuleReferenceTags({
+  modules,
+}: {
+  modules: { id: string; label: string; routeTag: string }[]
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {modules.map(mod => (
+        <Button
+          key={mod.id}
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 rounded-md border-border-strong bg-surface-control px-2 text-xs font-medium text-text-secondary"
+          onClick={() => navigateInDocument(mod.routeTag)}
+        >
+          {mod.label}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+export function SettingsPage({ search = window.location.search }: { search?: string } = {}) {
+  const local = useLocalData()
+  const { theme, setTheme } = useTheme()
+  const {
+    settingsState,
+    setSettingsState,
+    setTencentSession,
+    reportState,
+    setReportState,
+    connections,
+    refresh,
+    setChecking,
+    setConnectionError,
+    setTeableLatencyMs,
+  } = useGlobalConnections()
+
+  const [openItem, setOpenItem] = useState<string>(() => parseDeepLinkItem(search))
+  const [busyOp, setBusyOp] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
+
+  // 腾讯文档扫码状态
+  const [tencentLoginOpen, setTencentLoginOpen] = useState(false)
+  const [tencentWaiting, setTencentWaiting] = useState(false)
+  const [tencentError, setTencentError] = useState<InlineError | null>(null)
+
+  // 内网 / 帆软草稿
+  const [intranetUrl, setIntranetUrl] = useState('')
+  const [intranetDirty, setIntranetDirty] = useState(false)
+  const [intranetError, setIntranetError] = useState<InlineError | null>(null)
+
+  // Teable 草稿
+  const [teableUrl, setTeableUrl] = useState('')
+  const [teableToken, setTeableToken] = useState('')
+  const [teableTokenChanged, setTeableTokenChanged] = useState(false)
+  const [teableRootPageId, setTeableRootPageId] = useState('')
+  const [teableUrlDirty, setTeableUrlDirty] = useState(false)
+  const [teableTestFeedback, setTeableTestFeedback] = useState<{ ok: boolean; message: string } | null>(null)
+  const [teableError, setTeableError] = useState<InlineError | null>(null)
+
+  // 钉钉通知草稿
+  const [dingEnabled, setDingEnabled] = useState(false)
+  const [dingChannelName, setDingChannelName] = useState('生产管理群')
+  const [dingWebhook, setDingWebhook] = useState('')
+  const [dingSecret, setDingSecret] = useState('')
+  const [dingWebhookChanged, setDingWebhookChanged] = useState(false)
+  const [dingSecretChanged, setDingSecretChanged] = useState(false)
+  const [dingChannelDirty, setDingChannelDirty] = useState(false)
+  const [dingError, setDingError] = useState<InlineError | null>(null)
+  const [rules, setRules] = useState<SettingsStateSnapshot['notification']['rules']>([])
+
+  const itemRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const intranetInputRef = useRef<HTMLInputElement | null>(null)
+  const teableInputRef = useRef<HTMLInputElement | null>(null)
+  const ruleSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const prevErrorStateRef = useRef<Partial<Record<GlobalConnectionId, boolean>>>({})
+
+  // 深链参数同步展开、滚入视口并聚焦 Trigger
+  useEffect(() => {
+    const target = parseDeepLinkItem(search)
+    if (!target) return
+    setOpenItem(target)
+    const node = itemRefs.current[target]
+    if (node) {
+      node.scrollIntoView?.({ block: 'nearest' })
+      const trigger = node.querySelector<HTMLElement>('[data-slot="accordion-trigger"]')
+      trigger?.focus()
+    }
+  }, [search])
+
+  // 外部连接状态变为 error 时自动展开当前行
+  useEffect(() => {
+    const ids: GlobalConnectionId[] = ['tencent', 'intranet', 'teable']
+    for (const id of ids) {
+      const isError = connections[id].status === 'error'
+      if (isError && !prevErrorStateRef.current[id]) {
+        setOpenItem(id)
+        if (id === 'tencent' && !tencentError && connections.tencent.detail) {
+          setTencentError({ summary: '连接腾讯文档失败，请检查登录或重试。', detail: connections.tencent.detail })
+        }
+      }
+      prevErrorStateRef.current[id] = isError
+    }
+  }, [connections, tencentError])
+
+  // 初次加载或后台刷新后同步未编辑字段
+  useEffect(() => {
+    if (!settingsState) return
+    if (!teableUrlDirty) setTeableUrl(settingsState.notion.serverUrl ?? '')
+    if (!teableUrlDirty) setTeableRootPageId(settingsState.notion.rootPageId ?? '')
+    setDingEnabled(settingsState.notification.enabled)
+    if (!dingChannelDirty) setDingChannelName(settingsState.notification.channelName || '生产管理群')
+    setRules(settingsState.notification.rules)
+  }, [settingsState, teableUrlDirty, dingChannelDirty])
+
+  useEffect(() => {
+    if (!reportState || intranetDirty) return
+    setIntranetUrl(reportState.reportUrl ?? '')
+  }, [reportState, intranetDirty])
+
+  const teableDraftDirty = teableUrlDirty || teableTokenChanged
+  const dingDraftDirty = dingChannelDirty || dingWebhookChanged || dingSecretChanged
+
+  const applySettingsResult = useCallback(
+    (result: SettingsResult, clearCache = false) => {
+      if (clearCache) clearDailyFieldCache(true)
+      setSettingsState(result.state)
+      local.clear()
+      local.set('settings.open', result.state)
+      setStatusMessage(result.message)
+      window.dispatchEvent(new Event('production-settings-updated'))
+    },
+    [local, setSettingsState],
+  )
+
+  const focusConfigureInput = (id: 'intranet' | 'teable', inputRef: React.RefObject<HTMLInputElement | null>) => {
+    setOpenItem(id)
+    window.setTimeout(() => {
+      inputRef.current?.focus()
+    }, 0)
+  }
+
+  // --- 腾讯文档操作 ---
+  const handleVerifyTencent = async () => {
+    if (busyOp) return
+    setBusyOp('settings.tencentSessionVerify')
+    setChecking('tencent', true)
+    setTencentError(null)
+    setConnectionError('tencent', null)
+    try {
+      const status = await invoke<TencentSessionStatus>(
+        'settings.tencentSessionVerify',
+        { documentUrl: TENCENT_PORTAL_URL },
+        60000,
+      )
+      setTencentSession(status)
+      if (status.state === 'unavailable') {
+        const err = { summary: '检测腾讯文档登录状态失败，请重试。', detail: status.message }
+        setTencentError(err)
+        setConnectionError('tencent', err)
+        setOpenItem('tencent')
+      } else {
+        setStatusMessage(status.message || '腾讯文档会话状态已更新。')
+      }
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : '无法检测腾讯文档登录状态，请检查本地服务。'
+      const err = { summary: '无法检测腾讯文档登录状态，请检查本地服务。', detail: msg }
+      setTencentError(err)
+      setConnectionError('tencent', err)
+      setOpenItem('tencent')
+    } finally {
+      setChecking('tencent', false)
+      setBusyOp('')
+    }
+  }
+
+  const handleClearTencent = async () => {
+    if (busyOp) return
+    setBusyOp('settings.tencentSessionClear')
+    setTencentError(null)
+    setConnectionError('tencent', null)
+    try {
+      const status = await invoke<TencentSessionStatus>(
+        'settings.tencentSessionClear',
+        { documentUrl: TENCENT_PORTAL_URL, confirmClear: true },
+        60000,
+      )
+      setTencentSession(status)
+      setStatusMessage('已清除腾讯文档登录态。')
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : '清除登录态失败，请重试。'
+      const err = { summary: '清除腾讯文档登录态失败，请重试。', detail: msg }
+      setTencentError(err)
+      setConnectionError('tencent', err)
+      setOpenItem('tencent')
+    } finally {
+      setBusyOp('')
+    }
+  }
+
+  const handleBeginTencentLogin = () => {
+    setTencentError(null)
+    setConnectionError('tencent', null)
+    setTencentWaiting(true)
+    setTencentLoginOpen(true)
+  }
+
+  const handleCancelTencentLogin = async () => {
+    setTencentLoginOpen(false)
+    setTencentWaiting(false)
+    try {
+      const status = await invoke<TencentSessionStatus>(
+        'settings.tencentSessionLoginCancel',
+        { documentUrl: TENCENT_PORTAL_URL },
+        15000,
+      )
+      setTencentSession(status)
+    } catch {
+      // Cancel rollback should never leave UI stuck.
+    }
+  }
+
+  const handleTencentVerified = useCallback(
+    (snapshot: TencentSessionStatus) => {
+      setTencentLoginOpen(false)
+      setTencentWaiting(false)
+      setTencentSession(snapshot)
+      setTencentError(null)
+      setConnectionError('tencent', null)
+      void refresh(['tencent'])
+    },
+    [refresh, setConnectionError, setTencentSession],
+  )
+
+  // --- 内网系统 / 帆软 ---
+  const handleSaveIntranet = async () => {
+    if (busyOp) return
+    const cleaned = cleanEndpointInput(intranetUrl)
+    setIntranetUrl(cleaned)
+    setBusyOp('report.saveConfig')
+    setChecking('intranet', true)
+    setIntranetError(null)
+    setConnectionError('intranet', null)
+    try {
+      const next = await invoke<ReportCenterState>('report.saveConfig', {
+        reportUrl: cleaned,
+        urlOnly: true,
+      })
+      setReportState(next)
+      local.set('report.getState', next)
+      setIntranetDirty(false)
+      setStatusMessage('内网系统地址已测试并保存。')
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : '保存内网配置失败，请检查地址后重试。'
+      const err = { summary: '无法连接或保存内网地址，请确认地址正确后重试。', detail: msg }
+      setIntranetError(err)
+      setConnectionError('intranet', err)
+      setOpenItem('intranet')
+    } finally {
+      setChecking('intranet', false)
+      setBusyOp('')
+    }
+  }
+
+  const handleClearIntranet = async () => {
+    if (busyOp) return
+    setBusyOp('report.saveConfig')
+    setIntranetError(null)
+    setConnectionError('intranet', null)
+    try {
+      const next = await invoke<ReportCenterState>('report.saveConfig', {
+        clearSession: true,
+      })
+      setReportState(next)
+      local.set('report.getState', next)
+      setStatusMessage('已清除内网系统会话状态。')
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : '清除内网会话失败，请重试。'
+      const err = { summary: '清除内网会话失败，请重试。', detail: msg }
+      setIntranetError(err)
+      setConnectionError('intranet', err)
+      setOpenItem('intranet')
+    } finally {
+      setBusyOp('')
+    }
+  }
+
+  // --- Teable 数据库 ---
+  const handleTestTeable = async () => {
+    if (busyOp) return
+    const cleanedUrl = cleanEndpointInput(teableUrl)
+    setTeableUrl(cleanedUrl)
+    if (teableTokenChanged && !teableToken.trim()) {
+      const err = { summary: '请输入有效的 Teable API 令牌后重试。', detail: '已修改 API 令牌但当前输入为空。' }
+      setTeableTestFeedback(null)
+      setTeableError(err)
+      setConnectionError('teable', err)
+      setOpenItem('teable')
+      return
+    }
+    setBusyOp('data.testConnection')
+    setChecking('teable', true)
+    setTeableTestFeedback(null)
+    setTeableError(null)
+    setConnectionError('teable', null)
+    const started = performance.now()
+    try {
+      const res = await testDataConnection({
+        serverUrl: cleanedUrl,
+        token: teableTokenChanged ? teableToken : '',
+        tokenChanged: teableTokenChanged,
+      })
+      const elapsedMs = Math.max(1, Math.round(performance.now() - started))
+      setTeableTestFeedback({ ok: res.succeeded, message: res.message })
+      if (res.succeeded) {
+        setTeableLatencyMs(elapsedMs)
+      } else {
+        const err = { summary: '连接 Teable 失败，请核对实例地址与 API 令牌。', detail: res.message }
+        setTeableError(err)
+        setConnectionError('teable', err)
+        setOpenItem('teable')
+      }
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : '连接测试失败，请重试。'
+      const err = { summary: '连接测试失败，请检查网络与服务状态。', detail: msg }
+      setTeableError(err)
+      setConnectionError('teable', err)
+      setOpenItem('teable')
+    } finally {
+      setChecking('teable', false)
+      setBusyOp('')
+    }
+  }
+
+  const handleSaveTeable = async (operation: 'settings.saveConnection' | 'settings.refreshDataSources') => {
+    if (busyOp) return
+    const cleanedUrl = cleanEndpointInput(teableUrl)
+    setTeableUrl(cleanedUrl)
+    setBusyOp(operation)
+    setChecking('teable', true)
+    setTeableTestFeedback(null)
+    setTeableError(null)
+    setConnectionError('teable', null)
+    const started = performance.now()
+    try {
+      const result = await invoke<SettingsResult>(
+        operation,
+        {
+          serverUrl: cleanedUrl,
+          token: teableTokenChanged ? teableToken : '',
+          rootPageId: teableRootPageId,
+        },
+        60000,
+      )
+      setTeableLatencyMs(Math.max(1, Math.round(performance.now() - started)))
+      applySettingsResult(result, true)
+      if (operation === 'settings.saveConnection') {
+        setTeableToken('')
+        setTeableTokenChanged(false)
+        setTeableUrlDirty(false)
+      }
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : '保存 Teable 连接失败，请重试。'
+      const err = { summary: '无法保存 Teable 连接，请检查地址与令牌后重试。', detail: msg }
+      setTeableError(err)
+      setConnectionError('teable', err)
+      setOpenItem('teable')
+    } finally {
+      setChecking('teable', false)
+      setBusyOp('')
+    }
+  }
+
+  const handleClearTeable = async () => {
+    if (busyOp) return
+    setBusyOp('settings.saveConnection')
+    setTeableError(null)
+    setTeableTestFeedback(null)
+    setConnectionError('teable', null)
+    try {
+      const result = await invoke<SettingsResult>(
+        'settings.saveConnection',
+        { clear: true },
+        60000,
+      )
+      applySettingsResult(result, true)
+      setTeableUrl('')
+      setTeableToken('')
+      setTeableTokenChanged(false)
+      setTeableUrlDirty(false)
+      setTeableLatencyMs(null)
+      setStatusMessage('已清空 Teable 本地凭据。')
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : '清空凭据失败，请重试。'
+      const err = { summary: '清空 Teable 凭据失败，请重试。', detail: msg }
+      setTeableError(err)
+      setConnectionError('teable', err)
+      setOpenItem('teable')
+    } finally {
+      setBusyOp('')
+    }
+  }
+
+  // --- 通知 ---
+  const handleToggleNotificationEnabled = async (checked: boolean) => {
+    setDingEnabled(checked)
+    setDingError(null)
+    try {
+      const result = await invoke<SettingsResult>('settings.saveNotification', {
+        enabled: checked,
+        channelName: dingChannelName,
+        webhook: '',
+        secret: '',
+      })
+      applySettingsResult(result)
+    } catch (reason) {
+      setDingEnabled(!checked)
+      const msg = reason instanceof Error ? reason.message : '保存通知开关失败，请重试。'
+      setDingError({ summary: '保存通知总开关失败，请重试。', detail: msg })
+    }
+  }
+
+  const handleSaveDingtalk = async (operation: 'settings.saveNotification' | 'settings.testNotification') => {
+    if (busyOp) return
+    setBusyOp(operation)
+    setDingError(null)
+    try {
+      const result = await invoke<SettingsResult>(
+        operation,
+        {
+          enabled: dingEnabled,
+          channelName: dingChannelName,
+          webhook: dingWebhookChanged ? dingWebhook : '',
+          secret: dingSecretChanged ? dingSecret : '',
+        },
+        60000,
+      )
+      applySettingsResult(result)
+      setDingWebhook('')
+      setDingSecret('')
+      setDingWebhookChanged(false)
+      setDingSecretChanged(false)
+      setDingChannelDirty(false)
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : '通知操作失败，请重试。'
+      setDingError({ summary: '保存或测试钉钉通道失败，请核对 Webhook 与加签密钥。', detail: msg })
+      setOpenItem('dingtalk')
+    } finally {
+      setBusyOp('')
+    }
+  }
+
+  const handleToggleRule = (eventType: string, checked: boolean) => {
+    setRules(current => {
+      const nextRules = current.map(item => (item.eventType === eventType ? { ...item, enabled: checked } : item))
+      ruleSaveQueueRef.current = ruleSaveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            const result = await invoke<SettingsResult>('settings.saveNotificationRules', { rules: nextRules })
+            applySettingsResult(result)
+          } catch (reason) {
+            setRules(prev => prev.map(item => (item.eventType === eventType ? { ...item, enabled: !checked } : item)))
+            setStatusMessage(reason instanceof Error ? reason.message : '保存通知规则失败，请重试。')
+          }
+        })
+      return nextRules
+    })
+  }
+
+  const provider = settingsState?.notion.provider ?? 'Teable'
+  const enabledRulesCount = rules.filter(r => r.enabled).length
+  const notification = settingsState?.notification
+  const tencentChecking = connections.tencent.status === 'checking'
+  const intranetChecking = connections.intranet.status === 'checking'
+  const teableChecking = connections.teable.status === 'checking'
+
+  return (
+    <PageShell
+      aria-label="设置"
+      data-shadcn-surface=""
+      containerClassName="pa-settings-container space-y-0"
+    >
+      <h1 className="pa-settings-page-title text-foreground">设置</h1>
+
+      <Accordion
+        type="single"
+        collapsible
+        value={openItem}
+        onValueChange={value => setOpenItem(value)}
+        className="space-y-5"
+      >
+        {/* 分组一：外部连接 */}
+        <section aria-label="外部连接">
+          <h2 className="pa-settings-group-title text-foreground">外部连接</h2>
+          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+            {/* 1. 腾讯文档 */}
+            <AccordionItem
+              value="tencent"
+              data-settings-item="tencent"
+              ref={el => { itemRefs.current.tencent = el }}
+              className="border-b-0"
+            >
+              <AccordionHeader className="px-4 py-3">
+                <AccordionTrigger
+                  aria-label="腾讯文档"
+                  hideChevron
+                  disabled={tencentChecking}
+                  className="py-0"
+                >
+                  <div className="min-w-0">
+                    <div className="pa-settings-row-title text-foreground">腾讯文档</div>
+                    <div className="pa-settings-row-desc mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <code className="font-mono text-text-code">{TENCENT_PORTAL_URL}</code>
+                      <span aria-hidden="true">·</span>
+                      <ConnectionStatusDot status={connections.tencent.status} />
+                      <span className={statusTextClass(connections.tencent.status)}>
+                        {tencentWaiting ? '等待扫码登录…' : connections.tencent.summary}
+                      </span>
+                    </div>
+                  </div>
+                </AccordionTrigger>
+                <div className="flex shrink-0 items-center gap-2">
+                  {tencentWaiting ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                      onClick={() => void handleCancelTencentLogin()}
+                    >
+                      取消
+                    </Button>
+                  ) : (
+                    (connections.tencent.status === 'unconfigured' || connections.tencent.status === 'expired') && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={tencentChecking || !!busyOp}
+                        className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                        onClick={handleBeginTencentLogin}
+                      >
+                        {connections.tencent.status === 'expired' ? '重新登录' : '去扫码登录'}
+                      </Button>
+                    )
+                  )}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      'size-4 text-muted-foreground transition-transform duration-150',
+                      openItem === 'tencent' && 'rotate-180',
+                    )}
+                  />
+                </div>
+              </AccordionHeader>
+              <AccordionContent forceMount hidden={openItem !== 'tencent'} className="px-4 pt-1 pb-4">
+                <div className="space-y-3 border-t border-border pt-3 text-xs">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-muted-foreground">平台域名</span>
+                    <code className="font-mono text-text-code">{TENCENT_PORTAL_URL}</code>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-muted-foreground">上次验证时间</span>
+                    <span className="text-text-secondary tabular-nums">
+                      {connections.tencent.verifiedAt || '尚未验证'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-muted-foreground">引用模块</span>
+                    <ModuleReferenceTags modules={GLOBAL_CONNECTION_MODULES.tencent} />
+                  </div>
+                  {tencentError && <InlineErrorBanner error={tencentError} />}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={!!busyOp || tencentChecking}
+                      className="pa-settings-control px-2.5 text-xs text-danger-text hover:text-danger-text"
+                      onClick={() => void handleClearTencent()}
+                    >
+                      清除登录态
+                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!!busyOp || tencentChecking}
+                        className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                        onClick={() => void handleVerifyTencent()}
+                      >
+                        {busyOp === 'settings.tencentSessionVerify' && (
+                          <LoaderCircle className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
+                        )}
+                        <span>检测状态</span>
+                      </Button>
+                      {tencentWaiting ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                          onClick={() => void handleCancelTencentLogin()}
+                        >
+                          取消
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="sm"
+                          disabled={!!busyOp || tencentChecking}
+                          className="pa-settings-control px-3 text-xs"
+                          onClick={handleBeginTencentLogin}
+                        >
+                          重新扫码登录
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+
+            <div aria-hidden="true" className="mx-4 h-px bg-border" />
+
+            {/* 2. 内网系统 / 帆软 */}
+            <AccordionItem
+              value="intranet"
+              data-settings-item="intranet"
+              ref={el => { itemRefs.current.intranet = el }}
+              className="border-b-0"
+            >
+              <AccordionHeader className="px-4 py-3">
+                <AccordionTrigger
+                  aria-label="内网系统 / 帆软"
+                  hideChevron
+                  disabled={intranetChecking}
+                  className="py-0"
+                >
+                  <div className="min-w-0">
+                    <div className="pa-settings-row-title text-foreground">内网系统 / 帆软</div>
+                    <div className="pa-settings-row-desc mt-0.5 flex flex-wrap items-center gap-1.5">
+                      {connections.intranet.endpoint && (
+                        <>
+                          <code className="font-mono text-text-code">{connections.intranet.endpoint}</code>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <ConnectionStatusDot status={connections.intranet.status} />
+                      <span className={statusTextClass(connections.intranet.status)}>
+                        {connections.intranet.summary}
+                      </span>
+                    </div>
+                  </div>
+                </AccordionTrigger>
+                <div className="flex shrink-0 items-center gap-2">
+                  {connections.intranet.status === 'unconfigured' && openItem !== 'intranet' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={intranetChecking || !!busyOp}
+                      className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                      onClick={() => focusConfigureInput('intranet', intranetInputRef)}
+                    >
+                      去配置
+                    </Button>
+                  )}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                      openItem === 'intranet' && 'rotate-180',
+                    )}
+                  />
+                </div>
+              </AccordionHeader>
+              <AccordionContent forceMount hidden={openItem !== 'intranet'} className="px-4 pt-1 pb-4">
+                <div className="space-y-3 border-t border-border pt-3 text-xs">
+                  <label className="block space-y-1.5">
+                    <span className="block font-medium text-foreground">内网基地址</span>
+                    <Input
+                      ref={intranetInputRef}
+                      aria-label="内网基地址"
+                      value={intranetUrl}
+                      placeholder="https://report.internal.local"
+                      className="pa-settings-control border-border-strong bg-input font-mono text-xs"
+                      onChange={e => {
+                        setIntranetDirty(true)
+                        setIntranetUrl(e.target.value)
+                      }}
+                      onBlur={e => setIntranetUrl(cleanEndpointInput(e.target.value))}
+                      onPaste={e => {
+                        const pasted = e.clipboardData.getData('text')
+                        if (pasted) {
+                          e.preventDefault()
+                          setIntranetDirty(true)
+                          setIntranetUrl(cleanEndpointInput(pasted))
+                        }
+                      }}
+                    />
+                  </label>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-muted-foreground">引用模块</span>
+                    <ModuleReferenceTags modules={GLOBAL_CONNECTION_MODULES.intranet} />
+                  </div>
+                  {intranetError && <InlineErrorBanner error={intranetError} />}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={!!busyOp || intranetChecking}
+                      className="pa-settings-control px-2.5 text-xs text-danger-text hover:text-danger-text"
+                      onClick={() => void handleClearIntranet()}
+                    >
+                      清除会话
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={intranetDirty ? 'default' : 'outline'}
+                      size="sm"
+                      disabled={!!busyOp || intranetChecking}
+                      className={cn(
+                        'pa-settings-control px-3 text-xs',
+                        !intranetDirty && 'border-border-strong bg-surface-control',
+                      )}
+                      onClick={() => void handleSaveIntranet()}
+                    >
+                      测试并保存
+                    </Button>
+                  </div>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+
+            <div aria-hidden="true" className="mx-4 h-px bg-border" />
+
+            {/* 3. Teable 数据库 */}
+            <AccordionItem
+              value="teable"
+              data-settings-item="teable"
+              ref={el => { itemRefs.current.teable = el }}
+              className="border-b-0"
+            >
+              <AccordionHeader className="px-4 py-3">
+                <AccordionTrigger
+                  aria-label="Teable 数据库"
+                  hideChevron
+                  disabled={teableChecking}
+                  className="py-0"
+                >
+                  <div className="min-w-0">
+                    <div className="pa-settings-row-title text-foreground">{provider} 数据库</div>
+                    <div className="pa-settings-row-desc mt-0.5 flex flex-wrap items-center gap-1.5">
+                      {connections.teable.endpoint && (
+                        <>
+                          <code className="font-mono text-text-code">{connections.teable.endpoint}</code>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <ConnectionStatusDot status={connections.teable.status} />
+                      <span className={cn(statusTextClass(connections.teable.status), 'tabular-nums')}>
+                        {connections.teable.summary}
+                      </span>
+                    </div>
+                  </div>
+                </AccordionTrigger>
+                <div className="flex shrink-0 items-center gap-2">
+                  {connections.teable.status === 'unconfigured' && openItem !== 'teable' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={teableChecking || !!busyOp}
+                      className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                      onClick={() => focusConfigureInput('teable', teableInputRef)}
+                    >
+                      去配置
+                    </Button>
+                  )}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                      openItem === 'teable' && 'rotate-180',
+                    )}
+                  />
+                </div>
+              </AccordionHeader>
+              <AccordionContent forceMount hidden={openItem !== 'teable'} className="px-4 pt-1 pb-4">
+                <div className="space-y-3 border-t border-border pt-3 text-xs">
+                  {provider === 'Teable' ? (
+                    <label className="block space-y-1.5">
+                      <span className="block font-medium text-foreground">实例地址</span>
+                      <span className="block text-muted-foreground">本机实例允许 HTTP，远程实例使用 HTTPS</span>
+                      <Input
+                        ref={teableInputRef}
+                        aria-label="实例地址"
+                        value={teableUrl}
+                        placeholder="https://app.teable.cn"
+                        className="pa-settings-control border-border-strong bg-input font-mono text-xs"
+                        onChange={e => {
+                          setTeableUrlDirty(true)
+                          setTeableUrl(e.target.value)
+                        }}
+                        onBlur={e => setTeableUrl(cleanEndpointInput(e.target.value))}
+                        onPaste={e => {
+                          const pasted = e.clipboardData.getData('text')
+                          if (pasted) {
+                            e.preventDefault()
+                            setTeableUrlDirty(true)
+                            setTeableUrl(cleanEndpointInput(pasted))
+                          }
+                        }}
+                      />
+                    </label>
+                  ) : (
+                    <label className="block space-y-1.5">
+                      <span className="block font-medium text-foreground">根页面 ID</span>
+                      <Input
+                        ref={teableInputRef}
+                        aria-label="根页面 ID"
+                        value={teableRootPageId}
+                        className="pa-settings-control border-border-strong bg-input font-mono text-xs"
+                        onChange={e => {
+                          setTeableUrlDirty(true)
+                          setTeableRootPageId(e.target.value)
+                        }}
+                      />
+                    </label>
+                  )}
+
+                  <label className="block space-y-1.5">
+                    <span className="block font-medium text-foreground">API 令牌</span>
+                    <span className="block text-muted-foreground">使用 Windows 当前用户加密后保存在本机</span>
+                    <Input
+                      aria-label="API 令牌"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={`输入 ${provider} API Token`}
+                      className="pa-settings-control border-border-strong bg-input text-xs"
+                      value={
+                        teableTokenChanged
+                          ? teableToken
+                          : settingsState?.notion.configured
+                            ? MASKED_CREDENTIAL
+                            : ''
+                      }
+                      onFocus={e => {
+                        if (!teableTokenChanged && settingsState?.notion.configured) {
+                          e.currentTarget.select()
+                        }
+                      }}
+                      onChange={e => {
+                        setTeableTokenChanged(true)
+                        setTeableToken(e.target.value)
+                      }}
+                    />
+                  </label>
+
+                  <div className="flex items-center justify-between gap-4 pt-1">
+                    <span className="text-muted-foreground">数据源缓存</span>
+                    <span className="text-text-secondary tabular-nums">
+                      {settingsState ? `${settingsState.notion.dataSourceCount} 个` : '—'} ·{' '}
+                      {settingsState?.notion.lastSyncedAt || '尚未同步'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-muted-foreground">引用模块</span>
+                    <ModuleReferenceTags modules={GLOBAL_CONNECTION_MODULES.teable} />
+                  </div>
+
+                  {teableTestFeedback && (
+                    <p
+                      role="status"
+                      className={cn(
+                        'm-0 text-xs',
+                        teableTestFeedback.ok ? 'text-ok-text' : 'text-danger-text',
+                      )}
+                    >
+                      {teableTestFeedback.message}
+                    </p>
+                  )}
+                  {teableError && <InlineErrorBanner error={teableError} />}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={!!busyOp || teableChecking}
+                      className="pa-settings-control px-2.5 text-xs text-danger-text hover:text-danger-text"
+                      onClick={() => void handleClearTeable()}
+                    >
+                      清空凭据
+                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!!busyOp || teableChecking}
+                        className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                        onClick={() => void handleTestTeable()}
+                      >
+                        测试连接
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!!busyOp || teableChecking}
+                        className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                        onClick={() => void handleSaveTeable('settings.refreshDataSources')}
+                      >
+                        刷新数据源
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={teableDraftDirty ? 'default' : 'outline'}
+                        size="sm"
+                        disabled={!teableDraftDirty || !!busyOp || teableChecking}
+                        className={cn(
+                          'pa-settings-control px-3 text-xs',
+                          !teableDraftDirty && 'border-border-strong bg-surface-control',
+                        )}
+                        onClick={() => void handleSaveTeable('settings.saveConnection')}
+                      >
+                        保存并连接
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          </div>
+        </section>
+
+        {/* 分组二：通知 */}
+        <section aria-label="通知">
+          <h2 className="pa-settings-group-title text-foreground">通知</h2>
+          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+            {/* 常驻行：启用通知 */}
+            <div className="flex min-h-14 items-center justify-between gap-4 px-4 py-3">
+              <div className="min-w-0">
+                <div className="pa-settings-row-title text-foreground">启用通知</div>
+                <div className="pa-settings-row-desc text-muted-foreground">
+                  关闭后所有业务模块都不会向外发送通知
+                </div>
+              </div>
+              <Switch
+                checked={dingEnabled}
+                aria-label="启用通知"
+                onCheckedChange={checked => void handleToggleNotificationEnabled(checked)}
+              />
+            </div>
+
+            <div aria-hidden="true" className="mx-4 h-px bg-border" />
+
+            {/* 钉钉机器人 */}
+            <AccordionItem
+              value="dingtalk"
+              data-settings-item="dingtalk"
+              ref={el => { itemRefs.current.dingtalk = el }}
+              className="border-b-0"
+            >
+              <AccordionHeader className="px-4 py-3">
+                <AccordionTrigger aria-label="钉钉机器人" hideChevron className="py-0">
+                  <div className="min-w-0">
+                    <div className="pa-settings-row-title text-foreground">钉钉机器人</div>
+                    <div className="pa-settings-row-desc mt-0.5 flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                      <span>钉钉机器人 Webhook</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        {notification?.connected === true
+                          ? `连接正常${notification.checkedAt ? ` · ${notification.checkedAt}` : ''}`
+                          : notification?.connected === false
+                            ? '连接失败'
+                            : notification?.checkedAt
+                              ? `待测试 · ${notification.checkedAt}`
+                              : '尚未发送测试通知'}
+                      </span>
+                    </div>
+                  </div>
+                </AccordionTrigger>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn(
+                    'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                    openItem === 'dingtalk' && 'rotate-180',
+                  )}
+                />
+              </AccordionHeader>
+              <AccordionContent forceMount hidden={openItem !== 'dingtalk'} className="px-4 pt-1 pb-4">
+                <div className="space-y-3 border-t border-border pt-3 text-xs">
+                  <label className="block space-y-1.5">
+                    <span className="block font-medium text-foreground">Webhook URL</span>
+                    <span className="block text-muted-foreground">使用 Windows 当前用户加密后保存在本机</span>
+                    <Input
+                      aria-label="Webhook URL"
+                      type="password"
+                      autoComplete="off"
+                      placeholder="https://oapi.dingtalk.com/robot/send?..."
+                      className="pa-settings-control border-border-strong bg-input text-xs"
+                      value={
+                        dingWebhookChanged
+                          ? dingWebhook
+                          : notification?.webhookConfigured
+                            ? MASKED_CREDENTIAL
+                            : ''
+                      }
+                      onFocus={e => {
+                        if (!dingWebhookChanged && notification?.webhookConfigured) {
+                          e.currentTarget.select()
+                        }
+                      }}
+                      onChange={e => {
+                        setDingWebhookChanged(true)
+                        setDingWebhook(e.target.value)
+                      }}
+                    />
+                  </label>
+                  <label className="block space-y-1.5">
+                    <span className="block font-medium text-foreground">加签密钥</span>
+                    <span className="block text-muted-foreground">钉钉机器人 Secret，使用 Windows 当前用户加密保存</span>
+                    <Input
+                      aria-label="加签密钥"
+                      type="password"
+                      autoComplete="off"
+                      placeholder="SEC..."
+                      className="pa-settings-control border-border-strong bg-input text-xs"
+                      value={
+                        dingSecretChanged
+                          ? dingSecret
+                          : notification?.secretConfigured
+                            ? MASKED_CREDENTIAL
+                            : ''
+                      }
+                      onFocus={e => {
+                        if (!dingSecretChanged && notification?.secretConfigured) {
+                          e.currentTarget.select()
+                        }
+                      }}
+                      onChange={e => {
+                        setDingSecretChanged(true)
+                        setDingSecret(e.target.value)
+                      }}
+                    />
+                  </label>
+                  <label className="block space-y-1.5">
+                    <span className="block font-medium text-foreground">默认接收群</span>
+                    <Input
+                      aria-label="默认接收群"
+                      placeholder="生产管理群"
+                      className="pa-settings-control border-border-strong bg-input text-xs"
+                      value={dingChannelName}
+                      onChange={e => {
+                        setDingChannelDirty(true)
+                        setDingChannelName(e.target.value)
+                      }}
+                    />
+                  </label>
+                  {notification?.status && (
+                    <p className="m-0 text-xs text-muted-foreground">{notification.status}</p>
+                  )}
+                  {dingError && <InlineErrorBanner error={dingError} />}
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!!busyOp}
+                      className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                      onClick={() => void handleSaveDingtalk('settings.testNotification')}
+                    >
+                      发送测试
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={dingDraftDirty ? 'default' : 'outline'}
+                      size="sm"
+                      disabled={!dingDraftDirty || !!busyOp}
+                      className={cn(
+                        'pa-settings-control px-3 text-xs',
+                        !dingDraftDirty && 'border-border-strong bg-surface-control',
+                      )}
+                      onClick={() => void handleSaveDingtalk('settings.saveNotification')}
+                    >
+                      保存设置
+                    </Button>
+                  </div>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+
+            <div aria-hidden="true" className="mx-4 h-px bg-border" />
+
+            {/* 通知规则 */}
+            <AccordionItem
+              value="rules"
+              data-settings-item="rules"
+              ref={el => { itemRefs.current.rules = el }}
+              className="border-b-0"
+            >
+              <AccordionHeader className="px-4 py-3">
+                <AccordionTrigger aria-label="通知规则" hideChevron className="py-0">
+                  <div className="min-w-0">
+                    <div className="pa-settings-row-title text-foreground">通知规则</div>
+                    <div className="pa-settings-row-desc mt-0.5 text-muted-foreground tabular-nums">
+                      已启用 {enabledRulesCount} / {rules.length} 条
+                    </div>
+                  </div>
+                </AccordionTrigger>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn(
+                    'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                    openItem === 'rules' && 'rotate-180',
+                  )}
+                />
+              </AccordionHeader>
+              <AccordionContent forceMount hidden={openItem !== 'rules'} className="px-4 pt-1 pb-3">
+                <div className="border-t border-border">
+                  {rules.map((rule, idx) => (
+                    <div
+                      key={rule.eventType}
+                      className={cn(
+                        'flex min-h-12 items-center justify-between gap-4 py-2.5',
+                        idx > 0 && 'border-t border-border',
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <div className="pa-settings-row-title text-foreground">{rule.name}</div>
+                        <div className="pa-settings-row-desc text-muted-foreground">
+                          钉钉 · {levelLabel(rule.level)}
+                        </div>
+                      </div>
+                      <Switch
+                        checked={rule.enabled}
+                        aria-label={`通知规则：${rule.name}`}
+                        onCheckedChange={checked => handleToggleRule(rule.eventType, checked)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          </div>
+        </section>
+      </Accordion>
+
+      {/* 分组三：外观 */}
+      <section aria-label="外观" className="mt-5">
+        <h2 className="pa-settings-group-title text-foreground">外观</h2>
+        <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+          <div className="flex min-h-14 items-center justify-between gap-4 px-4 py-3">
+            <div className="min-w-0">
+              <div className="pa-settings-row-title text-foreground">外观主题</div>
+              <div className="pa-settings-row-desc text-muted-foreground">
+                切换亮色、深色外观或跟随 Windows 系统设置
+              </div>
+            </div>
+            <Tabs
+              value={theme}
+              onValueChange={value => {
+                if (value === 'light' || value === 'dark' || value === 'system') {
+                  setTheme(value)
+                }
+              }}
+            >
+              <TabsList aria-label="外观主题选择">
+                <TabsTrigger value="light">浅色</TabsTrigger>
+                <TabsTrigger value="dark">深色</TabsTrigger>
+                <TabsTrigger value="system">跟随系统</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+        </div>
+      </section>
+
+      {/* 分组四：关于 */}
+      <section aria-label="关于" className="mt-5">
+        <h2 className="pa-settings-group-title text-foreground">关于</h2>
+        <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+          {[
+            { label: '版本', desc: '当前安装版本', value: settingsState?.version || '—', tabular: true },
+            { label: '桌面环境', desc: '应用运行容器', value: 'Electron + .NET Sidecar', tabular: false },
+            { label: '前端', desc: '用户界面技术栈', value: 'React + TypeScript', tabular: false },
+            { label: '本地数据保护', desc: '令牌和通知凭据仅保存在本机', value: 'Windows 当前用户加密', tabular: false },
+          ].map((row, idx) => (
+            <div key={row.label}>
+              {idx > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
+              <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="pa-settings-row-title text-foreground">{row.label}</div>
+                  <div className="pa-settings-row-desc text-muted-foreground">{row.desc}</div>
+                </div>
+                <span className={cn('text-xs text-text-secondary', row.tabular && 'tabular-nums')}>
+                  {row.value}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {statusMessage && (
+        <p role="status" aria-live="polite" className="mt-4 pl-1 text-xs text-muted-foreground">
+          {statusMessage}
+        </p>
+      )}
+
+      <TencentLoginDialog
+        open={tencentLoginOpen}
+        documentUrl={TENCENT_PORTAL_URL}
+        onOpenChange={nextOpen => {
+          if (!nextOpen && tencentLoginOpen) {
+            void handleCancelTencentLogin()
+          }
+        }}
+        onVerified={handleTencentVerified}
+      />
+    </PageShell>
+  )
+}

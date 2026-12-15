@@ -43,6 +43,43 @@ public sealed class ReportCenterService
         return GetState();
     }
 
+    public object ClearSession()
+    {
+        if (File.Exists(ReportCenterConfigStore.AuthStatePath)) File.Delete(ReportCenterConfigStore.AuthStatePath);
+        return GetState();
+    }
+
+    public async Task<object> SaveBaseUrlAsync(string reportUrl, CancellationToken cancellationToken)
+    {
+        var trimmed = (reportUrl ?? string.Empty).Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            throw new InvalidOperationException("请输入有效的内网系统或帆软地址（以 http:// 或 https:// 开头）。");
+
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(8)
+        };
+        try
+        {
+            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"无法连接到内网地址 {trimmed}：{ex.Message}", ex);
+        }
+
+        var config = ReportCenterConfigStore.Load();
+        var changed = !string.Equals(config.ReportUrl, trimmed, StringComparison.OrdinalIgnoreCase);
+        config.ReportUrl = trimmed;
+        ReportCenterConfigStore.Save(config);
+        if (changed && File.Exists(ReportCenterConfigStore.AuthStatePath)) File.Delete(ReportCenterConfigStore.AuthStatePath);
+        return GetState();
+    }
+
     public Task CaptureAuthenticationAsync(CancellationToken cancellationToken) =>
         _collector.CaptureAuthenticationAsync(ReportCenterConfigStore.Load(), cancellationToken);
 

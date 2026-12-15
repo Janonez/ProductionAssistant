@@ -76,7 +76,6 @@ describe('navigateInDocument', () => {
   })
 
   it.each([
-    'settings',
     '',
     'PRODUCTION-MESSAGE',
     'navigation:plan-pdf',

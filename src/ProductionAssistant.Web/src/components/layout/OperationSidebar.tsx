@@ -1,7 +1,7 @@
 // Adapted from AppSidebar/AppTitle in satnaing/shadcn-admin @ e16c87f.
 // Copyright (c) 2024 Sat Naing. MIT; see docs/third-party/shadcn-admin-LICENSE.txt.
 import { CalendarCheck, ChartNoAxesCombined, Database, FileOutput, Files, FileText, Inbox, ListChecks, PackagePlus, Send, Settings2 } from 'lucide-react'
-import { SIDEBAR_MODULES, navigationKey } from '../../routes/routeTable'
+import { SIDEBAR_MODULES, ROUTES, navigationKey } from '../../routes/routeTable'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail } from '../ui/sidebar'
 import { NavGroup } from './NavGroup'
 import { ThemeSwitch } from './ThemeSwitch'
@@ -39,7 +39,7 @@ export function OperationSidebar({ active, navigate, openSettings }: {
             className="min-w-0 flex-1 group-data-[collapsible=icon]:flex-none"
             tooltip="设置"
             aria-label="设置"
-            aria-haspopup="dialog"
+            isActive={active === ROUTES.settings}
             onClick={openSettings}
           >
             <Settings2 aria-hidden="true" /><span>设置</span>

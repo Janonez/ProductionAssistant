@@ -26,7 +26,9 @@ module.exports = async function checkBusinessConfiguration(page) {
   const operationsOutsideConfiguration = () => page.evaluate(() => window.operations.filter(operation =>
     !operation.startsWith('groupSubmission.') &&
     !operation.startsWith('tencentSheet.position') &&
-    operation !== 'tencentSheet.getConnectionSummary'));
+    operation !== 'tencentSheet.getConnectionSummary' &&
+    operation !== 'settings.open' &&
+    operation !== 'settings.tencentSessionStatus'));
   const operationsBeforeCheck = await operationsOutsideConfiguration();
   await settings.getByRole('button', { name: '连接', exact: true }).click();
   await settings.locator('[data-connection-state=connected]').waitFor();

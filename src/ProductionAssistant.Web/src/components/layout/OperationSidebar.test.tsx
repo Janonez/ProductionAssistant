@@ -82,7 +82,7 @@ describe('operation sidebar compatibility', () => {
       const footerItem = container.querySelector('.sidebar-bottom [data-slot="sidebar-menu-item"]')!
       expect(footerItem.className).toContain('flex')
       expect(footerItem.className).toContain('group-data-[collapsible=icon]:flex-col')
-      const settingsBtn = footerItem.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+      const settingsBtn = footerItem.querySelector<HTMLButtonElement>('button[aria-label="设置"]')!
       const themeBtn = footerItem.querySelector<HTMLButtonElement>('button[aria-label="切换主题"]')!
       expect(settingsBtn.getAttribute('aria-label')).toBe('设置')
       expect(themeBtn.className).toContain('size-8')

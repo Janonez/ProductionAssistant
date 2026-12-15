@@ -73,6 +73,7 @@ public sealed class SettingsTencentSessionService(TencentSheetService worker)
             return new("unavailable", false, "unknown", "unknown", "unknown", null,
                 "请先确认清空当前环境的共享浏览器资料。", "ClearConfirmationRequired");
 
+        string? workerUrl = null;
         if (!string.IsNullOrWhiteSpace(documentUrl) || action != "Status")
         {
             try { documentUrl = TencentSessionService.ValidateDocumentUrl(documentUrl); }
@@ -81,6 +82,7 @@ public sealed class SettingsTencentSessionService(TencentSheetService worker)
                 return new("unavailable", false, "unknown", "unknown", "unknown", null,
                     "文档链接无效。", "InvalidDocumentUrl", "请使用腾讯文档或企业微信文档的 HTTPS 分享链接。");
             }
+            workerUrl = ResolveWorkerDocumentUrl(documentUrl, jobId);
         }
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -89,7 +91,7 @@ public sealed class SettingsTencentSessionService(TencentSheetService worker)
         {
             var config = new JsonObject
             {
-                ["documentUrl"] = documentUrl,
+                ["documentUrl"] = workerUrl,
                 ["timeout"] = 15,
                 ["configRevision"] = configRevision,
                 ["loginOperationId"] = loginOperationId,
@@ -120,6 +122,32 @@ public sealed class SettingsTencentSessionService(TencentSheetService worker)
             if (status.QrImage is not null && (!status.QrImage.StartsWith("data:image/png;base64,", StringComparison.Ordinal) ||
                 status.QrImage.Length > 133360 || status.LoginState != "waiting" || string.IsNullOrWhiteSpace(status.LoginOperationId)))
                 throw new InvalidOperationException("扫码图像响应无效。");
+            if (workerUrl != documentUrl && !string.IsNullOrWhiteSpace(documentUrl))
+                status = status with { TargetDocumentUrl = documentUrl };
+            if (action == "Status" && status.Authentication == "unknown" && status.State is "closed" or "unverified")
+            {
+                var profile = worker.Connections.ReadProfileSummary();
+                if (profile.ProfileReason == TencentConnectionInvalidation.LoginExpired)
+                {
+                    status = status with
+                    {
+                        State = "login-required",
+                        Authentication = "required",
+                        AuthenticationPreviouslyConfirmed = true,
+                        Message = "腾讯文档登录已过期，请重新扫码登录。"
+                    };
+                }
+                else if (profile.HasConfirmedAccount)
+                {
+                    status = status with
+                    {
+                        State = "authenticated",
+                        Authentication = "authenticated",
+                        VerifiedAt = status.VerifiedAt ?? status.AuthenticationObservedAt ?? profile.ConfirmedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                        Message = "已登录"
+                    };
+                }
+            }
             return status;
         }
         catch (TencentProfileBusyException) { return TencentSessionStatus.ProfileBusy; }
@@ -136,5 +164,37 @@ public sealed class SettingsTencentSessionService(TencentSheetService worker)
             return new("unavailable", false, "unknown", "unknown", "unknown", null,
                 "会话操作超时，结果尚未确认。", "SessionTimeout", "请先回读状态；不要据此判断登录失效或重复创建配置。");
         }
+    }
+
+    internal static string ResolveWorkerDocumentUrl(string normalizedUrl, string? jobId)
+    {
+        if (!string.IsNullOrWhiteSpace(jobId) ||
+            !Uri.TryCreate(normalizedUrl, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Host, "docs.qq.com", StringComparison.OrdinalIgnoreCase) ||
+            uri.AbsolutePath != "/")
+        {
+            return normalizedUrl;
+        }
+
+        try
+        {
+            foreach (var job in TencentSheetTaskHandler.Load().OfType<JsonObject>())
+            {
+                var candidate = (string?)job["config"]?["documentUrl"];
+                if (Uri.TryCreate(candidate, UriKind.Absolute, out var candidateUri) &&
+                    candidateUri.Scheme == "https" &&
+                    string.Equals(candidateUri.Host, "docs.qq.com", StringComparison.OrdinalIgnoreCase) &&
+                    Regex.IsMatch(candidateUri.AbsolutePath, "^/sheets?/[^/\\s]+/?$"))
+                {
+                    return candidateUri.AbsoluteUri;
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to the portal root URL when no job store is available.
+        }
+
+        return normalizedUrl;
     }
 }

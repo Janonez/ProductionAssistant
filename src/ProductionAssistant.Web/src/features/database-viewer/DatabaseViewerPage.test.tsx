@@ -369,7 +369,24 @@ describe('DatabaseViewerPage (数据查询)', () => {
     await flushUi()
 
     expect(container.textContent).toContain('尚未配置数据源连接')
-    const goBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('前往连接设置'))!
+    const goBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('在设置中管理'))!
+    await act(async () => { goBtn.click() })
+    expect(openSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows settings shortcut when catalog fails to load', async () => {
+    const openSettings = vi.fn()
+    invoke.mockImplementation((operation: string) => {
+      if (operation === 'data.listConnections') return Promise.resolve(mockConnections)
+      if (operation === 'data.getCatalog') return Promise.reject(new Error('目录服务不可用'))
+      return Promise.resolve({})
+    })
+
+    await act(async () => { root.render(<DatabaseViewerPage openSettings={openSettings} />) })
+    await flushUi()
+
+    expect(container.textContent).toContain('目录服务不可用')
+    const goBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('在设置中管理'))!
     await act(async () => { goBtn.click() })
     expect(openSettings).toHaveBeenCalledTimes(1)
   })

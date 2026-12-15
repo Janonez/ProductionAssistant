@@ -10,6 +10,7 @@ import { createPositionAdapter } from './position-adapter'
 import { useSubmissionConfiguration } from './useSubmissionConfiguration'
 import { SubmissionSettingsLoading } from './SubmissionSettingsLoading'
 import type { ConnectionStatus } from './DocumentConnectionItem'
+import { GlobalConnectionRefs } from '../settings/GlobalConnectionRefs'
 
 type Props = Omit<ComponentProps<typeof SubmissionConnection>, 'onReady' | 'onStatusChange'> & {
   configurationLoading?: boolean
@@ -49,6 +50,7 @@ export function SubmissionSettings({ configurationLoading, configurationError, o
       <SubmissionExecutionRules configuration={configuration} job={props.job} save={save} refresh={refresh}
         loginRequired={!configurationLoading && !configurationError && connectionStatus === 'notLoggedIn'} />
     </>}
+    <GlobalConnectionRefs connectionIds={['tencent', 'teable']} />
     <Toaster containerAriaLabel="通知" />
   </div>
 }
