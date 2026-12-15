@@ -17,7 +17,14 @@ public sealed partial class OperationDispatcher
         "weld.write",
         "notionFill.runNow",
         "daily.sendToday",
-        "report.run"
+        "report.run",
+        "report.saveConfig",
+        "settings.saveConnection",
+        "settings.refreshDataSources",
+        "settings.testNotification",
+        "settings.tencentSessionClear",
+        "settings.tencentSessionLoginBegin",
+        "settings.tencentSessionLoginCancel"
     };
     private readonly IBridgeHost _host;
     private readonly OperationRegistry _registry = new();
@@ -90,6 +97,12 @@ public sealed partial class OperationDispatcher
             "settings.saveNotification" => SaveSettingsNotification(payload),
             "settings.testNotification" => await TestSettingsNotificationAsync(payload, cancellationToken),
             "settings.saveNotificationRules" => SaveSettingsNotificationRules(payload),
+            "settings.tencentSessionStatus" => await ExecuteSettingsTencentSessionAsync("Status", payload, cancellationToken),
+            "settings.tencentSessionVerify" => await ExecuteSettingsTencentSessionAsync("Verify", payload, cancellationToken),
+            "settings.tencentSessionClear" => await ExecuteSettingsTencentSessionAsync("Clear", payload, cancellationToken),
+            "settings.tencentSessionLoginBegin" => await ExecuteSettingsTencentSessionAsync("LoginBegin", payload, cancellationToken),
+            "settings.tencentSessionLoginStatus" => await ExecuteSettingsTencentSessionAsync("LoginStatus", payload, cancellationToken),
+            "settings.tencentSessionLoginCancel" => await ExecuteSettingsTencentSessionAsync("LoginCancel", payload, cancellationToken),
             "data.listConnections" => ListDataConnections(),
             "data.testConnection" => await TestDataConnectionAsync(payload, cancellationToken),
             "data.getCatalog" => await GetDataCatalogAsync(payload, cancellationToken),
@@ -124,14 +137,8 @@ public sealed partial class OperationDispatcher
             "groupSubmission.authorizeConflict" => await AuthorizeGroupSubmissionConflictAsync(payload, cancellationToken),
             "tencentSheet.getConnectionSummary" => GetTencentConnectionSummary(payload),
             "tencentSheet.importConnectionSummaries" => ImportTencentConnectionSummaries(payload),
-            "tencentSheet.sessionStatus" => await ExecuteTencentSessionAsync("Status", payload, cancellationToken),
             "tencentSheet.sessionOpen" => await ExecuteTencentSessionAsync("Open", payload, cancellationToken),
-            "tencentSheet.sessionVerify" => await ExecuteTencentSessionAsync("Verify", payload, cancellationToken),
-            "tencentSheet.sessionClear" => await ExecuteTencentSessionAsync("Clear", payload, cancellationToken),
-            "tencentSheet.sessionLoginBegin" => await ExecuteTencentSessionAsync("LoginBegin", payload, cancellationToken),
-            "tencentSheet.sessionLoginStatus" => await ExecuteTencentSessionAsync("LoginStatus", payload, cancellationToken),
             "tencentSheet.sessionLoginRefresh" => await ExecuteTencentSessionAsync("LoginRefresh", payload, cancellationToken),
-            "tencentSheet.sessionLoginCancel" => await ExecuteTencentSessionAsync("LoginCancel", payload, cancellationToken),
             "tencentSheet.sessionLoginConsent" => await ExecuteTencentSessionAsync("LoginConsent", payload, cancellationToken),
             "tencentSheet.sessionLoginAgreement" => TencentSessionService.OpenLoginAgreement(ReadString(payload, "kind")),
             "tencentSheet.sessionClose" => await AppServices.TencentSessions.ExecuteAsync("Close", null, cancellationToken),
@@ -165,7 +172,7 @@ public sealed partial class OperationDispatcher
             "plan.pickFolder" or "plan.audit" or "plan.repair" or "plan.export" or "plan.openOutput" => await HandlePlanAsync(id, operation, payload),
             "meeting.pickFile" or "meeting.export" or "meeting.openOutput" => await HandleMeetingAsync(operation, payload),
             "report.getState" => AppServices.ReportCenter.GetState(),
-            "report.saveConfig" => SaveReportCenterConfig(payload),
+            "report.saveConfig" => await SaveReportCenterConfigAsync(payload, cancellationToken),
             "report.authenticate" => await AuthenticateReportCenterAsync(cancellationToken),
             "report.run" => await RunReportCenterAsync(id, payload, cancellationToken),
             _ => throw new InvalidOperationException("不允许的界面请求。")
@@ -177,12 +184,29 @@ public sealed partial class OperationDispatcher
         return new { authenticated = true };
     }
 
-    private static object SaveReportCenterConfig(JsonElement payload) => AppServices.ReportCenter.SaveConfig(
-        ReadString(payload, "sourceRoot"),
-        ReadString(payload, "outputRoot"),
-        ReadString(payload, "reportUrl"),
-        ReadString(payload, "username"),
-        ReadString(payload, "password"));
+    private static Task<object> SaveReportCenterConfigAsync(JsonElement payload, CancellationToken cancellationToken)
+    {
+        if (payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("clearSession", out var clearEl) &&
+            clearEl.ValueKind == JsonValueKind.True)
+        {
+            return Task.FromResult(AppServices.ReportCenter.ClearSession());
+        }
+
+        if (payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("urlOnly", out var urlOnlyEl) &&
+            urlOnlyEl.ValueKind == JsonValueKind.True)
+        {
+            return AppServices.ReportCenter.SaveBaseUrlAsync(ReadString(payload, "reportUrl"), cancellationToken);
+        }
+
+        return Task.FromResult(AppServices.ReportCenter.SaveConfig(
+            ReadString(payload, "sourceRoot"),
+            ReadString(payload, "outputRoot"),
+            ReadString(payload, "reportUrl"),
+            ReadString(payload, "username"),
+            ReadString(payload, "password")));
+    }
 
     private async Task<object> RunReportCenterAsync(string id, JsonElement payload, CancellationToken cancellationToken)
     {

@@ -30,7 +30,7 @@ body:has([data-slot='sidebar-wrapper']) { margin: 0; min-width: 0; overflow: hid
   width: env(titlebar-area-width, 100%);
   padding-right: 0.5rem;
 }
-.pa-shell-theme[data-electron='true'] .pa-unified-header :is(button, a, input, select, textarea, [role='button'], [data-slot='app-logo'], [data-slot='sidebar-trigger'], [data-slot='breadcrumb'], [data-slot='header-actions'], [data-slot='header-actions'] *) {
+.pa-shell-theme[data-electron='true'] .pa-unified-header :is(button, a, input, select, textarea, [role='button'], [data-slot='app-logo'], [data-slot='sidebar-trigger'], [data-slot='history-nav'], [data-slot='history-nav'] *, [data-slot='breadcrumb'], [data-slot='header-actions'], [data-slot='header-actions'] *) {
   -webkit-app-region: no-drag;
 }
 .pa-shell-theme [data-slot='sidebar-container'] {

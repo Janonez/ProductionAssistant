@@ -6,45 +6,28 @@ using ProductionAssistant.Models;
 
 namespace ProductionAssistant.Services;
 
-public sealed class TencentSessionService(TencentSheetService worker)
+public sealed class TencentSessionService(TencentSheetService worker, SettingsTencentSessionService? settingsSessions = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
-    private readonly object _verifyGate = new();
-    private Task<TencentSessionStatus>? _verification;
-    private string? _verificationKey;
+    private readonly SettingsTencentSessionService _settingsSessions = settingsSessions ?? new(worker);
 
     public Task<TencentSessionStatus> ExecuteAsync(string action, string? documentUrl, CancellationToken cancellationToken = default,
         string? jobId = null, int? configRevision = null, string? loginOperationId = null, bool confirmClear = false,
         IReadOnlyList<TencentPermissionTarget>? permissionTargets = null, bool refreshPermissions = false)
     {
-        if (permissionTargets is not null && (action != "Verify" || permissionTargets.Count > 100 || permissionTargets.Any(target =>
-            target is null || (string.IsNullOrWhiteSpace(target.SheetId) && string.IsNullOrWhiteSpace(target.SheetName)) ||
-            target.SheetId?.Length > 200 || target.SheetName?.Length > 200 || target.Label?.Length > 200 ||
-            !Regex.IsMatch(target.Address ?? "", "^[A-Za-z]{1,3}[1-9][0-9]{0,6}$"))))
-            throw new InvalidOperationException("请指定有效的目标工作表和单元格。");
-        if (action != "Verify") return ExecuteCoreAsync(action, documentUrl, cancellationToken, jobId, configRevision, loginOperationId, confirmClear, null, false);
-        var key = JsonSerializer.Serialize(new { documentUrl, jobId, configRevision, permissionTargets, refreshPermissions });
-        lock (_verifyGate)
-        {
-            if (_verification is { IsCompleted: false })
-                return _verificationKey == key ? _verification.WaitAsync(cancellationToken) : Task.FromResult(new TencentSessionStatus(
-                    "unavailable", false, "unknown", "unknown", "unknown", null, "已有其他文档检测正在进行。", "SessionBusy"));
-            _verificationKey = key;
-            return _verification = ExecuteCoreAsync(action, documentUrl, cancellationToken, jobId, configRevision, loginOperationId, confirmClear, permissionTargets, refreshPermissions);
-        }
+        if (SettingsTencentSessionService.IsAccountSessionAction(action))
+            return _settingsSessions.ExecuteAccountActionAsync(action, documentUrl, cancellationToken, jobId, configRevision,
+                loginOperationId, confirmClear, permissionTargets, refreshPermissions);
+
+        return ExecuteCoreAsync(action, documentUrl, cancellationToken, jobId, configRevision, loginOperationId);
     }
 
     private async Task<TencentSessionStatus> ExecuteCoreAsync(string action, string? documentUrl, CancellationToken cancellationToken,
-        string? jobId, int? configRevision, string? loginOperationId, bool confirmClear,
-        IReadOnlyList<TencentPermissionTarget>? permissionTargets, bool refreshPermissions)
+        string? jobId, int? configRevision, string? loginOperationId)
     {
-        if (action is not ("Status" or "Open" or "Verify" or "Close" or "Clear" or "LoginBegin" or "LoginStatus" or "LoginRefresh" or "LoginCancel" or "LoginConsent"))
+        if (action is not ("Open" or "Close" or "LoginRefresh" or "LoginConsent"))
             throw new InvalidOperationException("不支持的会话操作。");
-        if (action == "Clear" && !confirmClear)
-            return new("unavailable", false, "unknown", "unknown", "unknown", null,
-                "请先确认清空当前环境的共享浏览器资料。", "ClearConfirmationRequired");
-        if (action != "Close" && (!string.IsNullOrWhiteSpace(documentUrl) || action != "Status"))
+        if (action != "Close")
         {
             try { documentUrl = ValidateDocumentUrl(documentUrl); }
             catch (InvalidOperationException)
@@ -62,10 +45,10 @@ public sealed class TencentSessionService(TencentSheetService worker)
                 await worker.CloseSessionAsync();
                 return TencentSessionStatus.Closed;
             }
-            var config = new JsonObject { ["documentUrl"] = documentUrl, ["timeout"] = 15,
-                ["configRevision"] = configRevision, ["loginOperationId"] = loginOperationId, ["confirmClear"] = confirmClear,
-                ["permissionTargets"] = JsonSerializer.SerializeToNode(permissionTargets, JsonOptions), ["refreshPermissions"] = refreshPermissions };
-            if (!string.IsNullOrWhiteSpace(jobId) && action != "LoginCancel")
+            var workerUrl = SettingsTencentSessionService.ResolveWorkerDocumentUrl(documentUrl ?? string.Empty, jobId);
+            var config = new JsonObject { ["documentUrl"] = string.IsNullOrEmpty(workerUrl) ? documentUrl : workerUrl, ["timeout"] = 15,
+                ["configRevision"] = configRevision, ["loginOperationId"] = loginOperationId };
+            if (!string.IsNullOrWhiteSpace(jobId))
             {
                 var job = TencentSheetTaskHandler.Find(jobId);
                 if ((configRevision is not null && ((int?)job["configRevision"] ?? 0) != configRevision) ||
@@ -86,6 +69,8 @@ public sealed class TencentSessionService(TencentSheetService worker)
             if (status.QrImage is not null && (!status.QrImage.StartsWith("data:image/png;base64,", StringComparison.Ordinal) ||
                 status.QrImage.Length > 133360 || status.LoginState != "waiting" || string.IsNullOrWhiteSpace(status.LoginOperationId)))
                 throw new InvalidOperationException("扫码图像响应无效。");
+            if (!string.IsNullOrEmpty(documentUrl) && workerUrl != documentUrl)
+                status = status with { TargetDocumentUrl = documentUrl };
             return status;
         }
         catch (TencentProfileBusyException) { return TencentSessionStatus.ProfileBusy; }

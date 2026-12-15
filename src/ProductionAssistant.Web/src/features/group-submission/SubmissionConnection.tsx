@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { invoke } from '../../bridge/index'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog'
 import { DocumentConnectionItem, documentLink, type ConnectionAction, type ConnectionStatus, type DocumentConnectionState, type DocumentSessionEvidence } from './DocumentConnectionItem'
 import type { SubmissionJob } from './types'
-import { TencentLoginDialog } from './TencentLoginDialog'
 import { readConnectionSummary } from './connection-summary'
+import { SettingsDeepLinkHint } from '../settings/SettingsDeepLinkHint'
 
 export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirty, onReady, onStatusChange }: {
   job?: SubmissionJob; onSaved: (job: SubmissionJob) => void; onCreated: (id: string) => void
@@ -21,13 +20,12 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
   const connection: DocumentConnectionState = !savedUrl ? { state: 'unconfigured' }
     : !documentLink(savedUrl) ? { state: 'invalidLink' }
     : summary?.key === connectionKey ? summary.value : { state: 'loadingSummary' }
-  const [operation, setOperation] = useState<string>(), [confirmClear, setConfirmClear] = useState(false)
-  const [loginOpen, setLoginOpen] = useState(false)
+  const [operation, setOperation] = useState<string>()
   const latestRead = useRef(0), checkAfterSave = useRef(false)
   const openedManualSession = useRef(false)
   const createAttempt = useRef<{ id: string; url: string; unknown: boolean } | undefined>(undefined)
   const flight = useRef<symbol | null>(null), generation = useRef(0), mounted = useRef(false)
-  const busy = !!operation || loginOpen
+  const busy = !!operation
   const dirty = editing && draft !== savedUrl
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++ } }, [])
   const refresh = useCallback(async () => {
@@ -49,7 +47,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     const token = Symbol(), current = generation.current
     flight.current = token; setOperation('check')
     try {
-      const evidence = await invoke<DocumentSessionEvidence>('tencentSheet.sessionVerify', { id, documentUrl: savedUrl, configRevision: revision }, 60000)
+      const evidence = await invoke<DocumentSessionEvidence>('settings.tencentSessionVerify', { id, documentUrl: savedUrl, configRevision: revision }, 60000)
       if (mounted.current && current === generation.current) {
         await refresh()
         if (evidence?.state === 'unavailable' && evidence.message) toast.error(evidence.message)
@@ -65,7 +63,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     if (!id || !savedUrl || flight.current || !openedManualSession.current) return
     const current = generation.current
     try {
-      const status = await invoke<DocumentSessionEvidence>('tencentSheet.sessionStatus', { id, documentUrl: savedUrl, configRevision: revision }, 15000)
+      const status = await invoke<DocumentSessionEvidence>('settings.tencentSessionStatus', { id, documentUrl: savedUrl, configRevision: revision }, 15000)
       if (!mounted.current || current !== generation.current) return
       if (status && !status.browserOpen) openedManualSession.current = false
       await refresh().catch(() => {})
@@ -75,7 +73,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
   }, [id, revision, savedUrl, refresh])
 
   useEffect(() => {
-    generation.current++; flight.current = null; setOperation(undefined); setLoginOpen(false); setDraft(savedUrl); setEditing(!savedUrl)
+    generation.current++; flight.current = null; setOperation(undefined); setDraft(savedUrl); setEditing(!savedUrl)
     openedManualSession.current = false
     const current = generation.current
     queueMicrotask(() => {
@@ -96,13 +94,6 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
   useEffect(() => { onDirty?.(dirty) }, [dirty, onDirty])
   useEffect(() => { onReady(!!savedUrl && connection.state === 'connected' && !editing) }, [savedUrl, connection.state, editing, onReady])
   useEffect(() => { onStatusChange?.(connection.state) }, [connection.state, onStatusChange])
-  const verified = useCallback(() => {
-    const current = generation.current
-    void refresh().catch(() => {}).then(() => {
-      if (mounted.current && current === generation.current) void check()
-    })
-  }, [refresh, check])
-  const changeLogin = useCallback((open: boolean) => setLoginOpen(open), [])
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -130,7 +121,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
         if (!result?.id) throw new Error('创建文档配置响应无效')
         if (attempt.unknown && (!('config' in result) || (result as SubmissionJob).config?.documentUrl !== target)) throw new Error('创建结果尚未确认')
         if (mounted.current && current === generation.current) {
-          await invoke('tencentSheet.sessionVerify', { id: result.id, documentUrl: target, configRevision: 0 }, 60000).catch(() => {})
+          await invoke('settings.tencentSessionVerify', { id: result.id, documentUrl: target, configRevision: 0 }, 60000).catch(() => {})
           if (mounted.current && current === generation.current) { flight.current = null; onCreated(result.id) }
         }
       }
@@ -154,7 +145,6 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
   async function action(value: ConnectionAction) {
     if (flight.current) return
     if (value === 'replace') { setDraft(savedUrl); setEditing(true); return }
-    if (value === 'login') { setLoginOpen(true); return }
     if (value === 'readSummary') { await refresh().catch(() => {}); return }
     if (value === 'check') { await check(); return }
     if (value === 'open') {
@@ -174,28 +164,21 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     try { await navigator.clipboard.writeText(savedUrl); toast.success('链接已复制') }
     catch { toast.error('复制失败，请重试') }
   }
-  async function clearLogin() {
-    if (flight.current) return
-    const token = Symbol(), current = generation.current
-    flight.current = token; setConfirmClear(false); setOperation('clear')
-    try {
-      const result = await invoke<DocumentSessionEvidence>('tencentSheet.sessionClear', { documentUrl: savedUrl, ...(job ? { id: job.id, configRevision: job.configRevision ?? 0 } : {}), confirmClear: true }, 60000)
-      if (!mounted.current || current !== generation.current) return
-      if (result?.code !== 'LoginCleared') {
-        toast.error(result?.message || '清除结果尚未确认，请重新检测。'); return
-      }
-      await refresh()
-      toast.success('登录资料及专属浏览器缓存已清空')
-    } catch {
-      if (mounted.current && current === generation.current) toast.error('清除结果尚未确认，请重新检测。')
-    } finally { if (flight.current === token) flight.current = null; if (mounted.current && current === generation.current) setOperation(undefined) }
-  }
   return <section id="submission-settings-web" aria-labelledby="web-configuration-title" className="space-y-3">
     <h2 id="web-configuration-title" className="text-base font-semibold">网页配置</h2>
     <form onSubmit={save}><DocumentConnectionItem connection={operation === 'check' && connection.state !== 'connected' ? { ...connection, state: 'checking' } : connection}
-      url={savedUrl} draft={draft} editing={editing} busy={busy} checking={operation === 'check'} locked={job?.enabled} onDraft={setDraft} onAction={action} onCancel={() => { setDraft(savedUrl); setEditing(false) }} onCopy={copyLink} onClear={() => setConfirmClear(true)} /></form>
+      url={savedUrl} draft={draft} editing={editing} busy={busy} checking={operation === 'check'} locked={job?.enabled} onDraft={setDraft} onAction={action} onCancel={() => { setDraft(savedUrl); setEditing(false) }} onCopy={copyLink} /></form>
+    {!editing && connection.state === 'notLoggedIn' && (
+      <SettingsDeepLinkHint
+        item="tencent"
+        message={connection.reason === 'LoginExpired'
+          ? '腾讯文档登录已过期，请先在设置中重新登录。'
+          : '腾讯文档尚未登录，请先在设置中扫码登录。'}
+      />
+    )}
+    {!editing && connection.state === 'invalidLink' && <p className="m-0 text-xs text-destructive">文档链接无效，请更换为腾讯文档表格的 HTTPS 分享链接。</p>}
+    {!editing && connection.state === 'accessDenied' && <p className="m-0 text-xs text-destructive">当前账号没有该文档的编辑权限，请向文档所有者申请权限后重新检测。</p>}
+    {!editing && connection.state === 'readOnly' && <p className="m-0 text-xs text-destructive">该文档当前为只读，请切换为可编辑或更换文档。</p>}
     {job?.enabled && <p className="text-sm text-muted-foreground">当前任务已启用，请先在任务清单中停用后再更换文档。</p>}
-    <TencentLoginDialog open={loginOpen} documentUrl={savedUrl} id={job?.id} configRevision={job?.configRevision ?? 0} onOpenChange={changeLogin} onVerified={verified} />
-    <AlertDialog open={confirmClear} onOpenChange={setConfirmClear}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>清除登录状态？</AlertDialogTitle><AlertDialogDescription>将正常关闭当前环境的专属浏览器，并清空其中的登录资料及缓存。会影响共用该会话的全部腾讯文档和旧任务。文档链接、业务配置、规则与历史会保留。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void clearLogin()}>清除登录状态</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </section>
 }

@@ -1,17 +1,31 @@
 /* satnaing/shadcn-admin @ e16c87f; Copyright (c) 2024 Sat Naing; MIT. */
 
 @theme inline {
-  --font-inter: 'Inter Variable', 'Noto Sans SC Variable', sans-serif;
-  --font-manrope: 'Manrope', 'sans-serif';
+  --font-inter: var(--font-ui);
+  --font-manrope: var(--font-ui);
+  --font-mono: var(--font-mono);
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --radius-xl: calc(var(--r-lg) + 4px);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-surface-group: var(--surface-group);
+  --color-surface-control: var(--surface-control);
+  --color-surface-hover: var(--surface-hover);
+  --color-seg-track: var(--seg-track);
+  --color-seg-thumb: var(--seg-thumb);
+  --color-border-strong: var(--border-strong);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-code: var(--text-code);
+  --color-success: var(--color-success);
+  --color-ok-text: var(--ok-text);
+  --color-warning: var(--color-warning);
+  --color-warn-text: var(--warn-text);
+  --color-danger-text: var(--danger-text);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);

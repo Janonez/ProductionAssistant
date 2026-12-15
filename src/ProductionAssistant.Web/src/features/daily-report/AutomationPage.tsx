@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Switch } from "../../components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import type { AutomationTaskSummary } from "../../lib/types";
+import type { SettingsDeepLinkItem } from "../../routes/navigation";
 import { ROUTES, navigationModule, type AutomationTaskFilter } from "../../routes/routeTable";
 import { automationTaskTypes, findAutomationTaskType, type AutomationRunView, type AutomationTaskTypeDefinition } from "./automationTaskTypes";
 import { MessageTemplatePage } from "./MessageTemplatePage";
@@ -42,7 +43,7 @@ function statusBadgeClass(status: string) {
   }
 }
 
-export function AutomationPage({ openSettings, taskType = "" }: { openSettings?: () => void; taskType?: AutomationTaskFilter }) {
+export function AutomationPage({ openSettings, taskType = "" }: { openSettings?: (item?: SettingsDeepLinkItem) => void; taskType?: AutomationTaskFilter }) {
   const local = useLocalData();
   const [tasks, setTasks] = useState<AutomationTaskSummary[]>(() => local.peek<{ tasks: AutomationTaskSummary[] }>("automation.list")?.tasks ?? []);
   const [loading, setLoading] = useState(() => !local.peek("automation.list"));
@@ -265,7 +266,7 @@ export function AutomationPage({ openSettings, taskType = "" }: { openSettings?:
 }
 
 function AutomationTaskDetail({ openSettings, task, definition, focusStep, notice, refresh, back }: {
-  openSettings?: () => void;
+  openSettings?: (item?: SettingsDeepLinkItem) => void;
   task: AutomationTaskSummary;
   definition: AutomationTaskTypeDefinition;
   focusStep: string;

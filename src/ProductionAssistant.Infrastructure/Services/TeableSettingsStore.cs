@@ -39,4 +39,10 @@ public static class TeableSettingsStore
         File.WriteAllText(temporary, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(temporary, FilePath, true);
     }
+
+    public static void Clear()
+    {
+        if (File.Exists(FilePath))
+            File.Delete(FilePath);
+    }
 }

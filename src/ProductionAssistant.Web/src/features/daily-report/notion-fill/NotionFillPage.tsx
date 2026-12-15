@@ -19,6 +19,8 @@ import { Spinner } from '../../../components/ui/spinner';
 import { Switch } from '../../../components/ui/switch';
 import { formatDate } from '../../../lib/calendar';
 import type { NotionFillJobDetail, NotionFillRun, NotionFillRunNowResult, NotionFillSourceTestResult, NotionFillTestResult } from '../../../lib/types';
+import { openSettingsRoute } from '../../../routes/navigation';
+import { GlobalConnectionRefs } from '../../settings/GlobalConnectionRefs';
 
 type Callbacks = { back: () => void; changed: () => unknown; openSettings?: () => void; readLocal?: LocalData['read'] };
 
@@ -570,6 +572,13 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
             {openSettings && <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => { setSettingsOpen(false); openSettings(); }}>打开系统设置</Button>}
           </div>
           <Alert><AlertDescription>{settingsNote}</AlertDescription></Alert>
+          <GlobalConnectionRefs
+            connectionIds={['teable']}
+            onOpenSettings={item => {
+              setSettingsOpen(false);
+              openSettingsRoute({ item });
+            }}
+          />
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={() => setSettingsOpen(false)}>取消</Button>
             <Button type="submit" disabled={busy}>保存设置</Button>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, Calendar as CalendarIcon, Database, ExternalLink, RefreshCw, Search, Settings2, X } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, Calendar as CalendarIcon, Database, ExternalLink, RefreshCw, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageShell } from '../../components/layout/PageShell'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
@@ -349,9 +349,9 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
               </EmptyHeader>
               {openSettings && (
                 <EmptyContent>
-                  <Button type="button" onClick={openSettings}>
-                    <Settings2 className="size-4" />
-                    <span>前往连接设置</span>
+                  <Button type="button" variant="outline" className="pa-settings-control border-border-strong bg-surface-control" onClick={openSettings}>
+                    <span>在设置中管理</span>
+                    <ArrowUpRight className="ml-1 size-3.5" aria-hidden="true" />
                   </Button>
                 </EmptyContent>
               )}
@@ -527,7 +527,15 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
             <Alert variant="destructive">
               <AlertCircle className="size-4" />
               <AlertTitle>目录读取提示</AlertTitle>
-              <AlertDescription>{catalogError}</AlertDescription>
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span>{catalogError}</span>
+                {openSettings && (
+                  <Button type="button" variant="outline" size="sm" className="pa-settings-control border-border-strong bg-surface-control text-xs" onClick={openSettings}>
+                    <span>在设置中管理</span>
+                    <ArrowUpRight className="ml-1 size-3.5" aria-hidden="true" />
+                  </Button>
+                )}
+              </AlertDescription>
             </Alert>
           )}
 
@@ -535,7 +543,15 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
             <Alert variant="destructive">
               <AlertCircle className="size-4" />
               <AlertTitle>查询失败</AlertTitle>
-              <AlertDescription>{queryError}</AlertDescription>
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span>{queryError}</span>
+                {openSettings && (
+                  <Button type="button" variant="outline" size="sm" className="pa-settings-control border-border-strong bg-surface-control text-xs" onClick={openSettings}>
+                    <span>在设置中管理</span>
+                    <ArrowUpRight className="ml-1 size-3.5" aria-hidden="true" />
+                  </Button>
+                )}
+              </AlertDescription>
             </Alert>
           )}
 

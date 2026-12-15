@@ -98,7 +98,9 @@ internal static class AppServices
             resolvedDocResolver,
             utcNowProvider);
     }
-    internal static TencentSessionService TencentSessions { get; } = new(TencentSheetTasks.Service);
+    internal static SettingsTencentSessionService SettingsTencentSessions { get; } = new(TencentSheetTasks.Service);
+    internal static TencentDocumentAuthService TencentDocumentAuth { get; } = new(SettingsTencentSessions);
+    internal static TencentSessionService TencentSessions { get; } = new(TencentSheetTasks.Service, SettingsTencentSessions);
     internal static AutomationTaskHandlerRegistry AutomationTaskHandlers { get; } = new([DailyReportTasks, NotionFillTasks, TencentSheetTasks]);
     internal static AutomationTaskRunner AutomationTasks { get; } = new(AutomationTaskHandlers);
     internal static PlanPdfService PlanPdf { get; } = new();

@@ -124,8 +124,8 @@ it('uses explicit login evidence and backend business eligibility', async () => 
   initial.rules.automatic = true
   initial.hasBusiness = true
   await mount(true)
-  expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session'))).toBe(false)
-  expect(container.textContent).toContain('请先登录腾讯文档')
+  expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession'))).toBe(false)
+  expect(container.textContent).toContain('请先在设置中重新登录')
   expect(container.textContent).not.toContain('没有可填报的业务')
 })
 

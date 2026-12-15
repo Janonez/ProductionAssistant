@@ -46,9 +46,10 @@ it('uses a single unified 44px Electron drag header outside sidebar/inset and ke
   expect(shell.querySelector('[data-slot="sidebar"]')?.getAttribute('data-variant')).toBe('sidebar')
   expect(header.querySelector('[data-slot="header-sidebar-brand"] [data-slot="app-logo"]')).not.toBeNull()
   expect(header.querySelector('[data-slot="header-sidebar-brand"] [data-slot="sidebar-trigger"]')).not.toBeNull()
-  expect(header.querySelector('[data-slot="header-content-bar"] [data-slot="breadcrumb"]')).not.toBeNull()
+  expect(header.querySelector('[data-slot="header-content-bar"] [data-slot="history-nav"]')).not.toBeNull()
+  expect(header.querySelector('[data-slot="header-content-bar"] [data-slot="breadcrumb"]')).toBeNull()
   expect(header.querySelector('[data-slot="header-content-bar"] [data-slot="header-actions"]')?.childElementCount).toBe(0)
-  await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-haspopup="dialog"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-label="设置"]')!.click())
   expect(openSettings).toHaveBeenCalledTimes(1)
   const trigger = container.querySelector<HTMLButtonElement>('[data-slot="sidebar-trigger"]')!
   await act(async () => trigger.click())

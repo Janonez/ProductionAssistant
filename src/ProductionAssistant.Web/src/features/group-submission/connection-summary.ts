@@ -5,6 +5,7 @@ type Summary = {
   configRevision: number
   state: keyof typeof displayState
   confirmedAt?: string | null
+  reason?: string | null
   documentName?: string | null
 }
 const displayState = {
@@ -47,5 +48,5 @@ export async function readConnectionSummary(id: string, configRevision: number):
   await startConnectionMigration().catch(() => {})
   const summary = await invoke<Summary>('tencentSheet.getConnectionSummary', { id })
   if (summary?.configRevision !== configRevision || !Object.hasOwn(displayState, summary.state)) throw new Error('连接摘要响应无效。')
-  return { state: displayState[summary.state], documentName: summary.documentName ?? undefined, checkedAt: summary.confirmedAt ?? undefined }
+  return { state: displayState[summary.state], documentName: summary.documentName ?? undefined, checkedAt: summary.confirmedAt ?? undefined, reason: summary.reason ?? undefined }
 }

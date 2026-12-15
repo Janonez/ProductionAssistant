@@ -42,7 +42,7 @@ it('enters group submission without an automation fallback while its list and co
   document.body.append(container)
   const oldContent: string[] = []
   const observer = new MutationObserver(() => {
-    if (container.querySelector('[data-current-page-title]')?.textContent === '集团填报') {
+    if (container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent === '集团填报') {
       const legacy = container.querySelector('[data-page-route] .automation-list-page')
       if (legacy) oldContent.push(legacy.textContent ?? '')
     }
@@ -129,7 +129,7 @@ it('[nav-switch] keeps one host readiness message across synchronous route switc
       const params = new URLSearchParams(window.location.search)
       expect(params.get('route')).toBe(route)
       expect(params.get('loadId')).toBe('start')
-      expect(container.querySelector('[data-current-page-title]')?.textContent).toBe(pageLabel)
+      expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent).toBe(pageLabel)
       expect(readyMessages()).toHaveLength(1)
       expect(invoke.mock.calls.some(([operation]) => operation === 'app.navigateNative')).toBe(false)
     }

@@ -24,6 +24,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { Textarea } from "../../components/ui/textarea";
 import { formatDate } from "../../lib/calendar";
 import type { BindingState, Draft, ImportField, ImportResult } from "../../lib/types";
+import { openSettingsRoute } from "../../routes/navigation";
+import { GlobalConnectionRefs } from "../settings/GlobalConnectionRefs";
+import { SettingsDeepLinkHint } from "../settings/SettingsDeepLinkHint";
 
 const PRODUCTION_STEPS = ["录入消息", "解析确认", "完成"] as const;
 const NONE_OPTION = "__none__";
@@ -265,9 +268,15 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
             </div>
             <div className="space-y-4 p-6">
               {busy === "parse" ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />正在解析消息…</p> : <p className="text-sm text-muted-foreground">解析消息后，数据库检查结果将在这里显示。</p>}
-              {(bindingError || bindings?.configured === false || bindings && (!bindings.cutting.bound || !bindings.towerDaily.bound)) && (
+              {bindings?.configured === false && !bindingError && (
+                <SettingsDeepLinkHint
+                  item="teable"
+                  message="尚未配置 Teable 数据库连接，请先在设置中完成配置。"
+                />
+              )}
+              {(bindingError || (bindings && bindings.configured !== false && (!bindings.cutting.bound || !bindings.towerDaily.bound))) && (
                 <Alert variant={bindingError ? "destructive" : "default"} className="pm-notice" role="alert">
-                  <AlertDescription>{bindingError || (bindings?.configured === false ? "数据库连接尚未配置。" : "数据库已变更，请点击右上角“数据库绑定”重新选择下料和塔筒主数据库。")}</AlertDescription>
+                  <AlertDescription>{bindingError || "数据库已变更，请点击右上角“数据库绑定”重新选择下料和塔筒主数据库。"}</AlertDescription>
                 </Alert>
               )}
             </div>
@@ -601,6 +610,13 @@ function BindingDialog({ open, state, selections, setSelections, error, canSave,
           onChange={(value) => setSelections({ ...selections, towerDaily: value })}
         />
         {error && <Alert variant="destructive" className="pm-notice" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
+        <GlobalConnectionRefs
+          connectionIds={["teable"]}
+          onOpenSettings={(item) => {
+            close();
+            openSettingsRoute({ item });
+          }}
+        />
       </div>
       <DialogFooter className="items-center">
         {!canSave && <span id="binding-save-unavailable" className="mr-auto min-w-0 text-sm text-muted-foreground">当前版本暂不支持在此保存绑定</span>}

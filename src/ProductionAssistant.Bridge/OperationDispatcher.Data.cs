@@ -63,9 +63,15 @@ public sealed partial class OperationDispatcher
             ReadString(payload, "serverUrl"),
             ReadString(payload, "endpoint"),
             storedProfile?.Endpoint);
-        var secret = FirstNonEmpty(
-            ReadString(payload, "token"),
-            storedProfile?.Secret);
+        var rawToken = ReadString(payload, "token");
+        var tokenChanged = payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("tokenChanged", out var tokenChangedEl) &&
+            tokenChangedEl.ValueKind == JsonValueKind.True;
+        var secret = tokenChanged && string.IsNullOrWhiteSpace(rawToken)
+            ? string.Empty
+            : FirstNonEmpty(
+                IsCredentialMaskOrEmpty(rawToken) ? string.Empty : rawToken,
+                storedProfile?.Secret);
         var displayName = FirstNonEmpty(storedProfile?.DisplayName, providerType);
 
         var provider = resolvedProviders.Get(providerType);

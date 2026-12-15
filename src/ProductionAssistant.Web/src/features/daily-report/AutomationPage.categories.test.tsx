@@ -50,7 +50,7 @@ beforeEach(() => {
       return { id: 'created' }
     }
     if (operation === 'tencentSheet.get') return { id: payload.id, config: { documentUrl: 'https://docs.qq.com/sheet/fixture', fields: [], rules: {} } }
-    if (operation === 'tencentSheet.sessionStatus') return closed
+    if (operation === 'settings.tencentSessionStatus') return closed
     throw new Error(`Unexpected operation in category test: ${operation}`)
   })
   notifyReady.mockReset()
@@ -82,7 +82,6 @@ it('switches categories through the real sidebar and restores the URL-selected c
     expect(query.get('route')).toBe('daily-report')
     expect(query.get('taskType') ?? '').toBe(taskType)
     expect(query.get('loadId')).toBe('category-test')
-    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe(name)
     expect(container.querySelector('[aria-current=page]')?.textContent).toBe(name)
     await vi.waitFor(() => expect(names()).toEqual(expected))
     if (taskType === 'tencent_sheet_fill') {
@@ -98,7 +97,7 @@ it('switches categories through the real sidebar and restores the URL-selected c
   root = createRoot(container)
   await mountApp()
   expect(location.search).toBe(query)
-  expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('集团填报')
+  expect(container.querySelector('[aria-current=page]')?.textContent).toBe('集团填报')
   expect(names()).toEqual([])
   expect(container.querySelector('[aria-label="集团填报工作台"]')).not.toBeNull()
   expect(notifyReady).toHaveBeenLastCalledWith('daily-report', 'category-test')
@@ -150,7 +149,6 @@ it.each(['unknown', 'DAILY_REPORT', ' daily_report '])('rejects an invalid URL c
   history.replaceState({}, '', `?route=daily-report&taskType=${encodeURIComponent(value)}&loadId=invalid-filter`)
   await mountApp()
   expect(container.querySelector('[role=alert]')?.textContent).toContain('任务分类无效')
-  expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('无效任务分类')
   expect(names()).toEqual([])
   const navigation = container.querySelector('[role=navigation][aria-label="业务模块"]')!
   expect(navigation).not.toBeNull()
@@ -175,6 +173,6 @@ it('rejects ambiguous repeated category parameters', async () => {
 it.each(['?route=daily-report', '?route=daily-report&taskType='])('keeps the unfiltered task list for %s', async query => {
   history.replaceState({}, '', query)
   await mountApp()
-  expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('任务清单')
+  expect(container.querySelector('[aria-current=page]')?.textContent).toBe('任务清单')
   await vi.waitFor(() => expect(names()).toEqual(['集团填报（仅任务名称）', '原材料任务', '自定义填报任务']))
 })

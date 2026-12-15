@@ -1,5 +1,40 @@
+@font-face {
+  font-family: "PaSans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+@font-face {
+  font-family: "PaZhComp";
+  font-style: normal;
+  font-weight: 400 500;
+  src:
+    local("PingFang SC Medium"),
+    local("HarmonyOS Sans SC"),
+    local("MiSans Regular"),
+    local("Noto Sans SC Medium"),
+    local("Source Han Sans CN Medium"),
+    local("Microsoft YaHei UI");
+}
+
+@font-face {
+  font-family: "PaZhComp";
+  font-style: normal;
+  font-weight: 600 700;
+  src:
+    local("PingFang SC Semibold"),
+    local("HarmonyOS Sans SC Medium"),
+    local("MiSans Medium"),
+    local("Noto Sans SC Bold"),
+    local("Source Han Sans CN Bold"),
+    local("Microsoft YaHei UI");
+}
+
 :root {
-  --font-ui: "Inter Variable", "Noto Sans SC Variable", sans-serif;
+  --font-ui: "PaSans", "Inter Variable", "Noto Sans SC Variable", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
   font-family: var(--font-ui);
   font-synthesis: none;
   --fw-regular: 400;
@@ -8,5 +43,12 @@
   --fw-bold: 700;
 }
 
+:lang(zh-CN),
+:lang(zh-SG),
+:lang(zh-Hans) {
+  --font-ui: "PaSans", "PaZhComp", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Source Han Sans CN", "Microsoft YaHei UI", sans-serif;
+}
+
 /* All application surfaces and native HTML controls inherit the bundled fonts. */
 body, button, input, select, textarea, dialog { font-family: var(--font-ui); }
+code, pre, kbd, samp { font-family: var(--font-mono); }

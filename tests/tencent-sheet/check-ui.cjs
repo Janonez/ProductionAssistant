@@ -2,15 +2,17 @@
 const {chromium}=require('playwright');
 const http=require('node:http'),fs=require('node:fs/promises'),path=require('node:path'),assert=require('node:assert/strict');
 const dist=path.resolve(__dirname,'../../src/ProductionAssistant.Web/dist');
-async function checkBreadcrumbLayout(page){
+async function checkHistoryNavLayout(page){
   const layout=await page.evaluate(()=>{
-    const header=document.querySelector('[aria-label="页面工具栏"]'),breadcrumb=header.querySelector('[data-slot="breadcrumb"]'),current=breadcrumb.querySelector('[data-slot="breadcrumb-page"]'),group=breadcrumb.querySelector('[data-slot="breadcrumb-item"] span'),actions=header.querySelector('[data-slot="header-actions"]'),style=getComputedStyle(breadcrumb);
-    return {count:header.querySelectorAll('[data-slot="breadcrumb"]').length,height:header.getBoundingClientRect().height,overflow:header.scrollWidth>header.clientWidth,breadcrumbRight:breadcrumb.getBoundingClientRect().right,actionsLeft:actions?actions.getBoundingClientRect().left:header.getBoundingClientRect().right,border:parseFloat(style.borderTopWidth)+parseFloat(style.borderRightWidth)+parseFloat(style.borderBottomWidth)+parseFloat(style.borderLeftWidth),background:style.backgroundColor,shadow:style.boxShadow,currentColor:getComputedStyle(current).color,groupColor:getComputedStyle(group).color};
+    const header=document.querySelector('[aria-label="页面工具栏"]'),nav=header.querySelector('[data-slot="history-nav"]'),back=header.querySelector('[data-slot="history-back"]'),forward=header.querySelector('[data-slot="history-forward"]'),actions=header.querySelector('[data-slot="header-actions"]');
+    const backRect=back.getBoundingClientRect(),forwardRect=forward.getBoundingClientRect();
+    return {breadcrumbCount:header.querySelectorAll('[data-slot="breadcrumb"]').length,navCount:header.querySelectorAll('[data-slot="history-nav"]').length,height:header.getBoundingClientRect().height,overflow:header.scrollWidth>header.clientWidth,navRight:nav.getBoundingClientRect().right,actionsLeft:actions?actions.getBoundingClientRect().left:header.getBoundingClientRect().right,backWidth:backRect.width,backHeight:backRect.height,forwardWidth:forwardRect.width,forwardHeight:forwardRect.height};
   });
-  assert.equal(layout.count,1);assert.equal(layout.height,44);assert.equal(layout.overflow,false);
-  assert.ok(layout.breadcrumbRight<=layout.actionsLeft+1,'breadcrumb must not overlap Header actions');
-  assert.equal(layout.border,0);assert.equal(layout.background,'rgba(0, 0, 0, 0)');assert.equal(layout.shadow,'none');
-  assert.notEqual(layout.currentColor,layout.groupColor);
+  assert.equal(layout.breadcrumbCount,0,'header must not render breadcrumb');
+  assert.equal(layout.navCount,1);assert.equal(layout.height,44);assert.equal(layout.overflow,false);
+  assert.ok(layout.navRight<=layout.actionsLeft+1,'history nav must not overlap Header actions');
+  assert.ok(layout.backWidth>=28&&layout.backHeight>=28,`back button (${layout.backWidth}x${layout.backHeight}) must be >= 28x28`);
+  assert.ok(layout.forwardWidth>=28&&layout.forwardHeight>=28,`forward button (${layout.forwardWidth}x${layout.forwardHeight}) must be >= 28x28`);
 }
 async function checkSidebarInsetGeometry(page,label){
   const metrics=await page.evaluate(()=>{
@@ -208,13 +210,13 @@ async function main(){
         }
         if(request.operation==='tencentSheet.runs')data={runs:[{id:'old-run',businessDate:'2026-08-30',time:'2026-08-31 08:30:00',source:'automatic',status:'失败或待确认',phase:'write',error:'刷新回读未确认',data:[{Id:'cut',Name:'下料量',Value:0,Unit:'吨',Source:'本地历史来源',Period:'2026-08-30',RecordCount:1}]}]};
         if(request.operation==='tencentSheet.runs'&&Number.isInteger(window.historyCount))data.runs=Array.from({length:window.historyCount},(_,index)=>({...data.runs[0],id:`run-${index}`}));
-        if(request.operation.startsWith('tencentSheet.session')){
+        if(request.operation.startsWith('tencentSheet.session') || request.operation.startsWith('settings.tencentSession')){
           window.sessionOperations=(window.sessionOperations||[]).concat(request.operation);
           if(request.operation.endsWith('Open'))window.sessionState='login-required';
           if(request.operation.endsWith('Close'))window.sessionState='closed';
           const state=window.sessionState||'closed',authenticated=['authenticated','access-denied'].includes(state);
           data={state,browserOpen:state!=='closed',authentication:authenticated?'authenticated':state==='login-required'?'required':'unknown',documentAccess:state==='authenticated'?'allowed':state==='access-denied'?'denied':'unknown',editPermission:'unknown',verifiedAt:null,message:'本地会话 UI 测试状态'};
-          if(request.operation==='tencentSheet.sessionVerify' && window.verifyGroupConnection){
+          if(request.operation==='settings.tencentSessionVerify' && window.verifyGroupConnection){
             window.verifyGroupConnection=false;
             const checkedAt=new Date().toISOString(), targetDocumentUrl=request.payload.documentUrl;
             summary={configRevision:0,state:'Connected',confirmedAt:checkedAt};
@@ -235,11 +237,11 @@ async function main(){
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/?route=daily-report`);
     await page.getByRole('button',{name:'生产月报填报（本地测试数据）',exact:true}).waitFor();
-    assert.deepEqual(await page.locator('[data-slot="breadcrumb-item"]').allTextContents(),['工作管理','任务清单']);
+    await checkHistoryNavLayout(page);
     await page.evaluate(()=>{
       window.groupFlashes=[];
       window.groupObserver=new MutationObserver(()=>{
-        if(document.querySelector('[data-current-page-title]')?.textContent==='集团填报'){
+        if(document.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent==='集团填报'){
           const legacy=document.querySelector('[data-page-route] .automation-list-page');
           if(legacy)window.groupFlashes.push(legacy.textContent);
         }
@@ -247,9 +249,8 @@ async function main(){
       window.groupObserver.observe(document.body,{childList:true,subtree:true,characterData:true});
     });
     await page.getByRole('button',{name:'集团填报',exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector('[data-current-page-title]')?.textContent==='集团填报');
-    assert.deepEqual(await page.locator('[data-slot="breadcrumb-item"]').allTextContents(),['数据报送','集团填报']);
-    assert.equal(await page.locator('[data-slot="breadcrumb"] a').count(),0,'navigation categories have no link target');
+    await page.waitForFunction(()=>document.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent==='集团填报');
+    await checkHistoryNavLayout(page);
     assert.equal(await page.getByRole('button',{name:'集团填报',exact:true}).getAttribute('aria-current'),'page');
     const workbench=page.getByRole('region',{name:'集团填报工作台',exact:true});
     assert.deepEqual(await workbench.getByRole('tab').allTextContents(),['概览','记录','设置']);
@@ -312,7 +313,7 @@ async function main(){
             else await page.waitForFunction(count=>document.querySelector('[aria-label="集团填报历史"] tbody')?.rows.length===count,count);
           }
           const current=await groupLayout(page);
-          assert.deepEqual(await page.locator('[data-slot="breadcrumb-item"]').allTextContents(),['数据报送','集团填报'],'page tabs do not create route levels');
+          assert.equal(await page.locator('[data-slot="breadcrumb"]').count(),0,'page tabs do not create breadcrumbs');
           for(const key of ['left','width','contentLeft','contentWidth','tabLeft','clientWidth'])assert.equal(current[key],reference[key],`${width}px / ${count} history rows / ${tab} / ${key}`);
           if(tab==='记录')assert.equal(current.overflow,count>0);
         }
@@ -325,19 +326,18 @@ async function main(){
     for(const width of [1100,960,720]){
       await page.setViewportSize({width,height:760});
       assert.equal(await workbench.evaluate(el=>el.scrollWidth>el.clientWidth),false,`group workbench overflow at ${width}`);
-      await checkBreadcrumbLayout(page);
+      await checkHistoryNavLayout(page);
     }
     await page.setViewportSize({width:390,height:760});
-    await checkBreadcrumbLayout(page);
+    await checkHistoryNavLayout(page);
     await page.locator('[aria-label="页面工具栏"]').screenshot({path:path.resolve(__dirname,'../../artifacts/global-breadcrumb-narrow.png')});
     await page.setViewportSize({width:1200,height:900});
     await page.locator('[data-slot="sidebar-trigger"]').click();
     await page.waitForFunction(()=>![...document.querySelector('[data-slot="sidebar-wrapper"]').getAnimations({subtree:true})].some(animation=>animation.playState==='running'&&Number.isFinite(animation.effect?.getComputedTiming().endTime)));
-    await checkBreadcrumbLayout(page);
-    assert.deepEqual(await page.locator('[data-slot="breadcrumb-item"]').allTextContents(),['数据报送','集团填报']);
+    await checkHistoryNavLayout(page);
     await page.locator('[data-slot="sidebar-trigger"]').click();
     await page.waitForFunction(()=>![...document.querySelector('[data-slot="sidebar-wrapper"]').getAnimations({subtree:true})].some(animation=>animation.playState==='running'&&Number.isFinite(animation.effect?.getComputedTiming().endTime)));
-    await checkBreadcrumbLayout(page);
+    await checkHistoryNavLayout(page);
     await page.locator('[aria-label="页面工具栏"]').screenshot({path:path.resolve(__dirname,'../../artifacts/global-breadcrumb-desktop.png')});
     console.log('PASS: official global Breadcrumb updates on navigation, ignores page tabs and fits 390/720/960/1100/1200px Headers with expanded/collapsed sidebar');
     await workbench.screenshot({path:path.resolve(__dirname,'../../artifacts/group-submission-workbench.png')});

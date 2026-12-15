@@ -4,6 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>生产助手</title>
+    <script>
+      (function () {
+        try {
+          var key = 'production-assistant-ui-theme-v1';
+          var saved = window.localStorage.getItem(key);
+          var theme = saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
+          var dark = theme === 'dark' || (theme === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var resolved = dark ? 'dark' : 'light';
+          var root = document.documentElement;
+          root.dataset.theme = resolved;
+          root.classList.toggle('dark', dark);
+          root.style.colorScheme = resolved;
+          if (window.paHost && typeof window.paHost.notifyTheme === 'function') {
+            window.paHost.notifyTheme(theme);
+          }
+        } catch (_) {}
+      })();
+    </script>
   </head>
   <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>

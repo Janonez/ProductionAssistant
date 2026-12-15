@@ -12,6 +12,7 @@ import { Switch } from '../../components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group'
 import type { ConfigurationSaveResult, ExecutionRules, SaveConfiguration, SubmissionConfiguration } from './business-configuration.types'
 import type { SubmissionJob } from './types'
+import { SettingsDeepLinkHint } from '../settings/SettingsDeepLinkHint'
 
 const weekdays = [{ value: 1, label: '一' }, { value: 2, label: '二' }, { value: 3, label: '三' }, { value: 4, label: '四' }, { value: 5, label: '五' }, { value: 6, label: '六' }, { value: 0, label: '日' }]
 const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
@@ -154,7 +155,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
         <CollapsibleContent id={contentId} className="overflow-hidden data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up motion-reduce:animate-none">
           <ItemSeparator />
           {(loginRequired || !configuration.hasBusiness) && <div className="space-y-2 px-4 pt-3">
-            {loginRequired && <Alert variant="destructive"><AlertDescription>请先登录腾讯文档</AlertDescription></Alert>}
+            {loginRequired && <SettingsDeepLinkHint item="tencent" message="腾讯文档登录已过期或尚未登录，请先在设置中重新登录。" />}
             {!configuration.hasBusiness && <Alert><AlertDescription>没有可填报的业务，自动填报不会填任何内容</AlertDescription></Alert>}
           </div>}
           <ItemGroup>

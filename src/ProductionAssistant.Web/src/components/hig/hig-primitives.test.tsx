@@ -26,8 +26,8 @@ describe('Pure Apple HIG token and legacy orange cleanup contract', () => {
     }
 
     const higTokens = cssSources['../../styles/hig-tokens.css']
-    expect(higTokens).toContain('--hig-bg-canvas: #F4F5F8;')
-    expect(higTokens).toContain('--hig-bg-canvas: #121215;')
+    expect(higTokens).toContain('--background: #FFFFFF;')
+    expect(higTokens).toContain('--background: #1D1E23;')
     expect(higTokens).toContain('--hig-accent: #007AFF;')
     expect(higTokens).toContain('--hig-accent: #0A84FF;')
     expect(higTokens).toContain('--primary: var(--hig-accent);')

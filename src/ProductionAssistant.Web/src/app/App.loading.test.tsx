@@ -62,7 +62,7 @@ it.each([
     expect(container.querySelector('[aria-label="集团填报设置"]')).toBe(settings)
     expect(container.querySelector('[aria-label="文档连接"]')).toBe(connection)
     expect(container.querySelectorAll('.skeleton-block, [data-slot=skeleton]')).toHaveLength(0)
-    expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session'))).toBe(false)
+    expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session') || /^settings\.tencentSession(Verify|Clear|Login)/.test(operation))).toBe(false)
     for (const operation of ['automation.list', 'tencentSheet.get', 'tencentSheet.runs', 'tencentSheet.getConnectionSummary', 'settings.open'])
       expect(calls(operation), operation).toBe(1)
   } finally { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
@@ -78,7 +78,7 @@ it('reports renderer readiness while local service initialization still gates bu
     await act(async () => root.render(<App />))
     expect(notifyReady).toHaveBeenCalledWith('production-message', 'service-pending')
     expect(invoke).not.toHaveBeenCalled()
-    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
+    expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent).toBe('生产消息')
     expect(container.querySelector<HTMLTextAreaElement>('.message-textarea')?.disabled).toBe(false)
     expect([...container.querySelectorAll<HTMLButtonElement>('.message-pane button')].find(button => button.textContent?.trim() === '解析消息')?.disabled).toBe(true)
     expect(container.textContent).not.toContain('正在初始化本地服务')
@@ -111,13 +111,13 @@ it('renders fixed content on the first commit for every sidebar destination whil
   try {
     act(() => root.render(<App />))
     expect(notifyReady).toHaveBeenCalledWith('production-message', 'static-routes')
-    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
+    expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent).toBe('生产消息')
     expect(container.querySelector('[data-page-route="production-message"] h2')?.textContent).toBe('原始消息')
     for (const [label, name, selector, expectedText] of destinations) {
       const link = container.querySelector<HTMLButtonElement>(`.sidebar-nav button[aria-label="${label}"]`)!
       act(() => link.click())
       const route = container.querySelector(`[data-page-route="${name}"]:not([hidden])`)!
-      expect(container.querySelector('[data-current-page-title]')?.textContent, label).toBe(label)
+      expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent, label).toBe(label)
       const marker = route?.querySelector(selector)
       expect(marker, label).not.toBeNull()
       if (expectedText !== null) expect(marker?.textContent, label).toBe(expectedText)

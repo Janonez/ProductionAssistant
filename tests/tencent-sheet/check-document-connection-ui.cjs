@@ -4,7 +4,7 @@ const {chromium,_electron}=require('playwright');
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),http=require('node:http'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../..'),dist=path.join(root,'src/ProductionAssistant.Web/dist');
 const output=path.join(root,'artifacts/document-connection-ui');
-const states={unconfigured:['','连接'],notConnected:['未连接','连接'],checking:['检测中…',null],connected:['已连接','打开文档'],restored:['已连接','打开文档'],notLoggedIn:['需要重新登录','扫码登录'],invalidLink:['不是表格链接','更换文档'],readOnly:['只读','打开文档'],accessDenied:['无编辑权限','重新检测']};
+const states={unconfigured:['','连接'],notConnected:['未连接','连接'],checking:['检测中…',null],connected:['已连接','打开文档'],restored:['已连接','打开文档'],notLoggedIn:['需要重新登录',null],invalidLink:['不是表格链接','更换文档'],readOnly:['只读','打开文档'],accessDenied:['无编辑权限','重新检测']};
 function installFixture(checkedAt) {
   const state=new URL(location.href).searchParams.get('fixture')||'notConnected';
   let receive;
@@ -37,10 +37,10 @@ function installFixture(checkedAt) {
     if(request.operation==='groupSubmission.getConfiguration')data={revision:0,businesses:[],rules:{automatic:false,time:'09:00',weekdays:[1,2,3,4,5,6,0],missingData:'wait',retryMinutes:10,retryUntil:'18:00'},hasBusiness:false,nextRunAt:null,dataOptions:[],readiness:{totalBusinesses:0,runnableBusinesses:0,needsRebindCount:0,needsPositionCount:0,verificationErrorCount:0,issues:[{scope:'business',code:'NoBusinesses',message:'尚未添加填报业务，请先添加业务并录制填报位置。'}]}};
     if(request.operation==='tencentSheet.save'){config.documentUrl=request.payload.config.documentUrl;data={id:'ui-fixture',config,configRevision:2};}
     if(request.operation==='tencentSheet.create'){config.documentUrl=request.payload.documentUrl;data={id:'ui-fixture'};}
-    if(request.operation==='tencentSheet.sessionClear'){
+    if(request.operation==='settings.tencentSessionClear'){
       summary={...summary,state:'NeedsLogin'};
       data={code:'LoginCleared'};
-    } else if(request.operation.startsWith('tencentSheet.session')){
+    } else if(request.operation.startsWith('tencentSheet.session') || request.operation.startsWith('settings.tencentSession')){
       if(state==='checking')return;
       data={...status,targetDocumentUrl:config.documentUrl};
     }
@@ -127,9 +127,14 @@ async function main(){
       if(state==='connected')assert.equal(measure.titleTruncated,true);
       if(state==='checking'){assert.equal(await item.getByLabel('正在检测文档连接').count(),1);assert.equal(await item.getByRole('button',{name:'文档更多操作'}).isDisabled(),true);}
       if(state==='restored'){
-        assert.equal(await page.evaluate(()=>window.uiCalls.some(call=>call.operation.startsWith('tencentSheet.session'))),false);
+        assert.equal(await page.evaluate(()=>window.uiCalls.some(call=>call.operation.startsWith('tencentSheet.session') || /^settings\.tencentSession(Verify|Clear|Login)/.test(call.operation))),false);
         assert.equal(await page.evaluate(()=>localStorage.getItem('pa.submission.last-connection.ui-fixture')),null);
         assert.equal(await page.evaluate(()=>window.uiCalls.filter(call=>call.operation==='tencentSheet.importConnectionSummaries').length),1);
+      }
+      if(state==='notLoggedIn'){
+        const hint=page.locator('#submission-settings-web [data-settings-hint="tencent"]');
+        await hint.waitFor();
+        assert.match(await hint.textContent(),/在设置中管理/);
       }
       if(state==='unconfigured'){
         const input=item.getByLabel('文档链接');
@@ -149,30 +154,13 @@ async function main(){
       if(state==='notConnected'&&width===960&&theme==='light'){
         const trigger=item.getByRole('button',{name:'文档更多操作'});
         await trigger.focus();await page.keyboard.press('ArrowDown');
-        assert.deepEqual(await page.getByRole('menuitem').allTextContents(),['重新检测','更换文档','复制链接','清除登录状态']);
+        assert.deepEqual(await page.getByRole('menuitem').allTextContents(),['重新检测','更换文档','复制链接']);
         await page.getByRole('menuitem',{name:'更换文档',exact:true}).click();
         assert.equal(await item.getByLabel('文档链接').inputValue(),'https://docs.qq.com/sheet/ui-fixture');
         await item.getByLabel('文档链接').fill('https://docs.qq.com/sheet/draft');
         await item.getByRole('button',{name:'取消',exact:true}).click();
         assert.equal(await item.getByLabel('文档链接').count(),0);
         assert.equal(await page.evaluate(()=>window.uiCalls.filter(call=>call.operation==='tencentSheet.save').length),0);
-        await trigger.click();await page.getByRole('menuitem',{name:'清除登录状态',exact:true}).click();
-        const dialog=page.getByRole('alertdialog');
-        await dialog.getByText('全部腾讯文档和旧任务',{exact:false}).waitFor();
-        assert.equal(await dialog.getByRole('button',{name:'清除登录状态',exact:true}).isDisabled(),false);
-        await dialog.getByRole('button',{name:'取消',exact:true}).click();
-        await dialog.waitFor({state:'detached'});
-        assert.equal(await page.evaluate(()=>document.body.style.pointerEvents),'');
-        await trigger.click();
-        await page.getByRole('menuitem',{name:'清除登录状态',exact:true}).click();
-        await dialog.getByRole('button',{name:'清除登录状态',exact:true}).click();
-        await dialog.waitFor({state:'detached'});
-        await item.getByRole('button',{name:'扫码登录',exact:true}).waitFor();
-        assert.equal(await page.evaluate(()=>document.body.style.pointerEvents),'');
-        await trigger.click();
-        await page.getByRole('menuitem',{name:'重新检测',exact:true}).waitFor();
-        await page.keyboard.press('Escape');
-        assert.equal(await page.evaluate(()=>window.uiCalls.filter(call=>call.operation==='tencentSheet.sessionClear').length),1);
       }
       if(state==='connected'&&width===1400&&theme==='light')await page.screenshot({path:path.join(output,kind+'-settings-fixture.png')});
     }

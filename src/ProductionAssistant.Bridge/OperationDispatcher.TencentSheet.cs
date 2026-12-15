@@ -84,8 +84,10 @@ public sealed partial class OperationDispatcher
         var document = TencentConnectionDocument.FromJob(TencentSheetTaskHandler.Find(ReadString(payload, "id")))
             ?? throw new InvalidOperationException("文档链接无效。");
         var summary = AppServices.TencentSheetTasks.Service.Connections.Read(document);
+        var (outcome, requiresSettingsRedirect) = TencentDocumentAuthService.ClassifySummary(summary);
         return new { summary.Document.ConfigRevision, summary.State, summary.ConfirmedAt, summary.Reason, summary.DocumentName,
-            summary.LoginExpiresAt, summary.LastDiagnostic, summary.LastDiagnosticAt };
+            summary.LoginExpiresAt, summary.LastDiagnostic, summary.LastDiagnosticAt,
+            documentAuthOutcome = outcome.ToString(), requiresSettingsRedirect };
     }
 
     private static object ImportTencentConnectionSummaries(JsonElement payload)

@@ -33,7 +33,7 @@ export function TencentLoginDialog({ open, documentUrl, id, configRevision, onOp
     let active = true, inFlight = false, timer: number | undefined, operationId: string | undefined, phase: Phase = 'starting-browser'
     let phaseDeadline = 0, consentGiven = false
     const cancel = (loginOperationId?: string) => {
-      if (loginOperationId) void invoke('tencentSheet.sessionLoginCancel', { documentUrl, loginOperationId, ...(id ? { id } : {}), ...(configRevision === undefined ? {} : { configRevision }) }, 15000).catch(() => {})
+      if (loginOperationId) void invoke('settings.tencentSessionLoginCancel', { documentUrl, loginOperationId, ...(id ? { id } : {}), ...(configRevision === undefined ? {} : { configRevision }) }, 15000).catch(() => {})
     }
     const present = (next: Phase, qrImage?: string) => {
       phase = next
@@ -49,7 +49,11 @@ export function TencentLoginDialog({ open, documentUrl, id, configRevision, onOp
       if (action === 'Consent') { consentGiven = true; setAgreementAccepted(true) }
       if (action !== 'Status') showLoading(action === 'Consent' ? 'getting-qr' : 'starting-browser')
       try {
-        const result = await invoke<Snapshot>('tencentSheet.sessionLogin' + action, {
+        const loginOperation =
+          action === 'Begin' || action === 'Status'
+            ? `settings.tencentSessionLogin${action}`
+            : `tencentSheet.sessionLogin${action}`
+        const result = await invoke<Snapshot>(loginOperation, {
           documentUrl, ...(id ? { id } : {}), ...(configRevision === undefined ? {} : { configRevision }),
           ...(operationId ? { loginOperationId: operationId } : {}),
         }, 35000)

@@ -152,8 +152,10 @@ class TencentSession {
     require('./permissions.cjs').normalizeTargets(config.permissionTargets);
     if(this.login&&!loginTerminal.has(this.login.state))return {...this.base(config),state:'unverified',code:'LoginFinishing',message:'扫码会话正在进行。'};
     const target=config.documentUrl;
-    if(!/^\/sheets?\/[^/\s]+\/?$/.test(new URL(target).pathname))return this.unavailable(config,'NotSpreadsheet','请使用表格分享链接。');
-    if(new URL(target).hostname!=='docs.qq.com')return this.unavailable(config,'AuthenticationScopeUnsupported','企业微信文档的服务端认证尚未验证，无法确认连接。');
+    const parsedTarget=new URL(target);
+    const isPortalRoot=parsedTarget.hostname==='docs.qq.com'&&parsedTarget.pathname==='/';
+    if(!isPortalRoot&&!/^\/sheets?\/[^/\s]+\/?$/.test(parsedTarget.pathname))return this.unavailable(config,'NotSpreadsheet','请使用表格分享链接。');
+    if(parsedTarget.hostname!=='docs.qq.com')return this.unavailable(config,'AuthenticationScopeUnsupported','企业微信文档的服务端认证尚未验证，无法确认连接。');
     try {
       await this.browser.ensureContext(true);
       const generation=this.browser.generation,auth=this.browser.authentication;
@@ -174,6 +176,7 @@ class TencentSession {
       const base={...this.base(config),...authentication};
       if(authentication.authentication==='required')return {...base,state:'login-required',interaction:'qr',code:'LoginRequired',message:authentication.authenticationPreviouslyConfirmed?'当前认证已失效，请扫码登录。':'当前需要登录，请扫码登录。'};
       if(authentication.authentication!=='authenticated')return {...base,state:'unavailable',code:'AuthenticationUnknown',message:'暂时无法确认登录状态，请重新检测。',recoveryHint:'网络或认证检测失败不能视为未登录。'};
+      if(isPortalRoot)return {...base,state:'authenticated',verifiedAt:new Date().toISOString(),message:'腾讯文档登录状态有效。'};
       page=await this.browser.backgroundPage(config);
       if(config.refreshPermissions===true) {
         if(!this.browser.headless)return this.unavailable(config,'ManualSessionBusy','人工网页正在使用，权限检查未刷新该页面。');

@@ -79,6 +79,7 @@ export function testDataConnection(payload: {
   serverUrl?: string
   endpoint?: string
   token?: string
+  tokenChanged?: boolean
 }): Promise<DataConnectionTestResult> {
   return invoke<DataConnectionTestResult>('data.testConnection', payload, 60000)
 }

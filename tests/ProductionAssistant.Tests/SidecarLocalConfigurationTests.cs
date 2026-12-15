@@ -27,8 +27,8 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         "groupSubmission.getConfiguration", "groupSubmission.saveConfiguration", "groupSubmission.getRuns",
         "groupSubmission.prepareRun", "groupSubmission.executeRun", "groupSubmission.authorizeConflict",
         "tencentSheet.getConnectionSummary", "tencentSheet.importConnectionSummaries",
-        "tencentSheet.sessionStatus", "tencentSheet.sessionOpen", "tencentSheet.sessionVerify", "tencentSheet.sessionClose",
-        "tencentSheet.sessionClear", "tencentSheet.sessionLoginBegin", "tencentSheet.sessionLoginStatus", "tencentSheet.sessionLoginRefresh", "tencentSheet.sessionLoginCancel",
+        "settings.tencentSessionStatus", "tencentSheet.sessionOpen", "settings.tencentSessionVerify", "tencentSheet.sessionClose",
+        "settings.tencentSessionClear", "settings.tencentSessionLoginBegin", "settings.tencentSessionLoginStatus", "tencentSheet.sessionLoginRefresh", "settings.tencentSessionLoginCancel",
         "tencentSheet.sessionLoginConsent", "tencentSheet.sessionLoginAgreement",
         "tencentSheet.positionRecordStart", "tencentSheet.positionRecordStatus", "tencentSheet.positionRecordAction", "tencentSheet.positionRecordCancel", "tencentSheet.positionPreview",
         "tencentSheet.runs", "tencentSheet.sources", "tencentSheet.schema", "tencentSheet.views",
@@ -86,7 +86,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     public async Task T1_session_protocol_round_trips_without_a_task_or_business_document()
     {
         await using var sidecar = await SidecarSession.StartAsync(_folder);
-        foreach (var operation in new[] { "tencentSheet.sessionStatus", "tencentSheet.sessionClose" })
+        foreach (var operation in new[] { "settings.tencentSessionStatus", "tencentSheet.sessionClose" })
         {
             var response = await sidecar.SendAsync(operation);
             AssertSuccess(response);
@@ -95,7 +95,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
             Assert.False(state.GetProperty("browserOpen").GetBoolean());
             Assert.Equal("unknown", state.GetProperty("authentication").GetString());
         }
-        foreach (var operation in new[] { "tencentSheet.sessionOpen", "tencentSheet.sessionVerify" })
+        foreach (var operation in new[] { "tencentSheet.sessionOpen", "settings.tencentSessionVerify" })
         {
             var response = await sidecar.SendAsync(operation, new { documentUrl = "https://example.invalid/t1-fixture" });
             AssertSuccess(response);
@@ -103,7 +103,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         }
         var blocked = await sidecar.SendAsync("tencentSheet.write");
         Assert.False(blocked.GetProperty("ok").GetBoolean());
-        var targetCheck = await sidecar.SendAsync("tencentSheet.sessionVerify",
+        var targetCheck = await sidecar.SendAsync("settings.tencentSessionVerify",
             new { documentUrl = "https://docs.qq.com/sheet/fixture", permissionTargets = new[] { new { sheetName = "fixture", address = "A1" } }, refreshPermissions = true });
         Assert.False(targetCheck.GetProperty("ok").GetBoolean());
         Assert.Contains("执行时检查", targetCheck.GetProperty("error").GetString());
@@ -273,7 +273,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         var restored = await restarted.SendAsync("tencentSheet.get", new { id });
         AssertSuccess(restored);
         Assert.Equal(nextUrl, restored.GetProperty("data").GetProperty("config").GetProperty("documentUrl").GetString());
-        var status = await restarted.SendAsync("tencentSheet.sessionStatus", new { documentUrl = nextUrl });
+        var status = await restarted.SendAsync("settings.tencentSessionStatus", new { documentUrl = nextUrl });
         AssertSuccess(status);
         Assert.False(status.GetProperty("data").GetProperty("browserOpen").GetBoolean());
         Assert.False(Directory.Exists(Path.Combine(_folder, "tencent-sheet-profile")));

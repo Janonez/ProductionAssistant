@@ -26,14 +26,16 @@ module.exports = async function checkBusinessConfiguration(page) {
   const operationsOutsideConfiguration = () => page.evaluate(() => window.operations.filter(operation =>
     !operation.startsWith('groupSubmission.') &&
     !operation.startsWith('tencentSheet.position') &&
-    operation !== 'tencentSheet.getConnectionSummary'));
+    operation !== 'tencentSheet.getConnectionSummary' &&
+    operation !== 'settings.open' &&
+    operation !== 'settings.tencentSessionStatus'));
   const operationsBeforeCheck = await operationsOutsideConfiguration();
   await settings.getByRole('button', { name: '连接', exact: true }).click();
   await settings.locator('[data-connection-state=connected]').waitFor();
   assert.equal(await settings.getByText('检查填写位置权限', { exact: true }).count(), 0);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const operationsAfterCheck = await operationsOutsideConfiguration();
-  assert.deepEqual(operationsAfterCheck, operationsBeforeCheck.concat('tencentSheet.sessionVerify'), 'window focus does not repeat link detection');
+  assert.deepEqual(operationsAfterCheck, operationsBeforeCheck.concat('settings.tencentSessionVerify'), 'window focus does not repeat link detection');
   assert.equal(await addButton.isEnabled(), true);
 
   const empty = business.getByRole('button', { name: /尚无业务/ });

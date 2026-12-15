@@ -17,6 +17,8 @@ it('renders settings on the first click and confines config reads and failures t
     if (operation === 'tencentSheet.runs') return Promise.resolve({ runs: [] })
     if (operation === 'groupSubmission.getRuns') return Promise.resolve({ runs: [] })
     if (operation === 'groupSubmission.getConfiguration') return Promise.resolve(configurationFixture())
+    if (operation === 'settings.open') return Promise.resolve({ notion: { configured: false, sources: [] }, notification: { rules: [] }, version: 'test' })
+    if (operation === 'settings.tencentSessionStatus') return Promise.resolve({ state: 'closed', browserOpen: false, authentication: 'unknown' })
     throw new Error(operation)
   })
   const container = document.createElement('div'); document.body.append(container)

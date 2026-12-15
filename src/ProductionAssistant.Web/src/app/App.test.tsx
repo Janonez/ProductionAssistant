@@ -64,7 +64,7 @@ describe('connected production message workflow', () => {
   })
 
   it('keeps field edits local and only rechecks after the target date changes', async () => {
-    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
+    expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent).toBe('生产消息')
     expect(container.querySelectorAll('.desktop-shell > .desktop-shell-navigation .sidebar')).toHaveLength(1)
     expect(container.querySelector('[aria-current="page"]')?.textContent).toContain('生产消息')
     expect(container.querySelector('[data-slot=card]')).toBeTruthy()
@@ -380,7 +380,7 @@ describe('production message Demo UI', () => {
 
     expect(container.querySelectorAll('.desktop-shell > .desktop-shell-navigation .sidebar')).toHaveLength(1)
     const route = container.querySelector('[data-page-route="production-message"]')
-    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('生产消息')
+    expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent).toBe('生产消息')
     expect(route?.matches('.pa-legacy-content')).toBe(false)
     expect(route?.querySelector('.pa-legacy-content')).toBeNull()
     expect(route?.querySelector('[data-slot=card] [data-slot=separator]')).toBeTruthy()
@@ -472,7 +472,7 @@ describe('shared operation sidebar', () => {
     await act(async () => { await vi.dynamicImportSettled() })
 
     const weldRoute = container.querySelector('[data-page-route="daily-weld"]')
-    expect(container.querySelector('[data-current-page-title]')?.textContent).toBe('每日焊接')
+    expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent).toBe('每日焊接')
     expect(weldRoute?.querySelector('h2')?.textContent).toBe('计划信息')
     expect(weldRoute?.matches('.pa-legacy-content')).toBe(false)
     expect(weldRoute?.querySelector('.production-message-demo')).toBeNull()
@@ -506,19 +506,17 @@ describe('shared operation sidebar', () => {
     container.remove()
   })
 
-  it('opens settings over the current route and completes the settings workflow', async () => {
+  it('opens the settings first-level page from the sidebar footer without a dialog', async () => {
     const invoke = vi.fn()
     const notifyReady = vi.fn()
     vi.resetModules()
     vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
 
-    history.replaceState({}, '', '?route=navigation:production-message&loadId=settings-modal')
+    history.replaceState({}, '', '?route=navigation:production-message&loadId=settings-page')
     const container = document.createElement('div')
     document.body.append(container)
-    let finishRefresh!: (value: unknown) => void
     invoke.mockReset().mockImplementation((operation: string) => {
       if (operation === 'settings.open') return Promise.resolve(settingsState)
-      if (operation === 'settings.refreshDataSources') return new Promise(resolve => { finishRefresh = resolve })
       return Promise.resolve({})
     })
     const { App } = await import('./App')
@@ -526,137 +524,55 @@ describe('shared operation sidebar', () => {
     await act(async () => { root.render(<App />) })
     await act(async () => { await vi.dynamicImportSettled() })
 
-    const settings = [...container.querySelectorAll('button')]
-      .find(button => button.textContent?.trim() === '设置') as HTMLButtonElement
+    const settings = container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-label="设置"]')!
     await act(async () => { settings.click(); await Promise.resolve() })
     await act(async () => { await vi.dynamicImportSettled() })
 
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy()
-    expect(document.querySelector('.settings-page-header h1')?.textContent).toBe('连接')
-    expect((document.querySelector('.settings-input[type="password"]') as HTMLInputElement).value).not.toBe('')
-    expect(container.querySelector('[aria-current="page"]')?.textContent).toContain('生产消息')
-    expect(invoke).toHaveBeenCalledWith('settings.open')
-
-    const tab = (label: string) => [...document.querySelectorAll('.settings-nav-item')]
-      .find(button => button.textContent?.trim() === label) as HTMLButtonElement
-    await act(async () => { tab('通知').click() })
-    expect([...document.querySelectorAll<HTMLInputElement>('.settings-input[type="password"]')].map(input => input.value))
-      .toEqual(expect.arrayContaining([expect.not.stringMatching(/^$/), expect.not.stringMatching(/^$/)]))
-
-    await act(async () => { tab('数据与缓存').click() })
-    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('模块绑定')
-    vi.useFakeTimers()
-    const refresh = [...document.querySelectorAll('[role="dialog"] button')]
-      .find(button => button.textContent?.trim() === '刷新') as HTMLButtonElement
-    await act(async () => { refresh.click() })
-    expect(document.querySelector('.settings-spinner')).toBeTruthy()
-    await act(async () => { finishRefresh({ state: settingsState, message: '数据源已刷新。' }); await Promise.resolve() })
-    expect(document.querySelector('.settings-message')?.textContent).toBe('数据源已刷新。')
-    await act(async () => { vi.advanceTimersByTime(3000) })
-    expect(document.querySelector('.settings-message')).toBeNull()
-    vi.useRealTimers()
-
-    const close = document.querySelector('[aria-label="关闭设置"]') as HTMLButtonElement
-    await act(async () => { close.click(); await Promise.resolve() })
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get('route')).toBe('settings')
+    expect(params.get('loadId')).toBe('settings-page')
     expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(container.querySelector('[data-page-route="settings"] h1')?.textContent).toBe('设置')
+    expect(container.querySelector('.sidebar-bottom button[aria-label="设置"]')?.getAttribute('data-active')).toBe('true')
+    expect(container.querySelector('[data-sidebar="content"] [aria-current="page"]')).toBeNull()
+    expect(invoke).toHaveBeenCalledWith('settings.open')
+    expect(invoke.mock.calls.some(([operation]) => operation === 'app.navigateNative' || operation === 'settings.close')).toBe(false)
 
     await act(async () => { root.unmount() })
     container.remove()
   })
 
-  it('keeps the legacy settings host contract without settings navigation', async () => {
+  it('[nav-switch] navigates to settings and back through the shell history without host navigation', async () => {
     const invoke = vi.fn()
     const notifyReady = vi.fn()
     vi.resetModules()
     vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
-
-    history.replaceState({}, '', '?route=navigation:production-message&loadId=settings-modal')
-    const container = document.createElement('div')
-    document.body.append(container)
-    let finishRefresh!: (value: unknown) => void
-    invoke.mockReset().mockImplementation((operation: string) => {
-      if (operation === 'settings.open') return Promise.resolve(settingsState)
-      if (operation === 'settings.refreshDataSources') return new Promise(resolve => { finishRefresh = resolve })
-      return Promise.resolve({})
-    })
-    const { App } = await import('./App')
-    const root = createRoot(container)
-    await act(async () => { root.render(<App />) })
-    await act(async () => { await vi.dynamicImportSettled() })
-
-    const settings = [...container.querySelectorAll('button')]
-      .find(button => button.textContent?.trim() === '设置') as HTMLButtonElement
-    await act(async () => { settings.click(); await Promise.resolve() })
-    await act(async () => { await vi.dynamicImportSettled() })
-
-    expect(invoke).not.toHaveBeenCalledWith('app.navigateNative', { tag: 'settings' })
-
-    const tab = (label: string) => [...document.querySelectorAll('.settings-nav-item')]
-      .find(button => button.textContent?.trim() === label) as HTMLButtonElement
-    await act(async () => { tab('通知').click() })
-
-    await act(async () => { tab('数据与缓存').click() })
-    vi.useFakeTimers()
-    const refresh = [...document.querySelectorAll('[role="dialog"] button')]
-      .find(button => button.textContent?.trim() === '刷新') as HTMLButtonElement
-    await act(async () => { refresh.click() })
-    await act(async () => { finishRefresh({ state: settingsState, message: '数据源已刷新。' }); await Promise.resolve() })
-    await act(async () => { vi.advanceTimersByTime(3000) })
-    vi.useRealTimers()
-
-    const close = document.querySelector('[aria-label="关闭设置"]') as HTMLButtonElement
-    await act(async () => { close.click(); await Promise.resolve() })
-    expect(invoke).not.toHaveBeenCalledWith('settings.close')
-
-    await act(async () => { root.unmount() })
-    container.remove()
-  })
-
-  it('[nav-switch] keeps the settings host contract across two open-close cycles', async () => {
-    // 关闭设置不再通知宿主；settings.open 保留，仍派发 production-settings-updated，settings.close 不得再被调用。
-    const invoke = vi.fn()
-    const notifyReady = vi.fn()
-    vi.resetModules()
-    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
-
-    const order: string[] = []
-    invoke.mockImplementation((operation: string) => {
-      return Promise.resolve(operation === 'settings.open' ? settingsState : {})
-    })
-    const route = 'navigation:production-message'
-    const loadId = 'first'
-    const search = `?route=${encodeURIComponent(route)}&loadId=${encodeURIComponent(loadId)}`
-    history.replaceState({}, '', search)
+    invoke.mockImplementation((operation: string) => Promise.resolve(operation === 'settings.open' ? settingsState : {}))
+    history.replaceState({}, '', '?route=navigation:production-message&loadId=first')
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
-    const updated = () => { order.push('production-settings-updated') }
-    window.addEventListener('production-settings-updated', updated)
-
     try {
       const { App } = await import('./App')
       await act(async () => { root.render(<App />) })
-      const settings = [...container.querySelectorAll<HTMLButtonElement>('.sidebar button')]
-        .find(button => button.textContent?.trim() === '设置')!
-
-      for (let cycle = 0; cycle < 2; cycle++) {
-        await act(async () => { settings.click() })
-        expect(window.location.search).toBe(search)
-        expect(notifyReady.mock.calls.map(([readyRoute]) => readyRoute)).toEqual(['production-message'])
-        await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click() })
-      }
-
-      const settingsCalls = invoke.mock.calls.filter(([operation]) => operation === 'settings.open' || operation === 'settings.close')
-      expect(settingsCalls).toEqual([
-        ['settings.open'],
-      ])
-      expect(order).toEqual([
-        'production-settings-updated',
-        'production-settings-updated',
-      ])
+      const settings = container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-label="设置"]')!
+      const back = () => container.querySelector<HTMLButtonElement>('[data-slot="history-back"]')!
+      const forward = () => container.querySelector<HTMLButtonElement>('[data-slot="history-forward"]')!
+      expect(back().disabled).toBe(true)
+      await act(async () => { settings.click() })
+      expect(new URLSearchParams(window.location.search).get('route')).toBe('settings')
+      // Clicking the already-current page does not add history entries.
+      await act(async () => { settings.click() })
+      expect(back().disabled).toBe(false)
+      await act(async () => { back().click(); await vi.dynamicImportSettled() })
+      expect(new URLSearchParams(window.location.search).get('route')).toBe('production-message')
+      expect(back().disabled).toBe(true)
+      expect(forward().disabled).toBe(false)
+      await act(async () => { forward().click(); await vi.dynamicImportSettled() })
+      expect(new URLSearchParams(window.location.search).get('route')).toBe('settings')
+      expect(new URLSearchParams(window.location.search).get('loadId')).toBe('first')
       expect(invoke.mock.calls.filter(([operation]) => operation === 'app.navigateNative')).toEqual([])
     } finally {
-      window.removeEventListener('production-settings-updated', updated)
       await act(async () => {
         try { root.unmount() } finally { container.remove() }
       })

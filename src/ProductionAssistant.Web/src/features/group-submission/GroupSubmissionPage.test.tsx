@@ -53,7 +53,7 @@ beforeEach(() => {
     if (operation === 'tencentSheet.getConnectionSummary') return { state: 'NotConnected', configRevision: job.configRevision }
     if (operation === 'groupSubmission.getRuns') return { runs: [] }
     if (operation === 'tencentSheet.runs') return { runs }
-    if (operation.startsWith('tencentSheet.session')) return closed
+    if (operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession')) return closed
     throw new Error(`Unexpected operation: ${operation}`)
   })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
@@ -120,10 +120,10 @@ it('saves the real document link with its revision and checks the newly saved ta
   expect(invoke).toHaveBeenCalledWith('tencentSheet.save', { id: 'group', config: { documentUrl: 'https://docs.qq.com/sheet/new' }, configRevision: 8 })
   expect(job.config.fields?.[0].name).toBe('自定义指标')
   expect(job.config.rules).toEqual({ custom: { rowStep: 3 } })
-  expect(invoke).toHaveBeenCalledWith('tencentSheet.sessionVerify', { documentUrl: 'https://docs.qq.com/sheet/new', id: 'group', configRevision: 9 }, 60000)
+  expect(invoke).toHaveBeenCalledWith('settings.tencentSessionVerify', { documentUrl: 'https://docs.qq.com/sheet/new', id: 'group', configRevision: 9 }, 60000)
   expect(container.querySelector('[data-connection-state=connected]')).toBeNull()
   await act(async () => window.dispatchEvent(new Event('focus')))
-  expect(invoke.mock.calls.filter(([operation]) => operation.startsWith('tencentSheet.session'))).toHaveLength(1)
+  expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.tencentSessionVerify')).toHaveLength(1)
 })
 it('returns to the configured row after save and preserves a replacement draft across tabs until cancelled', async () => {
   await mount(); await tab('设置'); await changeUrl('https://docs.qq.com/sheet/saved')
@@ -146,7 +146,7 @@ it('keeps a draft across tabs without persisting or checking the unsaved target'
   expect(container.querySelector('[data-connection-state=notConnected]')).not.toBeNull()
   expect(job.config.documentUrl).toContain('/original')
   expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.save')).toBe(false)
-  expect(invoke.mock.calls.some(([operation, payload]) => operation.startsWith('tencentSheet.session') && payload.documentUrl.endsWith('/draft'))).toBe(false)
+  expect(invoke.mock.calls.some(([operation, payload]) => (operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession')) && payload?.documentUrl?.endsWith('/draft'))).toBe(false)
 })
 
 it('does not overwrite the saved target on a rejected save and blocks duplicate submissions', async () => {
@@ -180,7 +180,7 @@ it('creates one persisted connection without a generic task wizard and restores 
 it('allows all tabs while a document probe runs and reuses that request when returning', async () => {
   const normal = invoke.getMockImplementation()!
   let finish!: (value: typeof closed) => void
-  invoke.mockImplementation((operation, payload) => operation === 'tencentSheet.sessionVerify'
+  invoke.mockImplementation((operation, payload) => operation === 'settings.tencentSessionVerify'
     ? new Promise(resolve => { finish = resolve }) : normal(operation, payload))
   await mount(); await tab('设置')
   await act(async () => button('连接').click())
@@ -189,7 +189,7 @@ it('allows all tabs while a document probe runs and reuses that request when ret
   await tab('记录')
   expect(button('记录').getAttribute('aria-selected')).toBe('true')
   await tab('概览'); await tab('设置')
-  expect(invoke.mock.calls.filter(([operation]) => operation === 'tencentSheet.sessionVerify')).toHaveLength(1)
+  expect(invoke.mock.calls.filter(([operation]) => operation === 'settings.tencentSessionVerify')).toHaveLength(1)
   await act(async () => finish(closed))
 })
 
@@ -251,7 +251,7 @@ it('rejects a mismatched configuration identity without starting its session and
   await mount()
   expect(container.querySelector('[role=alert]')?.textContent).toContain('文档配置响应无效')
   expect(container.querySelector('form')).toBeNull()
-  expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session'))).toBe(false)
+  expect(invoke.mock.calls.some(([operation]) => operation.startsWith('tencentSheet.session') || operation.startsWith('settings.tencentSession'))).toBe(false)
   invoke.mockImplementation(normal)
   await act(async () => button('重新读取文档配置').click())
   await tab('设置')

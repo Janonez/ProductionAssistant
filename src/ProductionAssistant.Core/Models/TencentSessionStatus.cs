@@ -10,7 +10,8 @@ public sealed record TencentSessionStatus(
     string? DocumentIdentity = null, string DocumentType = "unknown", string? DocumentName = null, string? DocumentCheckedAt = null,
     string Interaction = "none", string? LoginState = null, string? LoginOperationId = null,
     string? LoginWaitUntil = null, string? QrImage = null, TencentAuthenticationDiagnostics? AuthenticationDiagnostics = null,
-    int PageGeneration = 0, TencentPermissionCheck? PermissionCheck = null)
+    int PageGeneration = 0, TencentPermissionCheck? PermissionCheck = null,
+    string? DocumentAuthOutcome = null, bool? RequiresSettingsRedirect = null)
 {
     public static TencentSessionStatus Closed => new("closed", false, "unknown", "unknown", "unknown", null,
         "当前没有受管浏览器会话；持久化资料可能仍在，需要后台核验。");
