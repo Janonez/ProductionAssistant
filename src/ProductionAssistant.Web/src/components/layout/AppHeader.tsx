@@ -46,7 +46,7 @@ export function Header({ className, children, ...props }: HeaderProps) {
           data-slot="header-content-bar"
           className="flex h-full min-w-0 flex-1 items-center bg-background text-foreground"
         >
-          <div className="mx-auto flex h-full w-full min-w-0 max-w-7xl items-center gap-3 px-4 sm:px-6">
+          <div className="flex h-full w-full min-w-0 items-center gap-3 pl-3 pr-4">
             {children}
           </div>
         </div>

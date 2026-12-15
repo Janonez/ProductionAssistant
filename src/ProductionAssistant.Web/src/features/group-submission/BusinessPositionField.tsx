@@ -28,7 +28,7 @@ type DialogPhase = 'starting' | 'recording' | 'preview' | 'error'
 
 export function permissionDisplay(permission?: PositionPermissionInfo): {
   badgeLabel: string
-  badgeVariant: 'destructive' | 'secondary' | 'outline'
+  badgeVariant: 'success' | 'warning' | 'destructive' | 'secondary' | 'outline'
   badgeClassName?: string
   message: string | null
   blocked: boolean
@@ -37,8 +37,7 @@ export function permissionDisplay(permission?: PositionPermissionInfo): {
   if (permission.status === 'writable') {
     return {
       badgeLabel: '可写入',
-      badgeVariant: 'outline',
-      badgeClassName: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+      badgeVariant: 'success',
       message: null,
       blocked: false,
     }
@@ -62,7 +61,7 @@ export function permissionDisplay(permission?: PositionPermissionInfo): {
     }
     return {
       badgeLabel: '受保护 · 待核验',
-      badgeVariant: 'secondary',
+      badgeVariant: 'warning',
       message: permission.message || '目标格位于受保护区域，写权限待刷新核验（不自动刷新当前页面）',
       blocked: false,
     }

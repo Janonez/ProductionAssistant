@@ -46,10 +46,10 @@ afterEach(async () => {
 })
 
 it('uses the backend default and keeps the existing section layout', () => {
-  expect([...container.querySelectorAll('h2')].map(element => element.textContent)).toEqual(['网页配置', '业务配置', '执行规则'])
+  expect([...container.querySelectorAll('h2')].map(element => element.textContent)).toEqual(['目标文档', '业务', '执行规则'])
   expect(container.querySelectorAll('[data-slot=separator]')).toHaveLength(0)
   expect(container.querySelector('nav')).toBeNull()
-  expect(container.querySelectorAll('[data-slot=card]')).toHaveLength(1)
+  expect(container.querySelector('[aria-label="引用的全局连接"]')).not.toBeNull()
   expect(button('连接').disabled).toBe(false)
   expect(container.textContent).toContain('计划时间：08:45')
   expect(invoke).toHaveBeenCalledWith('groupSubmission.getConfiguration', { documentId: job.id })
@@ -162,8 +162,8 @@ it('validates readiness payloads and surfaces a load error when readiness is mis
   await act(async () => root.unmount())
   root = createRoot(container)
   await mount()
-  expect([...container.querySelectorAll('h2')].map(element => element.textContent)).toEqual(['网页配置', '业务配置', '执行规则'])
-  expect(container.querySelectorAll('[data-slot=card]')).toHaveLength(1)
+  expect([...container.querySelectorAll('h2')].map(element => element.textContent)).toEqual(['目标文档', '业务', '执行规则'])
+  expect(container.querySelector('[aria-label="引用的全局连接"]')).not.toBeNull()
 
   const malformed = { ...configurationFixture() } as Partial<SubmissionConfiguration>
   delete malformed.readiness

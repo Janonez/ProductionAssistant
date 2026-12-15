@@ -5,11 +5,13 @@ const dist=path.resolve(__dirname,'../../src/ProductionAssistant.Web/dist');
 async function checkHistoryNavLayout(page){
   const layout=await page.evaluate(()=>{
     const header=document.querySelector('[aria-label="页面工具栏"]'),nav=header.querySelector('[data-slot="history-nav"]'),back=header.querySelector('[data-slot="history-back"]'),forward=header.querySelector('[data-slot="history-forward"]'),actions=header.querySelector('[data-slot="header-actions"]');
-    const backRect=back.getBoundingClientRect(),forwardRect=forward.getBoundingClientRect();
-    return {breadcrumbCount:header.querySelectorAll('[data-slot="breadcrumb"]').length,navCount:header.querySelectorAll('[data-slot="history-nav"]').length,height:header.getBoundingClientRect().height,overflow:header.scrollWidth>header.clientWidth,navRight:nav.getBoundingClientRect().right,actionsLeft:actions?actions.getBoundingClientRect().left:header.getBoundingClientRect().right,backWidth:backRect.width,backHeight:backRect.height,forwardWidth:forwardRect.width,forwardHeight:forwardRect.height};
+    const sidebarBrand=document.querySelector('[data-slot="header-sidebar-brand"]');
+    const backRect=back.getBoundingClientRect(),forwardRect=forward.getBoundingClientRect(),navRect=nav.getBoundingClientRect(),brandRect=sidebarBrand?sidebarBrand.getBoundingClientRect():null;
+    return {breadcrumbCount:header.querySelectorAll('[data-slot="breadcrumb"]').length,navCount:header.querySelectorAll('[data-slot="history-nav"]').length,height:header.getBoundingClientRect().height,overflow:header.scrollWidth>header.clientWidth,navLeft:navRect.left,brandRight:brandRect?brandRect.right:null,navRight:navRect.right,actionsLeft:actions?actions.getBoundingClientRect().left:header.getBoundingClientRect().right,backWidth:backRect.width,backHeight:backRect.height,forwardWidth:forwardRect.width,forwardHeight:forwardRect.height};
   });
   assert.equal(layout.breadcrumbCount,0,'header must not render breadcrumb');
   assert.equal(layout.navCount,1);assert.equal(layout.height,44);assert.equal(layout.overflow,false);
+  if(layout.brandRight!==null)assert.ok(Math.abs(layout.navLeft-layout.brandRight-12)<=2,`history nav left (${layout.navLeft}) must sit 12px from sidebar brand right (${layout.brandRight})`);
   assert.ok(layout.navRight<=layout.actionsLeft+1,'history nav must not overlap Header actions');
   assert.ok(layout.backWidth>=28&&layout.backHeight>=28,`back button (${layout.backWidth}x${layout.backHeight}) must be >= 28x28`);
   assert.ok(layout.forwardWidth>=28&&layout.forwardHeight>=28,`forward button (${layout.forwardWidth}x${layout.forwardHeight}) must be >= 28x28`);
@@ -208,8 +210,11 @@ async function main(){
             }))
           };
         }
-        if(request.operation==='tencentSheet.runs')data={runs:[{id:'old-run',businessDate:'2026-08-30',time:'2026-08-31 08:30:00',source:'automatic',status:'失败或待确认',phase:'write',error:'刷新回读未确认',data:[{Id:'cut',Name:'下料量',Value:0,Unit:'吨',Source:'本地历史来源',Period:'2026-08-30',RecordCount:1}]}]};
-        if(request.operation==='tencentSheet.runs'&&Number.isInteger(window.historyCount))data.runs=Array.from({length:window.historyCount},(_,index)=>({...data.runs[0],id:`run-${index}`}));
+        const baseRun={runId:'old-run',planToken:'plan-old',configurationRevision:0,documentId:'fixture',documentRevision:1,targetDate:'2026-08-30',businessDateMode:'yesterday',conflictPolicy:'ask',trigger:'automatic',status:'uncertain',startedAt:'2026-08-31T08:30:00+08:00',finishedAt:'2026-08-31T08:30:05+08:00',blockingError:null,summary:{total:1,attempted:1,completed:0,alreadySame:0,conflictPending:0,conflictSkipped:0,missingData:0,blocked:0,failed:0,uncertain:1},diagnostics:{closedPreviewWindow:false},items:[{businessId:'cut',businessName:'下料量',status:'uncertain',valueText:'0',numericValue:0,unit:'吨',target:{sheetName:'8月',address:'F9'},errorCode:'WriteStateUncertain',errorMessage:'刷新回读未确认'}]};
+        if(request.operation==='groupSubmission.getRuns'){
+          data={runs:Number.isInteger(window.historyCount)?Array.from({length:window.historyCount},(_,index)=>({...baseRun,runId:`run-${index}`})):[baseRun]};
+        }
+        if(request.operation==='tencentSheet.runs')data={runs:[]};
         if(request.operation.startsWith('tencentSheet.session') || request.operation.startsWith('settings.tencentSession')){
           window.sessionOperations=(window.sessionOperations||[]).concat(request.operation);
           if(request.operation.endsWith('Open'))window.sessionState='login-required';
@@ -253,7 +258,7 @@ async function main(){
     await checkHistoryNavLayout(page);
     assert.equal(await page.getByRole('button',{name:'集团填报',exact:true}).getAttribute('aria-current'),'page');
     const workbench=page.getByRole('region',{name:'集团填报工作台',exact:true});
-    assert.deepEqual(await workbench.getByRole('tab').allTextContents(),['概览','记录','设置']);
+    assert.deepEqual(await workbench.getByRole('tab').allTextContents(),['概览','记录','配置']);
     assert.equal(await workbench.locator('.automation-list-page').count(),0);
     assert.equal(await workbench.getByRole('button',{name:'新建任务',exact:true}).count(),0);
     assert.equal(await workbench.getByRole('table',{name:'本次填报数据'}).locator('tbody tr').count(),4);
@@ -262,7 +267,7 @@ async function main(){
     await page.setViewportSize({width:1600,height:900});
     const shortLayout=await groupLayout(page);
     await checkSidebarInsetGeometry(page,'short');
-    await workbench.getByRole('tab',{name:'设置',exact:true}).click();
+    await workbench.getByRole('tab',{name:'配置',exact:true}).click();
     const tallLayout=await groupLayout(page);
     await checkSidebarInsetGeometry(page,'tall');
     console.log('Group layout measurement:',JSON.stringify({shortLayout,tallLayout}));
@@ -281,22 +286,28 @@ async function main(){
     assert.equal(await workbench.locator('#submission-settings-web [data-slot=item][data-variant=outline]').count(),1);
     assert.equal((await workbench.locator('#submission-settings-web [data-slot=item]').boundingBox()).height,56);
     await workbench.getByRole('tab',{name:'概览',exact:true}).click();
-    await workbench.getByRole('tab',{name:'设置',exact:true}).click();
+    await workbench.getByRole('tab',{name:'配置',exact:true}).click();
     assert.equal(await connectionInput.inputValue(),'https://docs.qq.com/sheet/t2-saved');
     await workbench.getByRole('button',{name:'连接',exact:true}).click();
     await workbench.getByLabel('文档名称',{exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(()=>window.savedConfig),{documentUrl:'https://docs.qq.com/sheet/t2-saved'});
     await workbench.getByRole('tab',{name:'记录',exact:true}).click();
-    await workbench.getByRole('table',{name:'集团填报历史'}).getByRole('cell',{name:'失败或待确认',exact:true}).waitFor();
-    await workbench.getByRole('button',{name:'查看 2026-08-31 08:30:00 的填报详情',exact:true}).click();
-    const historyDialog=page.getByRole('dialog',{name:'填报详情',exact:true});
-    await historyDialog.getByRole('cell',{name:'0 吨',exact:true}).waitFor();
-    await historyDialog.getByText('刷新回读未确认',{exact:true}).waitFor();
-    await historyDialog.getByRole('button',{name:'关闭',exact:true}).click();
-    const historyReads=await page.evaluate(()=>window.operations.filter(operation=>operation==='tencentSheet.runs').length);
+    const historyRegion=workbench.locator('[aria-label="集团填报历史"]');
+    await historyRegion.getByText('结果待确认',{exact:true}).waitFor();
+    await historyRegion.locator('button').first().click();
+    const historySheet=page.locator('[data-slot="sheet-content"]');
+    await historySheet.waitFor();
+    const sheetBox=await historySheet.boundingBox();
+    assert.ok(sheetBox && sheetBox.y>=44,`history sheet top (${sheetBox?.y}) must be >= 44`);
+    await historySheet.getByText('下料量',{exact:true}).waitFor();
+    await historySheet.getByText('0 吨',{exact:true}).waitFor();
+    await historySheet.getByText('刷新回读未确认',{exact:true}).waitFor();
+    await historySheet.getByRole('button',{name:'关闭',exact:true}).click();
+    await historySheet.waitFor({state:'hidden'});
+    const historyReads=await page.evaluate(()=>window.operations.filter(operation=>operation==='groupSubmission.getRuns').length);
     await page.evaluate(()=>{window.retainedHistory=document.querySelector('[aria-label="集团填报历史"]');window.retainedSettings=document.querySelector('[aria-label="集团填报设置"]');});
-    for(const tab of ['设置','记录','设置','记录'])await workbench.getByRole('tab',{name:tab,exact:true}).click();
-    assert.equal(await page.evaluate(()=>window.operations.filter(operation=>operation==='tencentSheet.runs').length),historyReads,'tab navigation reuses local history');
+    for(const tab of ['配置','记录','配置','记录'])await workbench.getByRole('tab',{name:tab,exact:true}).click();
+    assert.equal(await page.evaluate(()=>window.operations.filter(operation=>operation==='groupSubmission.getRuns').length),historyReads,'tab navigation reuses local history');
     assert.equal(await page.evaluate(()=>window.retainedHistory===document.querySelector('[aria-label="集团填报历史"]')&&window.retainedSettings===document.querySelector('[aria-label="集团填报设置"]')),true,'settings and history retain their DOM');
     assert.equal(await workbench.locator('[data-slot=skeleton],.skeleton-block').count(),0,'local group content has no skeleton');
     await workbench.getByRole('tab',{name:'概览',exact:true}).click();
@@ -305,12 +316,12 @@ async function main(){
       const reference=await groupLayout(page);
       for(const count of [0,60]){
         await page.evaluate(count=>window.historyCount=count,count);
-        for(const tab of ['记录','设置','概览']){
+        for(const tab of ['记录','配置','概览']){
           await workbench.getByRole('tab',{name:tab,exact:true}).click();
           if(tab==='记录'){
             await workbench.getByRole('button',{name:'刷新记录',exact:true}).click();
-            if(count===0)await workbench.getByRole('cell',{name:'暂无执行记录。',exact:true}).waitFor();
-            else await page.waitForFunction(count=>document.querySelector('[aria-label="集团填报历史"] tbody')?.rows.length===count,count);
+            if(count===0)await workbench.getByText('暂无执行记录。',{exact:true}).waitFor();
+            else await page.waitForFunction(count=>document.querySelectorAll('[aria-label="集团填报历史"] ul > li').length===count,count);
           }
           const current=await groupLayout(page);
           assert.equal(await page.locator('[data-slot="breadcrumb"]').count(),0,'page tabs do not create breadcrumbs');

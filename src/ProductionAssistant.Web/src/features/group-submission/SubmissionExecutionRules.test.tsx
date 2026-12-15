@@ -48,7 +48,7 @@ afterEach(async () => {
 
 it('keeps the top row visible and uses one Collapsible for edits', async () => {
   await mount()
-  expect(container.querySelectorAll('[data-slot=card]')).toHaveLength(1)
+  expect(container.querySelectorAll('[data-slot=collapsible]')).toHaveLength(1)
   expect(container.querySelector('[data-slot=collapsible-trigger], button button')).toBeNull()
   expect(get('[data-slot=collapsible]').getAttribute('data-state')).toBe('closed')
   expect(container.textContent).toContain('下次执行：— · 上次：尚未执行')
@@ -56,6 +56,10 @@ it('keeps the top row visible and uses one Collapsible for edits', async () => {
   expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.runs')).toBe(false)
   await click('#submission-auto')
   expect(get('[data-slot=collapsible]').getAttribute('data-state')).toBe('open')
+  expect(get('#submission-date-yesterday').getAttribute('role')).toBe('tab')
+  expect(get('#submission-date-yesterday').getAttribute('aria-selected')).toBe('true')
+  expect(get('#submission-time').className).toContain('bg-surface-control')
+  expect(get('[data-slot=toggle-group]').getAttribute('data-spacing')).toBe('1')
   await advance()
   expect(container.textContent).toContain('已保存')
   expect(container.textContent).toContain('没有可填报的业务')
@@ -154,7 +158,12 @@ it('updates missing-data label with businessDateMode, saves conflictPolicy, and 
   expect(container.textContent).toContain('直接跳过')
   expect(container.textContent).not.toContain('自动覆盖')
 
-  await click('#submission-date-today')
+  await act(async () => {
+    const todayTab = get('#submission-date-today')
+    todayTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    todayTab.focus()
+    todayTab.click()
+  })
   expect(container.textContent).toContain('当日数据没录完时')
   await click('#submission-conflict-skip')
   await advance()
@@ -169,7 +178,12 @@ it('updates missing-data label with businessDateMode, saves conflictPolicy, and 
       'rules.conflictPolicy': '冲突策略无效测试',
     },
   })
-  await click('#submission-date-yesterday')
+  await act(async () => {
+    const yesterdayTab = get('#submission-date-yesterday')
+    yesterdayTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    yesterdayTab.focus()
+    yesterdayTab.click()
+  })
   await advance()
   expect(get('#submission-date-mode-error').textContent).toContain('日期口径无效测试')
   expect(get('#submission-conflict-policy-error').textContent).toContain('冲突策略无效测试')

@@ -117,7 +117,7 @@ afterEach(async () => {
 })
 
 it('shows the primary header button and a compact clickable empty state', async () => {
-  expect(button('添加业务', container).classList.contains('bg-primary')).toBe(true)
+  expect(button('添加业务', container).disabled).toBe(false)
   expect(container.querySelectorAll('[data-slot=card]')).toHaveLength(0)
   const empty = container.querySelector<HTMLButtonElement>('button.border-dashed')!
   expect(empty.textContent).toContain('尚无业务')
@@ -175,7 +175,7 @@ it('supports batch-selecting data sources, marks added items, validates names, a
   })
   expect(dialog()).toBeNull()
   expect(listItems()).toHaveLength(3)
-  expect(container.textContent).toContain('1/3 已定位')
+  expect(container.textContent).toContain('1 / 3 已定位')
 })
 
 it('supports batch add and immediately records positions with polling, skip, single re-record, preview and confirm save', async () => {
@@ -430,7 +430,7 @@ it('supports batch add and immediately records positions with polling, skip, sin
     ],
   })
   expect(dialog()).toBeNull()
-  expect(container.textContent).toContain('2/2 已定位')
+  expect(container.textContent).toContain('2 / 2 已定位')
   // Confirm save writes position.verification directly and shows unified 2-line layout with NO second shell
   expect(clearSpy).toHaveBeenCalled()
   expect(button('收起核对', container)).toBeUndefined()
@@ -438,13 +438,13 @@ it('supports batch add and immediately records positions with polling, skip, sin
   expect(container.querySelectorAll('[data-slot=position-color-dot]')).toHaveLength(0)
   expect(container.querySelectorAll('[data-slot=position-verification-detail]')).toHaveLength(0)
   expect(listItems()[0].textContent).toContain('已核对')
-  expect(listItems()[0].textContent).toContain('跨月已验证')
+  expect(listItems()[0].textContent).not.toContain('跨月已验证')
   expect(listItems()[0].textContent).not.toContain('下料、焊接 · 第9行')
-  expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toContain(
-    '下料、焊接（27年1月） · F9 → AJ9 · 逐列相邻 · 1月1日 – 1月31日（31/31 天）',
+  expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toBe(
+    '生产表 · 下料量 · F9 → AJ9 · 逐列相邻',
   )
-  expect(listItems()[1].querySelector('[data-slot=position-line]')?.textContent).toContain(
-    '下料、焊接（27年1月） · F19 → BN19 · 每隔 1 列 · 1月1日 – 1月31日（31/31 天） · 表格结构变化后需重录',
+  expect(listItems()[1].querySelector('[data-slot=position-line]')?.textContent).toBe(
+    '生产表 · 焊接量 · F19 → BN19 · 每隔 1 列',
   )
 })
 
@@ -458,21 +458,20 @@ it('shows unified 2-line states and persists position.verification when clicking
     { id: 'inv-1', name: '失效业务', dataSource: options[2], position: { status: 'invalid' } },
   ])
 
-  expect(container.textContent).toContain('2/4 已定位')
+  expect(container.textContent).toContain('2 / 4 已定位')
   expect(button('录制填写位置', container)).not.toBeUndefined()
   expect(button('收起核对', container)).toBeUndefined()
   expect(container.querySelectorAll('[aria-label="业务列表"] [data-slot=item-description]')).toHaveLength(0)
-  // Configured without verification shows 待核对 badge + static position-line summary
+  // Configured without verification shows 待核对 badge + compact position-line summary
   expect([...listItems()[0].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['待核对'])
-  expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toBe('下料、焊接 · 第9行')
-  expect(listItems()[0].textContent).toContain('生产表 · 下料量')
+  expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toBe('生产表 · 下料量 · 下料、焊接 · 第9行')
   expect([...listItems()[1].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['待核对'])
   expect(listItems()[1].querySelector('[data-slot=position-line]')?.textContent).toContain('固定间隔')
-  // Unconfigured & invalid omit duplicate position-line
+  // Unconfigured & invalid show only sourceBrief on Line 2 when available
   expect([...listItems()[2].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['待录制位置'])
-  expect(listItems()[2].querySelector('[data-slot=position-line]')).toBeNull()
+  expect(listItems()[2].querySelector('[data-slot=position-line]')?.textContent).toBe('生产表 · 型材入库量')
   expect([...listItems()[3].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['需重新录制'])
-  expect(listItems()[3].querySelector('[data-slot=position-line]')).toBeNull()
+  expect(listItems()[3].querySelector('[data-slot=position-line]')?.textContent).toBe('生产表 · 型材入库量')
 
   // Clicking "核对位置" verifies AND persists verification via save({ businessPositions })
   await mount([configured, { id: 'fixed-1', name: '固定业务', dataSource: options[1], position: createFixedFixture() }])
@@ -499,10 +498,10 @@ it('shows unified 2-line states and persists position.verification when clicking
     ],
   })
   expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toBe(
-    '下料、焊接（26年12月） · F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）',
+    '生产表 · 下料量 · F9 → AJ9 · 逐列相邻',
   )
   expect(listItems()[1].querySelector('[data-slot=position-line]')?.textContent).toBe(
-    '下料、焊接（26年12月） · F10 → AJ10 · 逐列相邻 · 12月1日 – 12月31日（31/31 天） · 表格结构变化后需重录',
+    '生产表 · 焊接量 · F10 → AJ10 · 逐列相邻',
   )
 
   // Remounting directly from saved items immediately displays verified range without clicking "核对位置" again
@@ -512,7 +511,7 @@ it('shows unified 2-line states and persists position.verification when clicking
     { id: 'fixed-1', name: '固定业务', dataSource: options[1], position: savedCall.businessPositions[1].position },
   ])
   expect(listItems()[0].querySelector('[data-slot=position-line]')?.textContent).toBe(
-    '下料、焊接（26年12月） · F9 → AJ9 · 逐列相邻 · 12月1日 – 12月31日（31/31 天）',
+    '生产表 · 下料量 · F9 → AJ9 · 逐列相邻',
   )
   expect([...listItems()[0].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['已核对'])
 })
@@ -647,8 +646,9 @@ it('persists permission statuses and per-row errors via 核对位置 without dua
 
   const rows = listItems()
   expect(rows).toHaveLength(6)
-  // Row 0: single badge 可写入 (never paired with 下料、焊接 · 第9行), no permission note
+  // Row 0: single badge 可写入 (success variant, never paired with 下料、焊接 · 第9行), no permission note
   expect([...rows[0].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['可写入'])
+  expect(rows[0].querySelector('[data-slot=badge]')?.getAttribute('data-variant')).toBe('success')
   expect(rows[0].textContent).not.toContain('第9行')
   expect(rows[0].querySelector('[data-slot=position-permission-note]')).toBeNull()
   expect(button('重新录制', rows[0])).toBeUndefined()
@@ -667,7 +667,7 @@ it('persists permission statuses and per-row errors via 核对位置 without dua
 
   // Row 5: per-row定位异常 error persisted & rendered directly on list row with 重新录制
   expect([...rows[5].querySelectorAll('[data-slot=badge]')].map(el => el.textContent)).toEqual(['定位异常'])
-  expect(rows[5].querySelector('[data-slot=position-line]')?.textContent).toBe('未找到对应行标题，请重新录制')
+  expect(rows[5].querySelector('[data-slot=position-line]')?.textContent).toContain('未找到对应行标题，请重新录制')
   expect(button('重新录制', rows[5])).not.toBeUndefined()
 
   // Editing a business keeps persisted verification intact cleanly

@@ -373,6 +373,19 @@ export function formatVerifiedPositionLine(verification: PositionVerification, m
   return verification.sheet ? `${verification.sheet} · ${rangeText}` : rangeText
 }
 
+export function formatCompactPositionMeta(verification: PositionVerification, mode?: 'identity' | 'fixed'): string {
+  const parts: string[] = []
+  if (verification.firstAddress && verification.lastAddress) {
+    parts.push(`${verification.firstAddress} → ${verification.lastAddress}`)
+  }
+  if (verification.spacingText) {
+    parts.push(verification.spacingText)
+  } else if (mode === 'fixed') {
+    parts.push('固定间隔')
+  }
+  return parts.join(' · ')
+}
+
 export function toPositionVerification(
   item: RecordingPreviewItem | undefined,
   fallbackSheet?: string | null,

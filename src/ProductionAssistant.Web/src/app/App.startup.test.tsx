@@ -53,7 +53,7 @@ it('enters group submission without an automation fallback while its list and co
     await act(async () => clickSidebar(container, '集团填报'))
     const workbench = container.querySelector('[aria-label="集团填报工作台"]')!
     expect(workbench).not.toBeNull()
-    expect([...workbench.querySelectorAll('[role=tab]')].map(tab => tab.textContent)).toEqual(['概览', '记录', '设置'])
+    expect([...workbench.querySelectorAll('[role=tab]')].map(tab => tab.textContent)).toEqual(['概览', '记录', '配置'])
     const placeholder = () => container.querySelector('[aria-label="正在读取填报日期"]')!
     expect(placeholder()).not.toBeNull()
     const table = workbench.querySelector('[aria-label="本次填报数据"]')!

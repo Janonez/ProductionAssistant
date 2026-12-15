@@ -1,0 +1,142 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SubmissionHistory } from './SubmissionHistory'
+import type { GroupSubmissionRunRecord } from './types'
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+vi.mock('../../bridge/index', () => ({ invoke }))
+
+function makeRun(overrides: Partial<GroupSubmissionRunRecord> = {}): GroupSubmissionRunRecord {
+  return {
+    runId: 'run-1',
+    planToken: 'plan-1',
+    configurationRevision: 1,
+    documentId: 'doc-1',
+    documentRevision: 2,
+    documentUrl: 'https://docs.qq.com/sheet/example',
+    documentName: '集团生产日报',
+    targetDate: '2026-12-14',
+    businessDateMode: 'yesterday',
+    conflictPolicy: 'ask',
+    trigger: 'manual',
+    status: 'completed',
+    startedAt: '2026-12-15T08:30:00+08:00',
+    finishedAt: '2026-12-15T08:30:05+08:00',
+    blockingError: null,
+    summary: {
+      total: 2,
+      attempted: 2,
+      completed: 2,
+      alreadySame: 0,
+      conflictPending: 0,
+      conflictSkipped: 0,
+      missingData: 0,
+      blocked: 0,
+      failed: 0,
+      uncertain: 0,
+    },
+    diagnostics: { closedPreviewWindow: false },
+    items: [
+      {
+        businessId: 'b-1',
+        businessName: '下料量',
+        status: 'completed',
+        valueText: '12.5',
+        numericValue: 12.5,
+        unit: '吨',
+        target: { sheetName: '12月', address: 'F9' },
+      },
+      {
+        businessId: 'b-2',
+        businessName: '焊接量',
+        status: 'failed',
+        valueText: '8.2',
+        numericValue: 8.2,
+        unit: '吨',
+        target: { sheetName: '12月', address: 'F10' },
+        errorCode: 'WriteFailed',
+        errorMessage: '刷新回读未确认',
+      },
+    ],
+    ...overrides,
+  }
+}
+
+describe('SubmissionHistory', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    invoke.mockReset()
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+  })
+
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  })
+
+  it('renders whole-row clickable runs with semantic badges and opens top-11 read-only Sheet on click', async () => {
+    const runs = [
+      makeRun({ runId: 'run-1', trigger: 'manual', status: 'completed' }),
+      makeRun({ runId: 'run-2', trigger: 'automatic', status: 'partial', startedAt: '2026-12-14T08:45:00+08:00' }),
+    ]
+    invoke.mockResolvedValue({ runs })
+
+    await act(async () => {
+      root.render(<SubmissionHistory id="doc-1" />)
+    })
+
+    const region = container.querySelector('[aria-label="集团填报历史"]')!
+    expect(region).not.toBeNull()
+    expect(region.textContent).not.toContain('查看详情')
+    const rowButtons = [...region.querySelectorAll<HTMLButtonElement>('button')]
+    expect(rowButtons).toHaveLength(2)
+    expect(rowButtons[0].textContent).toContain('手动填报')
+    expect(rowButtons[0].textContent).toContain('已完成')
+    expect(rowButtons[1].textContent).toContain('自动填报')
+    expect(rowButtons[1].textContent).toContain('部分完成')
+    expect(rowButtons[0].querySelector('.tabular-nums')).not.toBeNull()
+
+    await act(async () => {
+      rowButtons[0].click()
+    })
+
+    const sheet = document.querySelector('[data-slot="sheet-content"]')!
+    expect(sheet).not.toBeNull()
+    expect(sheet.getAttribute('data-below-titlebar')).toBe('true')
+    expect(sheet.className).toContain('top-11')
+    expect(sheet.textContent).toContain('填报详情')
+    expect(sheet.textContent).toContain('2026-12-14')
+    expect(sheet.textContent).toContain('下料量')
+    expect(sheet.textContent).toContain('12.5 吨')
+    expect(sheet.textContent).toContain('刷新回读未确认')
+
+    const closeBtn = [...sheet.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('关闭'))!
+    await act(async () => {
+      closeBtn.click()
+    })
+    expect(document.querySelector('[data-slot="sheet-content"]')).toBeNull()
+  })
+
+  it('re-fetches groupSubmission.getRuns when refreshNonce increments and shows empty state when no runs', async () => {
+    invoke.mockResolvedValue({ runs: [] })
+
+    await act(async () => {
+      root.render(<SubmissionHistory id="doc-1" refreshNonce={0} />)
+    })
+
+    expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: 'doc-1' })
+    expect(container.textContent).toContain('暂无执行记录。')
+
+    await act(async () => {
+      root.render(<SubmissionHistory id="doc-1" refreshNonce={1} />)
+    })
+    expect(invoke).toHaveBeenCalledTimes(2)
+  })
+})

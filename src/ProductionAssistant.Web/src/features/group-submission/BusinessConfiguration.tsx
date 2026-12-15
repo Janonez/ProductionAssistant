@@ -1,20 +1,19 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { MoreHorizontal, Plus, RotateCcw } from 'lucide-react'
+import { MoreHorizontal, RotateCcw } from 'lucide-react'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
-import { Card } from '../../components/ui/card'
 import { Checkbox } from '../../components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../components/ui/dropdown-menu'
-import { Item, ItemActions, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from '../../components/ui/item'
+import { Item, ItemActions, ItemContent, ItemGroup, ItemTitle } from '../../components/ui/item'
 import { Spinner } from '../../components/ui/spinner'
 import { BusinessConfigDialog } from './BusinessConfigDialog'
 import { permissionDisplay, PositionRecorderDialog, renderPermissionBadge } from './BusinessPositionField'
 import {
+  formatCompactPositionMeta,
   formatPositionBadge,
   formatSourceBrief,
-  formatVerifiedPositionLine,
   toPositionVerification,
   type BusinessDataOption,
   type BusinessListItem,
@@ -246,30 +245,30 @@ export function BusinessConfiguration({
     }
   }
 
-  return <section aria-labelledby="business-configuration-title" className="min-w-0 space-y-3">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-2">
-        <h2 id="business-configuration-title" className="text-base font-semibold">业务配置</h2>
-        {items.length > 0 && <span className="text-sm text-muted-foreground">{configuredCount}/{items.length} 已定位</span>}
+  return <section aria-labelledby="business-configuration-title" className="min-w-0 space-y-2">
+    <header className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex items-baseline gap-1.5">
+        <h2 id="business-configuration-title" className="pa-settings-group-title mb-0 text-foreground">业务</h2>
+        {items.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">· {configuredCount} / {items.length} 已定位</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {managing && items.length > 0 ? (
-          <Button size="sm" variant="outline" onClick={() => { setManaging(false); setSelectedIds([]) }}>完成管理</Button>
+          <Button type="button" size="sm" variant="link" className="h-auto px-1 py-0 text-xs font-medium" onClick={() => { setManaging(false); setSelectedIds([]) }}>完成管理</Button>
         ) : (
           <>
             {items.length > 0 && needsRecording.length > 0 && (
-              <Button size="sm" disabled={!canPick} onClick={event => openRecorder(needsRecording, event.currentTarget)}>录制填写位置</Button>
+              <Button type="button" size="sm" variant="link" className="h-auto px-1 py-0 text-xs font-medium" disabled={!canPick} onClick={event => openRecorder(needsRecording, event.currentTarget)}>录制填写位置</Button>
             )}
             {configuredCount > 0 && (
-              <Button size="sm" variant="outline" disabled={!canPick || checking} onClick={() => void runVerification()}>
+              <Button type="button" size="sm" variant="link" className="h-auto px-1 py-0 text-xs font-medium" disabled={!canPick || checking} onClick={() => void runVerification()}>
                 {checking ? <><Spinner />核对中…</> : '核对位置'}
               </Button>
             )}
             {items.length > 0 && (
-              <Button size="sm" variant="outline" onClick={() => { setSelectedIds([]); setManaging(true) }}>批量管理</Button>
+              <Button type="button" size="sm" variant="link" className="h-auto px-1 py-0 text-xs font-medium" onClick={() => { setSelectedIds([]); setManaging(true) }}>批量管理</Button>
             )}
-            <Button ref={newButton} size="sm" variant={items.length ? 'outline' : 'default'} disabled={!connected} onClick={event => openAdd(event.currentTarget)}>
-              <Plus aria-hidden="true" />添加业务
+            <Button ref={newButton} type="button" size="sm" variant="link" className="h-auto px-1 py-0 text-xs font-medium" disabled={!connected} onClick={event => openAdd(event.currentTarget)}>
+              添加业务
             </Button>
           </>
         )}
@@ -329,7 +328,7 @@ export function BusinessConfiguration({
     )}
 
     {items.length ? (
-      <Card className="gap-0 overflow-hidden py-0 shadow-none">
+      <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
         {managing && (
           <div role="toolbar" aria-label="批量管理操作" className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-2">
             <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
@@ -387,7 +386,7 @@ export function BusinessConfiguration({
             )
             const isSelected = selectedSet.has(item.id)
             return <Fragment key={item.id}>
-              {index > 0 && <ItemSeparator />}
+              {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
               <Item size="sm" role="listitem" className="min-h-14 rounded-none border-0">
                 {managing && (
                   <Checkbox
@@ -399,49 +398,58 @@ export function BusinessConfiguration({
                 <ItemContent className="min-w-0">
                   <ItemTitle className="flex-wrap items-center gap-2">
                     <span className="min-w-0 truncate">{item.name}</span>
-                    {item.position.status === 'unconfigured' && (
+                    {sourceNeedsRebind ? (
+                      <Badge variant="destructive">待重绑</Badge>
+                    ) : item.position.status === 'unconfigured' ? (
                       <Badge variant="outline" className="text-muted-foreground">待录制位置</Badge>
-                    )}
-                    {item.position.status === 'invalid' && (
-                      <Badge variant="secondary" className="border-destructive/25 bg-destructive/10 text-destructive">需重新录制</Badge>
-                    )}
-                    {configuredPosition && !verification && (
+                    ) : item.position.status === 'invalid' ? (
+                      <Badge variant="destructive">需重新录制</Badge>
+                    ) : configuredPosition && !verification ? (
                       <Badge variant="outline" className="text-muted-foreground">待核对</Badge>
-                    )}
-                    {configuredPosition && verification?.status === 'error' && (
+                    ) : configuredPosition && verification?.status === 'error' ? (
                       <Badge variant="destructive">定位异常</Badge>
-                    )}
-                    {configuredPosition && verification?.status === 'ok' && (
-                      renderPermissionBadge(verification.permission) ?? <Badge variant="outline">已核对</Badge>
-                    )}
-                    {configuredPosition && verification?.status === 'ok' && verification.crossMonthVerified && (
-                      <Badge variant="outline">跨月已验证</Badge>
-                    )}
-                    {sourceNeedsRebind && <Badge variant="destructive">待重绑</Badge>}
-                    {sourceBrief && (
-                      <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{sourceBrief}</span>
-                    )}
+                    ) : configuredPosition && verification?.status === 'ok' ? (
+                      renderPermissionBadge(verification.permission) ?? <Badge variant="success">已核对</Badge>
+                    ) : null}
                   </ItemTitle>
-                  {configuredPosition && (
-                    verification?.status === 'ok' ? (
-                      <div data-slot="position-line" className="text-xs text-muted-foreground">
-                        <span>{formatVerifiedPositionLine(verification, configuredPosition.mode)}</span>
-                        {permDisplay?.message && (
-                          <span data-slot="position-permission-note" className={permDisplay.blocked ? 'text-destructive' : ''}>
-                            {' · '}{permDisplay.message}
-                          </span>
-                        )}
+                  {(() => {
+                    if (configuredPosition && verification?.status === 'ok') {
+                      const compactMeta = formatCompactPositionMeta(verification, configuredPosition.mode)
+                      const lineParts = [sourceBrief, compactMeta].filter(Boolean)
+                      return (
+                        <div data-slot="position-line" className="truncate text-xs text-muted-foreground">
+                          <span>{lineParts.join(' · ') || '已识别填报位置'}</span>
+                          {permDisplay?.message && (
+                            <span data-slot="position-permission-note" className={permDisplay.blocked ? 'text-destructive' : ''}>
+                              {' · '}{permDisplay.message}
+                            </span>
+                          )}
+                        </div>
+                      )
+                    }
+                    if (configuredPosition && verification?.status === 'error') {
+                      const errText = verification.error?.message || '定位异常，请重新录制'
+                      return (
+                        <div data-slot="position-line" className="truncate text-xs text-danger-text">
+                          {sourceBrief ? <span className="text-muted-foreground">{sourceBrief} · </span> : null}
+                          <span>{errText}</span>
+                        </div>
+                      )
+                    }
+                    if (configuredPosition) {
+                      const lineParts = [sourceBrief, posBadge.label].filter(Boolean)
+                      return (
+                        <div data-slot="position-line" title={posBadge.title} className="truncate text-xs text-muted-foreground">
+                          {lineParts.join(' · ')}
+                        </div>
+                      )
+                    }
+                    return sourceBrief ? (
+                      <div data-slot="position-line" className="truncate text-xs text-muted-foreground">
+                        {sourceBrief}
                       </div>
-                    ) : verification?.status === 'error' ? (
-                      <div data-slot="position-line" className="text-xs text-destructive">
-                        {verification.error?.message || '定位异常，请重新录制'}
-                      </div>
-                    ) : (
-                      <div data-slot="position-line" title={posBadge.title} className="truncate text-xs text-muted-foreground">
-                        {posBadge.label}
-                      </div>
-                    )
-                  )}
+                    ) : null
+                  })()}
                 </ItemContent>
                 {!managing && (
                   <ItemActions className="shrink-0">
@@ -494,7 +502,7 @@ export function BusinessConfiguration({
             </Fragment>
           })}
         </ItemGroup>
-      </Card>
+      </div>
     ) : connected ? (
       <button type="button" className="w-full rounded-md border border-dashed px-4 py-2 text-left text-sm hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring" onClick={event => openAdd(event.currentTarget)}>
         <span className="block font-medium">尚无业务</span>
