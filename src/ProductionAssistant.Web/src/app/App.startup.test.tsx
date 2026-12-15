@@ -54,19 +54,16 @@ it('enters group submission without an automation fallback while its list and co
     const workbench = container.querySelector('[aria-label="集团填报工作台"]')!
     expect(workbench).not.toBeNull()
     expect([...workbench.querySelectorAll('[role=tab]')].map(tab => tab.textContent)).toEqual(['概览', '记录', '配置'])
-    const placeholder = () => container.querySelector('[aria-label="正在读取填报日期"]')!
-    expect(placeholder()).not.toBeNull()
-    const table = workbench.querySelector('[aria-label="本次填报数据"]')!
-    expect(table.querySelectorAll('tbody tr')).toHaveLength(4)
-    expect(workbench.textContent).toContain('获取数据 → 检查目标 → 确认填报')
-    expect([...workbench.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '配置文档连接')?.disabled).toBe(false)
+    const statusCard = () => workbench.querySelector('[aria-label="填报状态"]')!
+    expect(statusCard()).not.toBeNull()
+    expect(statusCard().textContent).toContain('正在读取配置')
+    expect(workbench.querySelector('[aria-label="目标文档信息"]')).not.toBeNull()
     expect(container.textContent).not.toMatch(/管理定时推送与自动填报|自动化任务名称/)
     await act(async () => finishList({ tasks: [{ id: 'group', name: '文档', taskType: 'tencent_sheet_fill' }] }))
-    expect(placeholder()).not.toBeNull()
-    expect(workbench.querySelector('[aria-label="本次填报数据"]')).toBe(table)
+    expect(statusCard().textContent).toContain('正在读取配置')
     await act(async () => finishJob({ id: 'group', businessDate: '2026-11-10', config: { documentUrl: 'https://docs.qq.com/sheet/fixture', fields: [], rules: {} } }))
-    expect(placeholder()).toBeNull()
-    expect(workbench.querySelector('[aria-label="本次填报数据"]')).not.toBeNull()
+    expect(statusCard().textContent).toContain('还没有取今天的数据')
+    expect(workbench.querySelector('[aria-label="目标文档信息"]')?.textContent).toContain('2026-11-10')
     expect(oldContent).toEqual([])
     expect(notifyReady).toHaveBeenLastCalledWith('daily-report', 'group-entry')
     expect(new URLSearchParams(location.search).get('loadId')).toBe('group-entry')

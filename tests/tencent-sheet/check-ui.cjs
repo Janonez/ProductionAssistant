@@ -261,8 +261,9 @@ async function main(){
     assert.deepEqual(await workbench.getByRole('tab').allTextContents(),['概览','记录','配置']);
     assert.equal(await workbench.locator('.automation-list-page').count(),0);
     assert.equal(await workbench.getByRole('button',{name:'新建任务',exact:true}).count(),0);
-    assert.equal(await workbench.getByRole('table',{name:'本次填报数据'}).locator('tbody tr').count(),4);
-    assert.equal(await workbench.getByLabel('填报日期',{exact:true}).inputValue(),'2026-08-31');
+    assert.equal(await workbench.locator('[aria-label="填报状态"]').count(),1);
+    assert.ok((await workbench.locator('[aria-label="目标文档信息"]').textContent()).includes('2026-08-31'));
+    assert.ok((await workbench.locator('[aria-label="填报状态"]').textContent()).includes('还没有取今天的数据'));
     assert.deepEqual(await page.evaluate(()=>{window.groupObserver.disconnect();return window.groupFlashes;}),[],'no automation task content while entering the cold group route');
     await page.setViewportSize({width:1600,height:900});
     const shortLayout=await groupLayout(page);
@@ -276,8 +277,8 @@ async function main(){
     assert.equal(shortLayout.left,tallLayout.left);assert.equal(shortLayout.width,tallLayout.width);
     await workbench.getByRole('tab',{name:'概览',exact:true}).click();
     await page.setViewportSize({width:1200,height:900});
-    assert.equal(await workbench.locator('[data-slot=table]').evaluate(el=>!!el.closest('[data-shadcn-surface]')&&!el.closest('.pa-legacy-content')),true);
-    await workbench.getByRole('button',{name:'检查文档连接',exact:true}).click();
+    assert.equal(await workbench.locator('[aria-label="填报状态"]').evaluate(el=>!!el.closest('[data-shadcn-surface]')&&!el.closest('.pa-legacy-content')),true);
+    await workbench.getByRole('tab',{name:'配置',exact:true}).click();
     await workbench.getByRole('button',{name:'文档更多操作',exact:true}).click();
     await page.getByRole('menuitem',{name:'更换文档',exact:true}).click();
     const connectionInput=workbench.getByLabel('文档链接',{exact:true});
