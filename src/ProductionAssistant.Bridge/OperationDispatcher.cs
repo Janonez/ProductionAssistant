@@ -186,18 +186,54 @@ public sealed partial class OperationDispatcher
 
     private static Task<object> SaveReportCenterConfigAsync(JsonElement payload, CancellationToken cancellationToken)
     {
-        if (payload.ValueKind == JsonValueKind.Object &&
-            payload.TryGetProperty("clearSession", out var clearEl) &&
-            clearEl.ValueKind == JsonValueKind.True)
+        if (payload.ValueKind == JsonValueKind.Object)
         {
-            return Task.FromResult(AppServices.ReportCenter.ClearSession());
-        }
+            if (payload.TryGetProperty("clearSession", out var clearEl) &&
+                clearEl.ValueKind == JsonValueKind.True)
+            {
+                var clearCredentials = payload.TryGetProperty("clearCredentials", out var clearCredsEl) &&
+                    clearCredsEl.ValueKind == JsonValueKind.True;
+                return Task.FromResult(AppServices.ReportCenter.ClearSession(clearCredentials));
+            }
 
-        if (payload.ValueKind == JsonValueKind.Object &&
-            payload.TryGetProperty("urlOnly", out var urlOnlyEl) &&
-            urlOnlyEl.ValueKind == JsonValueKind.True)
-        {
-            return AppServices.ReportCenter.SaveBaseUrlAsync(ReadString(payload, "reportUrl"), cancellationToken);
+            var pathsOnly = payload.TryGetProperty("pathsOnly", out var pathsOnlyEl) &&
+                pathsOnlyEl.ValueKind == JsonValueKind.True;
+            var hasPathFields = payload.TryGetProperty("sourceRoot", out _) ||
+                payload.TryGetProperty("outputRoot", out _);
+            var hasConnectionFields = payload.TryGetProperty("reportUrl", out _) ||
+                payload.TryGetProperty("username", out _) ||
+                payload.TryGetProperty("password", out _) ||
+                payload.TryGetProperty("connectionOnly", out _) ||
+                payload.TryGetProperty("urlOnly", out _);
+            if (pathsOnly || (hasPathFields && !hasConnectionFields))
+            {
+                return Task.FromResult(AppServices.ReportCenter.SavePaths(
+                    ReadString(payload, "sourceRoot"),
+                    ReadString(payload, "outputRoot")));
+            }
+
+            if (payload.TryGetProperty("connectionOnly", out var connOnlyEl) &&
+                connOnlyEl.ValueKind == JsonValueKind.True)
+            {
+                string? password = payload.TryGetProperty("password", out var passwordEl) &&
+                    passwordEl.ValueKind == JsonValueKind.String
+                    ? passwordEl.GetString()
+                    : null;
+                var clearPassword = payload.TryGetProperty("clearPassword", out var clearPasswordEl) &&
+                    clearPasswordEl.ValueKind == JsonValueKind.True;
+                return AppServices.ReportCenter.SaveConnectionCredentialsAsync(
+                    ReadString(payload, "reportUrl"),
+                    ReadString(payload, "username"),
+                    password,
+                    clearPassword,
+                    cancellationToken);
+            }
+
+            if (payload.TryGetProperty("urlOnly", out var urlOnlyEl) &&
+                urlOnlyEl.ValueKind == JsonValueKind.True)
+            {
+                return AppServices.ReportCenter.SaveBaseUrlAsync(ReadString(payload, "reportUrl"), cancellationToken);
+            }
         }
 
         return Task.FromResult(AppServices.ReportCenter.SaveConfig(

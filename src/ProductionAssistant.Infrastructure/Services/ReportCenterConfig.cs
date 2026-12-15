@@ -183,6 +183,13 @@ public static class ReportCenterCredentialsStore
         return !string.IsNullOrWhiteSpace(credentials.Username) && !string.IsNullOrWhiteSpace(credentials.Password);
     }
 
+    public static bool HasPassword() => !string.IsNullOrWhiteSpace(Load().Password);
+
+    public static void Clear()
+    {
+        if (File.Exists(PathName)) File.Delete(PathName);
+    }
+
     public static ReportCenterCredentials Load()
     {
         if (!File.Exists(PathName)) return new(string.Empty, string.Empty);

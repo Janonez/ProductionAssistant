@@ -114,4 +114,138 @@ public sealed class ReportCenterTests
         Assert.Contains("StandardErrorEncoding = Encoding.UTF8", collector, StringComparison.Ordinal);
         Assert.Contains(".replace(/^\\uFEFF/, '')", script, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task SaveConnectionCredentials_preserves_encrypted_password_and_paths_when_password_omitted()
+    {
+        var originalDataDir = Environment.GetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR");
+        var folder = Path.Combine(Path.GetTempPath(), "ProductionAssistant.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", folder);
+        try
+        {
+            var sourceDir = Path.Combine(folder, "source");
+            var outputDir = Path.Combine(folder, "output");
+            var service = new ReportCenterService();
+            service.SaveConfig(sourceDir, outputDir, "https://fr.initial.local/webroot", "alice", "SecretPass!123");
+
+            await service.SaveConnectionCredentialsAsync("https://fr.updated.local/webroot///", "bob", null, false, CancellationToken.None);
+            var creds = ReportCenterCredentialsStore.Load();
+            var config = ReportCenterConfigStore.Load();
+            Assert.Equal("https://fr.updated.local/webroot", config.ReportUrl);
+            Assert.Equal(sourceDir, config.SourceRoot);
+            Assert.Equal(outputDir, config.OutputRoot);
+            Assert.Equal("bob", creds.Username);
+            Assert.Equal("SecretPass!123", creds.Password);
+
+            // Masked placeholder must never overwrite encrypted password
+            await service.SaveConnectionCredentialsAsync("https://fr.updated.local/webroot", "bob", "••••••••••••", false, CancellationToken.None);
+            Assert.Equal("SecretPass!123", ReportCenterCredentialsStore.Load().Password);
+
+            var rawCredsFile = File.ReadAllText(Path.Combine(RuntimeEnvironment.DataDirectory, "report-center-credentials.json"));
+            Assert.DoesNotContain("SecretPass!123", rawCredsFile, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", originalDataDir);
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
+    public async Task SaveConnectionCredentials_updates_password_with_dpapi_and_supports_clear()
+    {
+        var originalDataDir = Environment.GetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR");
+        var folder = Path.Combine(Path.GetTempPath(), "ProductionAssistant.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", folder);
+        try
+        {
+            var sourceDir = Path.Combine(folder, "source");
+            var outputDir = Path.Combine(folder, "output");
+            var service = new ReportCenterService();
+            service.SaveConfig(sourceDir, outputDir, "https://fr.initial.local", "alice", "OldPass!123");
+
+            await service.SaveConnectionCredentialsAsync("https://fr.initial.local/", "alice", "NewPass!456", false, CancellationToken.None);
+            var creds = ReportCenterCredentialsStore.Load();
+            var config = ReportCenterConfigStore.Load();
+            Assert.Equal("NewPass!456", creds.Password);
+            Assert.Equal(sourceDir, config.SourceRoot);
+            Assert.Equal(outputDir, config.OutputRoot);
+
+            var rawCredsFile = File.ReadAllText(Path.Combine(RuntimeEnvironment.DataDirectory, "report-center-credentials.json"));
+            Assert.DoesNotContain("NewPass!456", rawCredsFile, StringComparison.Ordinal);
+
+            await service.SaveConnectionCredentialsAsync("https://fr.initial.local", "alice", null, true, CancellationToken.None);
+            Assert.False(ReportCenterCredentialsStore.IsConfigured());
+            Assert.False(ReportCenterCredentialsStore.HasPassword());
+            Assert.Equal("https://fr.initial.local", ReportCenterConfigStore.Load().ReportUrl);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", originalDataDir);
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
+    public async Task SavePaths_preserves_report_url_username_and_encrypted_password()
+    {
+        var originalDataDir = Environment.GetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR");
+        var folder = Path.Combine(Path.GetTempPath(), "ProductionAssistant.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", folder);
+        try
+        {
+            var service = new ReportCenterService();
+            await service.SaveConnectionCredentialsAsync("https://fr.keep.local/decision", "alice", "KeepPass!789", false, CancellationToken.None);
+
+            var nextSource = Path.Combine(folder, "next-source");
+            var nextOutput = Path.Combine(folder, "next-output");
+            service.SavePaths(nextSource, nextOutput);
+
+            var config = ReportCenterConfigStore.Load();
+            var creds = ReportCenterCredentialsStore.Load();
+            Assert.Equal(nextSource, config.SourceRoot);
+            Assert.Equal(nextOutput, config.OutputRoot);
+            Assert.Equal("https://fr.keep.local/decision", config.ReportUrl);
+            Assert.Equal("alice", creds.Username);
+            Assert.Equal("KeepPass!789", creds.Password);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", originalDataDir);
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
+    public async Task GetState_never_exposes_plaintext_password_and_returns_boolean_flags()
+    {
+        var originalDataDir = Environment.GetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR");
+        var folder = Path.Combine(Path.GetTempPath(), "ProductionAssistant.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", folder);
+        try
+        {
+            var service = new ReportCenterService();
+            await service.SaveConnectionCredentialsAsync("https://fr.state.local", "alice", "SuperSecret!999", false, CancellationToken.None);
+
+            var json = System.Text.Json.JsonSerializer.Serialize(service.GetState());
+            Assert.DoesNotContain("SuperSecret!999", json, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"password\"", json, StringComparison.OrdinalIgnoreCase);
+
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            Assert.True(doc.RootElement.GetProperty("credentialsConfigured").GetBoolean());
+            Assert.True(doc.RootElement.GetProperty("hasPassword").GetBoolean());
+            Assert.True(doc.RootElement.GetProperty("passwordConfigured").GetBoolean());
+            Assert.Equal("alice", doc.RootElement.GetProperty("username").GetString());
+            Assert.Equal("https://fr.state.local", doc.RootElement.GetProperty("reportUrl").GetString());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", originalDataDir);
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
 }

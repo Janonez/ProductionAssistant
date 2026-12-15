@@ -58,3 +58,42 @@ it('shows a failed run and retries only when explicitly requested', async () => 
   await click('重新汇总')
   expect(container.textContent).toContain(result.summaryPath)
 })
+
+it('removes duplicate credential inputs from settings dialog, saves pathsOnly, and renders GlobalConnectionRefs deep link', async () => {
+  await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="报表设置"]')!.click() })
+  expect(document.querySelector('#report-url')).toBeNull()
+  expect(document.querySelector('#report-username')).toBeNull()
+  expect(document.querySelector('#report-password')).toBeNull()
+
+  const sourceInput = document.querySelector<HTMLInputElement>('#report-source-root')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(sourceInput, 'D:/reports-next')
+    sourceInput.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => { document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+  expect(invoke).toHaveBeenCalledWith('report.saveConfig', {
+    pathsOnly: true,
+    sourceRoot: 'D:/reports-next',
+    outputRoot: 'D:/summary',
+  })
+
+  const refsSection = container.querySelector('section[aria-label="引用的全局连接"]')!
+  expect(refsSection.textContent).toContain('内网系统 / 帆软')
+  const manageBtn = [...refsSection.querySelectorAll('button')].find(btn => btn.textContent?.includes('在设置中管理'))!
+  await act(async () => { manageBtn.click() })
+  const params = new URLSearchParams(window.location.search)
+  expect(params.get('route')).toBe('settings')
+  expect(params.get('open')).toBe('intranet')
+})
+
+it('disables run button and shows settings link when intranet credentials are not configured', async () => {
+  invoke.mockResolvedValue({ ...state, credentialsConfigured: false, authenticated: false })
+  await act(async () => {
+    root.unmount()
+    root = createRoot(container)
+    root.render(<ReportCenterPage />)
+  })
+  expect(button('开始汇总').disabled).toBe(true)
+  expect(container.textContent).toContain('请先在设置中配置内网系统 / 帆软账号密码')
+  expect(button('前往设置')).toBeTruthy()
+})

@@ -159,7 +159,7 @@ export function resolveIntranetConnectionState(
   if (report?.credentialsConfigured) {
     return { status: 'expired', summary: '会话未登录或已过期，请重新验证', endpoint }
   }
-  return { status: 'ready', summary: '已配置', endpoint }
+  return { status: 'unconfigured', summary: '未配置账号密码', endpoint }
 }
 
 // ---------------------------------------------------------------------------
@@ -368,5 +368,38 @@ export function useGlobalConnections(options?: { enabled?: boolean; ids?: readon
     setConnectionError: (id: GlobalConnectionId, error: GlobalConnectionError | null) =>
       patch({ errors: { ...snapshot.errors, [id]: error } }),
     setTeableLatencyMs: (latencyMs: number | null) => patch({ teableLatencyMs: latencyMs }),
+    saveAndAuthenticateIntranet: async (input: {
+      reportUrl: string
+      username: string
+      password?: string
+      clearPassword?: boolean
+    }): Promise<ReportCenterState> => {
+      const payload: Record<string, unknown> = {
+        connectionOnly: true,
+        reportUrl: input.reportUrl,
+        username: input.username,
+      }
+      if (input.password !== undefined) payload.password = input.password
+      if (input.clearPassword) payload.clearPassword = true
+      const saved = await invoke<ReportCenterState>('report.saveConfig', payload)
+      patch({ reportState: saved })
+      local?.set('report.getState', saved)
+      await invoke('report.authenticate', undefined, 10 * 60 * 1000)
+      const latest = local
+        ? await local.read<ReportCenterState>('report.getState', undefined, true)
+        : await invoke<ReportCenterState>('report.getState')
+      patch({ reportState: latest })
+      local?.set('report.getState', latest)
+      return latest
+    },
+    clearIntranetSession: async (options?: { clearCredentials?: boolean }): Promise<ReportCenterState> => {
+      const next = await invoke<ReportCenterState>('report.saveConfig', {
+        clearSession: true,
+        ...(options?.clearCredentials ? { clearCredentials: true } : {}),
+      })
+      patch({ reportState: next })
+      local?.set('report.getState', next)
+      return next
+    },
   }
 }

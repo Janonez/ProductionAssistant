@@ -80,7 +80,7 @@ beforeEach(() => {
       return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
     }
     if (operation === 'report.getState') {
-      return { reportUrl: 'https://fr.internal.local', authenticated: true, credentialsConfigured: true }
+      return { reportUrl: 'https://fr.internal.local', username: 'alice', authenticated: true, credentialsConfigured: true, hasPassword: true, passwordConfigured: true }
     }
     if (operation === 'data.testConnection') {
       return { succeeded: true, message: 'Teable 连接测试成功', namespaceCount: 2 }
@@ -112,8 +112,18 @@ beforeEach(() => {
       return { state: structuredClone(currentSettings), message: '通知规则已保存' }
     }
     if (operation === 'report.saveConfig') {
-      if (payload?.clearSession) return { reportUrl: 'https://fr.internal.local', authenticated: false, credentialsConfigured: true }
-      return { reportUrl: String(payload?.reportUrl ?? ''), authenticated: false, credentialsConfigured: true }
+      if (payload?.clearSession) return { reportUrl: 'https://fr.internal.local', username: 'alice', authenticated: false, credentialsConfigured: true, hasPassword: true, passwordConfigured: true }
+      return {
+        reportUrl: String(payload?.reportUrl ?? ''),
+        username: String(payload?.username ?? 'alice'),
+        authenticated: false,
+        credentialsConfigured: true,
+        hasPassword: true,
+        passwordConfigured: true,
+      }
+    }
+    if (operation === 'report.authenticate') {
+      return { authenticated: true }
     }
     return {}
   })
@@ -253,5 +263,87 @@ describe('SettingsPage', () => {
     expect(aboutSection.textContent).toContain('Electron + .NET Sidecar')
     expect(aboutSection.textContent).toContain('React + TypeScript')
     expect(aboutSection.textContent).toContain('Windows 当前用户加密')
+  })
+
+  it('manages intranet credentials with masked password, focus-select, draft retention, and auth error details', async () => {
+    await mount('?route=settings&open=intranet')
+    const intranetItem = container.querySelector<HTMLElement>('[data-settings-item="intranet"]')!
+    const urlInput = intranetItem.querySelector<HTMLInputElement>('input[aria-label="内网基地址"]')!
+    const userInput = intranetItem.querySelector<HTMLInputElement>('input[aria-label="账号"]')!
+    const passInput = intranetItem.querySelector<HTMLInputElement>('input[aria-label="密码"]')!
+    const saveBtn = button('测试并保存', intranetItem)
+
+    expect(urlInput.value).toBe('https://fr.internal.local')
+    expect(userInput.value).toBe('alice')
+    expect(passInput.value).toBe('••••••••••••')
+    expect(intranetItem.textContent).toContain('使用 Windows 当前用户加密保存')
+    expect(intranetItem.textContent).toContain('会话状态')
+    expect(saveBtn.className).toContain('bg-surface-control')
+
+    const selectSpy = vi.spyOn(passInput, 'select')
+    await act(async () => { passInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    expect(selectSpy).toHaveBeenCalled()
+
+    // Modify only URL and username (keep masked password untouched) -> dirty activates primary style, draft survives collapse
+    await setInput(urlInput, 'https://fr.next.local///')
+    await act(async () => { urlInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(urlInput.value).toBe('https://fr.next.local')
+    await setInput(userInput, 'bob')
+    expect(saveBtn.className).not.toContain('bg-surface-control')
+
+    const teableItem = container.querySelector<HTMLElement>('[data-settings-item="teable"]')!
+    await act(async () => { teableItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
+    expect(intranetItem.getAttribute('data-state')).toBe('closed')
+    await act(async () => { intranetItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="内网基地址"]')!.value).toBe('https://fr.next.local')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="账号"]')!.value).toBe('bob')
+
+    await act(async () => { saveBtn.click() })
+    expect(invoke).toHaveBeenCalledWith('report.saveConfig', {
+      connectionOnly: true,
+      reportUrl: 'https://fr.next.local',
+      username: 'bob',
+    })
+    const saveCall = invoke.mock.calls.find(([op]) => op === 'report.saveConfig')!
+    expect(saveCall[1]).not.toHaveProperty('password')
+    expect(invoke).toHaveBeenCalledWith('report.authenticate', undefined, 600000)
+
+    // Modify password -> submits new password; authenticate failure shows inline error with collapsed details
+    invoke.mockImplementation(async (operation: string, payload?: Record<string, unknown>) => {
+      if (operation === 'settings.open') return structuredClone(currentSettings)
+      if (operation === 'settings.tencentSessionStatus') {
+        return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
+      }
+      if (operation === 'report.getState') {
+        return { reportUrl: 'https://fr.next.local', username: 'bob', authenticated: false, credentialsConfigured: true, hasPassword: true }
+      }
+      if (operation === 'report.saveConfig') {
+        return { reportUrl: String(payload?.reportUrl ?? ''), username: String(payload?.username ?? ''), authenticated: false, credentialsConfigured: true, hasPassword: true }
+      }
+      if (operation === 'report.authenticate') {
+        throw new Error('HTTP 401 Invalid credentials')
+      }
+      return {}
+    })
+
+    await setInput(
+      container.querySelector<HTMLInputElement>('[data-settings-item="intranet"] input[aria-label="密码"]')!,
+      'NewSecret!2026',
+    )
+    await act(async () => {
+      button('测试并保存', container.querySelector<HTMLElement>('[data-settings-item="intranet"]')!).click()
+    })
+    expect(invoke).toHaveBeenCalledWith('report.saveConfig', {
+      connectionOnly: true,
+      reportUrl: 'https://fr.internal.local',
+      username: 'alice',
+      password: 'NewSecret!2026',
+    })
+    const alert = intranetItem.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain('无法连接或验证内网系统')
+    const details = alert.querySelector('details')!
+    expect(details.open).toBe(false)
+    expect(details.querySelector('summary')?.textContent).toBe('查看技术详情')
+    expect(details.textContent).toContain('HTTP 401 Invalid credentials')
   })
 })

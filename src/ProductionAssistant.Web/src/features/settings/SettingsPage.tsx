@@ -110,12 +110,13 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     setSettingsState,
     setTencentSession,
     reportState,
-    setReportState,
     connections,
     refresh,
     setChecking,
     setConnectionError,
     setTeableLatencyMs,
+    saveAndAuthenticateIntranet,
+    clearIntranetSession,
   } = useGlobalConnections()
 
   const [openItem, setOpenItem] = useState<string>(() => parseDeepLinkItem(search))
@@ -129,7 +130,11 @@ export function SettingsPage({ search = window.location.search }: { search?: str
 
   // 内网 / 帆软草稿
   const [intranetUrl, setIntranetUrl] = useState('')
-  const [intranetDirty, setIntranetDirty] = useState(false)
+  const [intranetUrlDirty, setIntranetUrlDirty] = useState(false)
+  const [intranetUsername, setIntranetUsername] = useState('')
+  const [intranetUsernameDirty, setIntranetUsernameDirty] = useState(false)
+  const [intranetPassword, setIntranetPassword] = useState('')
+  const [intranetPasswordChanged, setIntranetPasswordChanged] = useState(false)
   const [intranetError, setIntranetError] = useState<InlineError | null>(null)
 
   // Teable 草稿
@@ -197,10 +202,15 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   }, [settingsState, teableUrlDirty, dingChannelDirty])
 
   useEffect(() => {
-    if (!reportState || intranetDirty) return
-    setIntranetUrl(reportState.reportUrl ?? '')
-  }, [reportState, intranetDirty])
+    if (!reportState) return
+    if (!intranetUrlDirty) setIntranetUrl(reportState.reportUrl ?? '')
+    if (!intranetUsernameDirty) setIntranetUsername(reportState.username ?? '')
+  }, [reportState, intranetUrlDirty, intranetUsernameDirty])
 
+  const intranetHasPassword = Boolean(
+    reportState?.hasPassword ?? reportState?.passwordConfigured ?? reportState?.credentialsConfigured,
+  )
+  const intranetDraftDirty = intranetUrlDirty || intranetUsernameDirty || intranetPasswordChanged
   const teableDraftDirty = teableUrlDirty || teableTokenChanged
   const dingDraftDirty = dingChannelDirty || dingWebhookChanged || dingSecretChanged
 
@@ -318,24 +328,35 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   // --- 内网系统 / 帆软 ---
   const handleSaveIntranet = async () => {
     if (busyOp) return
-    const cleaned = cleanEndpointInput(intranetUrl)
-    setIntranetUrl(cleaned)
+    const cleanedUrl = cleanEndpointInput(intranetUrl)
+    const cleanedUsername = intranetUsername.trim()
+    setIntranetUrl(cleanedUrl)
+    setIntranetUsername(cleanedUsername)
+    if (intranetPasswordChanged && !intranetPassword) {
+      const err = { summary: '请输入有效的内网登录密码后重试。', detail: '已修改密码但当前输入为空。' }
+      setIntranetError(err)
+      setConnectionError('intranet', err)
+      setOpenItem('intranet')
+      return
+    }
     setBusyOp('report.saveConfig')
     setChecking('intranet', true)
     setIntranetError(null)
     setConnectionError('intranet', null)
     try {
-      const next = await invoke<ReportCenterState>('report.saveConfig', {
-        reportUrl: cleaned,
-        urlOnly: true,
+      await saveAndAuthenticateIntranet({
+        reportUrl: cleanedUrl,
+        username: cleanedUsername,
+        ...(intranetPasswordChanged ? { password: intranetPassword } : {}),
       })
-      setReportState(next)
-      local.set('report.getState', next)
-      setIntranetDirty(false)
-      setStatusMessage('内网系统地址已测试并保存。')
+      setIntranetUrlDirty(false)
+      setIntranetUsernameDirty(false)
+      setIntranetPassword('')
+      setIntranetPasswordChanged(false)
+      setStatusMessage('内网系统连接已保存并验证通过。')
     } catch (reason) {
-      const msg = reason instanceof Error ? reason.message : '保存内网配置失败，请检查地址后重试。'
-      const err = { summary: '无法连接或保存内网地址，请确认地址正确后重试。', detail: msg }
+      const msg = reason instanceof Error ? reason.message : '无法连接或验证内网系统，请核对地址与账号密码后重试。'
+      const err = { summary: '无法连接或验证内网系统，请核对地址与账号密码后重试。', detail: msg }
       setIntranetError(err)
       setConnectionError('intranet', err)
       setOpenItem('intranet')
@@ -351,11 +372,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     setIntranetError(null)
     setConnectionError('intranet', null)
     try {
-      const next = await invoke<ReportCenterState>('report.saveConfig', {
-        clearSession: true,
-      })
-      setReportState(next)
-      local.set('report.getState', next)
+      await clearIntranetSession()
       setStatusMessage('已清除内网系统会话状态。')
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '清除内网会话失败，请重试。'
@@ -772,7 +789,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                       placeholder="https://report.internal.local"
                       className="pa-settings-control border-border-strong bg-input font-mono text-xs"
                       onChange={e => {
-                        setIntranetDirty(true)
+                        setIntranetUrlDirty(true)
                         setIntranetUrl(e.target.value)
                       }}
                       onBlur={e => setIntranetUrl(cleanEndpointInput(e.target.value))}
@@ -780,12 +797,67 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                         const pasted = e.clipboardData.getData('text')
                         if (pasted) {
                           e.preventDefault()
-                          setIntranetDirty(true)
+                          setIntranetUrlDirty(true)
                           setIntranetUrl(cleanEndpointInput(pasted))
                         }
                       }}
                     />
                   </label>
+
+                  <label className="block space-y-1.5">
+                    <span className="block font-medium text-foreground">账号</span>
+                    <Input
+                      aria-label="账号"
+                      autoComplete="off"
+                      value={intranetUsername}
+                      placeholder="请输入内网登录账号"
+                      className="pa-settings-control border-border-strong bg-input text-xs"
+                      onChange={e => {
+                        setIntranetUsernameDirty(true)
+                        setIntranetUsername(e.target.value)
+                      }}
+                      onBlur={e => setIntranetUsername(e.target.value.trim())}
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <span className="block font-medium text-foreground">密码</span>
+                    <span className="block text-muted-foreground">使用 Windows 当前用户加密保存</span>
+                    <Input
+                      aria-label="密码"
+                      type="password"
+                      autoComplete="off"
+                      placeholder="请输入内网登录密码"
+                      className="pa-settings-control border-border-strong bg-input text-xs"
+                      value={
+                        intranetPasswordChanged
+                          ? intranetPassword
+                          : intranetHasPassword
+                            ? MASKED_CREDENTIAL
+                            : ''
+                      }
+                      onFocus={e => {
+                        if (!intranetPasswordChanged && intranetHasPassword) {
+                          e.currentTarget.select()
+                        }
+                      }}
+                      onChange={e => {
+                        setIntranetPasswordChanged(true)
+                        setIntranetPassword(e.target.value)
+                      }}
+                    />
+                  </label>
+
+                  <div className="flex items-center justify-between gap-4 pt-1">
+                    <span className="text-muted-foreground">会话状态</span>
+                    <div className="flex items-center gap-1.5">
+                      <ConnectionStatusDot status={connections.intranet.status} />
+                      <span className={statusTextClass(connections.intranet.status)}>
+                        {connections.intranet.summary}
+                      </span>
+                    </div>
+                  </div>
+
                   <div className="flex items-center justify-between gap-4">
                     <span className="text-muted-foreground">引用模块</span>
                     <ModuleReferenceTags modules={GLOBAL_CONNECTION_MODULES.intranet} />
@@ -804,16 +876,19 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                     </Button>
                     <Button
                       type="button"
-                      variant={intranetDirty ? 'default' : 'outline'}
+                      variant={intranetDraftDirty ? 'default' : 'outline'}
                       size="sm"
                       disabled={!!busyOp || intranetChecking}
                       className={cn(
                         'pa-settings-control px-3 text-xs',
-                        !intranetDirty && 'border-border-strong bg-surface-control',
+                        !intranetDraftDirty && 'border-border-strong bg-surface-control',
                       )}
                       onClick={() => void handleSaveIntranet()}
                     >
-                      测试并保存
+                      {busyOp === 'report.saveConfig' && (
+                        <LoaderCircle className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
+                      )}
+                      <span>测试并保存</span>
                     </Button>
                   </div>
                 </div>
