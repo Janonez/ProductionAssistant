@@ -34,8 +34,24 @@ async function openReport(page) {
   return findReportFrame(page)
 }
 
+function buildLaunchOptions(reportUrl) {
+  let host = ''
+  try {
+    host = new URL(reportUrl).hostname
+  } catch {
+    host = ''
+  }
+  const bypassList = Array.from(
+    new Set([host, '*.tz.com.cn', 'localhost', '127.0.0.1', '<local>'].filter(Boolean)),
+  ).join(';')
+  return {
+    headless: true,
+    args: [`--proxy-bypass-list=${bypassList}`],
+  }
+}
+
 async function authenticate() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch(buildLaunchOptions(config.reportUrl))
   try {
     const context = await browser.newContext({ locale: 'zh-CN' })
     const page = await context.newPage()
@@ -44,6 +60,7 @@ async function authenticate() {
     await page.waitForURL(url => url.hostname.toLowerCase().includes('fr.tz.com.cn'), { timeout: 10 * 60 * 1000 })
     fs.mkdirSync(path.dirname(config.authStatePath), { recursive: true })
     await context.storageState({ path: config.authStatePath })
+    emit({ type: 'result', data: { authenticated: true } })
   } finally {
     await browser.close()
   }
@@ -106,7 +123,7 @@ async function exportDate(page, frame, reportDate, current, total) {
 }
 
 async function collect() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch(buildLaunchOptions(config.reportUrl))
   const succeeded = []
   const failures = []
   try {
