@@ -15,6 +15,8 @@ public sealed partial class OperationDispatcher
     {
         "production.write",
         "weld.write",
+        "groupSubmission.executeRun",
+        "groupSubmission.authorizeConflict",
         "notionFill.runNow",
         "daily.sendToday",
         "report.run",
@@ -81,9 +83,20 @@ public sealed partial class OperationDispatcher
     public void RespondFailure(string id, string operation, Exception exception)
     {
         if (exception is OperationCanceledException)
+        {
             RespondError(id, "操作已取消。");
-        else
-            RespondError(id, BridgeErrorLog.Record(operation, exception));
+            return;
+        }
+
+        var errorCode = exception switch
+        {
+            _ when OperationRegistry.IsBusyException(exception) => "OperationBusy",
+            GroupSubmissionExecutionException gex => gex.Code,
+            TencentOperationBusyException => "OperationBusy",
+            TencentProfileBusyException => "ProfileBusy",
+            _ => null
+        };
+        RespondError(id, BridgeErrorLog.Record(operation, exception), errorCode);
     }
 
     public void CancelAll() => _registry.CancelAll();
@@ -539,6 +552,12 @@ public sealed partial class OperationDispatcher
     private static string ReadString(JsonElement element, string name) => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value.GetString() ?? string.Empty : string.Empty;
     private static DateTime ReadDate(JsonElement element, string name) => DateTime.TryParse(ReadString(element, name), out var date) ? date.Date : DateTime.Today;
     private void Respond(string id, object? data) => Post(new { id, ok = true, data });
-    private void RespondError(string id, string error) => Post(new { id, ok = false, error });
+    private void RespondError(string id, string error, string? errorCode = null)
+    {
+        if (string.IsNullOrWhiteSpace(errorCode))
+            Post(new { id, ok = false, error });
+        else
+            Post(new { id, ok = false, error, errorCode });
+    }
     private void Post(object response) => _host.Post(JsonSerializer.Serialize(response, JsonOptions));
 }

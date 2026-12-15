@@ -123,6 +123,10 @@ function readGridPage(options = {}) {
       rawValue = normalizeCellString((val?.r || []).map(part => part?.t ?? '').join(''));
     } else if (val !== undefined && val !== null && typeof val !== 'object') {
       rawValue = normalizeCellString(String(val));
+    } else if (val && typeof val === 'object' && !Array.isArray(val) &&
+               (typeof val.value === 'number' || typeof val.value === 'string' || typeof val.v === 'number' || typeof val.v === 'string')) {
+      const inner = typeof val.value === 'number' || typeof val.value === 'string' ? val.value : val.v;
+      rawValue = normalizeCellString(String(inner));
     } else if (formulaResult && formulaResult.value !== undefined && formulaResult.value !== null) {
       rawValue = normalizeCellString(String(formulaResult.value));
     } else {
@@ -487,11 +491,21 @@ function effectiveCellDetails(snapshot, row, col) {
   if (snapshot && snapshot.cellDetails && typeof snapshot.cellDetails === 'object') {
     const info = snapshot.cellDetails[`${originRow},${originCol}`];
     if (info && typeof info === 'object') {
+      const rawValue = typeof info.rawValue === 'string'
+        ? info.rawValue
+        : (typeof info.rawValue === 'number' && Number.isFinite(info.rawValue) ? String(info.rawValue) : '');
+      const displayText = typeof info.displayText === 'string'
+        ? info.displayText
+        : (typeof info.displayText === 'number' && Number.isFinite(info.displayText) ? String(info.displayText) : '');
+      const hasFormula = Boolean(info.hasFormula);
+      const isEmpty = typeof info.isEmpty === 'boolean'
+        ? info.isEmpty
+        : (!hasFormula && rawValue === '' && displayText === '');
       return {
-        rawValue: typeof info.rawValue === 'string' ? info.rawValue : '',
-        displayText: typeof info.displayText === 'string' ? info.displayText : '',
-        isEmpty: Boolean(info.isEmpty),
-        hasFormula: Boolean(info.hasFormula),
+        rawValue,
+        displayText,
+        isEmpty,
+        hasFormula,
         merge,
         originRow,
         originCol,
