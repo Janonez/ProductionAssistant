@@ -49,7 +49,8 @@ internal static class AppServices
         Func<string, DataConnectionProfile?>? profileResolver = null,
         Func<System.Text.Json.Nodes.JsonObject, CancellationToken, Task<System.Text.Json.JsonElement>>? workerCall = null,
         GroupSubmissionPlanStore? planStore = null,
-        Func<DateTimeOffset>? nowProvider = null)
+        Func<DateTimeOffset>? nowProvider = null,
+        Func<string?, string?>? sourceModuleKeyResolver = null)
     {
         var resolvedConnections = connections ?? CreateDataConnectionStore();
         return new GroupSubmissionPreflightService(
@@ -57,7 +58,8 @@ internal static class AppServices
             profileResolver ?? (id => resolvedConnections.TryGetRuntimeProfile(id, out var profile) ? profile : null),
             workerCall ?? ((req, ct) => TencentSheetTasks.Service.CallAsync(req, ct)),
             planStore ?? GroupSubmissionPlans,
-            nowProvider);
+            nowProvider,
+            sourceModuleKeyResolver: sourceModuleKeyResolver ?? GroupSubmissionBusinessDataReferenceInspector.CreateDefault().ResolveSourceModuleKey);
     }
     internal static GroupSubmissionRunsStore CreateGroupSubmissionRunsStore(
         string? path = null,

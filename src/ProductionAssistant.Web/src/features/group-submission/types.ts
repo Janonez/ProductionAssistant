@@ -101,6 +101,7 @@ export type GroupSubmissionPlanItem = {
   originalFingerprint?: string | null
   action: string
   reason?: GroupSubmissionPlanReason | null
+  sourceModuleKey?: string | null
 }
 
 export type GroupSubmissionPrepareRunResult = {

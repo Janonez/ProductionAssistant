@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ProductionAssistant.Models;
 
 public sealed record GroupSubmissionPrepareRunRequest(
@@ -66,7 +68,8 @@ public sealed record GroupSubmissionPlanItem(
     GroupSubmissionPlanPermission? Permission,
     string? OriginalFingerprint,
     string Action,
-    GroupSubmissionPlanReason? Reason);
+    GroupSubmissionPlanReason? Reason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceModuleKey = null);
 
 public sealed record GroupSubmissionPrepareRunResult(
     string Status,

@@ -18,6 +18,7 @@ import {
   type StatusPrimaryAction,
   type StatusTone,
 } from './state'
+import type { NavigateInDocumentOptions } from '../../routes/navigation'
 import type { WorkbenchIssueItem } from './issue-copy'
 import type { SubmissionReadiness } from './business-configuration.types'
 import type {
@@ -120,7 +121,7 @@ export type SubmissionWorkbenchProps = {
   onOpenHistory?: () => void
   onConfigure?: () => void
   onOpenSettings?: (item: 'tencent' | 'teable') => void
-  onNavigateModule?: (routeTag: string) => void
+  onNavigateModule?: (routeTag: string, params?: NavigateInDocumentOptions) => void
 }
 
 export function SubmissionWorkbench({
@@ -190,7 +191,7 @@ export function SubmissionWorkbench({
             variant="ghost"
             size="sm"
             className="shrink-0 gap-1 text-primary hover:text-primary"
-            onClick={() => onNavigateModule?.(action.routeTag)}
+            onClick={() => onNavigateModule?.(action.routeTag, action.params)}
           >
             {action.label}
             <ChevronRight className="size-3.5" aria-hidden="true" />

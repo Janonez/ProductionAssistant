@@ -1,7 +1,8 @@
-import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AlertTriangle, ArrowLeft, ArrowRight, Ellipsis, FileText, LoaderCircle, Plus, RotateCw, Trash2 } from "lucide-react";
 import { invoke } from "../../bridge/index";
 import { useLocalData } from "../../app/LocalData";
+import { PageActiveProvider, useActiveRouteParams, usePageActive } from "../../components/layout/HeaderActionsContext";
 import { PageHeader, PageShell } from "../../components/layout/PageShell";
 import { cn } from "../../components/layout/utils";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
@@ -14,7 +15,7 @@ import { Switch } from "../../components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import type { AutomationTaskSummary } from "../../lib/types";
 import type { SettingsDeepLinkItem } from "../../routes/navigation";
-import { ROUTES, navigationModule, type AutomationTaskFilter } from "../../routes/routeTable";
+import { ROUTES, navigationModule, type AutomationTaskFilter, type CrossModuleNavigationParams } from "../../routes/routeTable";
 import { automationTaskTypes, findAutomationTaskType, type AutomationRunView, type AutomationTaskTypeDefinition } from "./automationTaskTypes";
 import { MessageTemplatePage } from "./MessageTemplatePage";
 import { NotionFillPage } from "./notion-fill/NotionFillPage";
@@ -45,6 +46,9 @@ function statusBadgeClass(status: string) {
 
 export function AutomationPage({ openSettings, taskType = "" }: { openSettings?: (item?: SettingsDeepLinkItem) => void; taskType?: AutomationTaskFilter }) {
   const local = useLocalData();
+  const pageActive = usePageActive();
+  const routeParams = useActiveRouteParams();
+  const lastConsumedNavRef = useRef("");
   const [tasks, setTasks] = useState<AutomationTaskSummary[]>(() => local.peek<{ tasks: AutomationTaskSummary[] }>("automation.list")?.tasks ?? []);
   const [loading, setLoading] = useState(() => !local.peek("automation.list"));
   const [selected, setSelected] = useState<AutomationTaskSummary>();
@@ -75,6 +79,18 @@ export function AutomationPage({ openSettings, taskType = "" }: { openSettings?:
     setSelected(undefined); setFocusStep(""); setNotice(undefined);
     setDeleteTarget(undefined); setCreateOpen(false); setCreateType("");
   }, [taskType]);
+
+  useEffect(() => {
+    if (!pageActive || taskType !== "notion_fill") return;
+    if (!routeParams.date && routeParams.source !== "group-submission") return;
+    if (visibleTasks.length === 0) return;
+    const navKey = routeParams.navToken || `${routeParams.date ?? ""}|${routeParams.metric ?? ""}`;
+    if (lastConsumedNavRef.current === navKey) return;
+    lastConsumedNavRef.current = navKey;
+    if (!selected || selected.taskType !== "notion_fill") {
+      setSelected(visibleTasks[0]);
+    }
+  }, [pageActive, taskType, routeParams.date, routeParams.metric, routeParams.source, routeParams.navToken, visibleTasks, selected]);
 
   async function created(createdTaskType: string, result: { id: string }) {
     const nextTasks = await refresh();
@@ -250,27 +266,31 @@ export function AutomationPage({ openSettings, taskType = "" }: { openSettings?:
       const active = selected?.id === task.id && selected.taskType === task.taskType;
       return definition && (
         <div key={`${task.taskType}:${task.id}`} hidden={!active} style={active ? undefined : { display: "none" }}>
-          <AutomationTaskDetail
-            openSettings={openSettings}
-            task={task}
-            definition={definition}
-            focusStep={active ? focusStep : ""}
-            notice={active ? notice : undefined}
-            refresh={refresh}
-            back={() => { setSelected(undefined); setFocusStep(""); setNotice(undefined); }}
-          />
+          <PageActiveProvider active={pageActive && active}>
+            <AutomationTaskDetail
+              openSettings={openSettings}
+              task={task}
+              definition={definition}
+              focusStep={active ? focusStep : ""}
+              notice={active ? notice : undefined}
+              navigationParams={active ? routeParams : undefined}
+              refresh={refresh}
+              back={() => { setSelected(undefined); setFocusStep(""); setNotice(undefined); }}
+            />
+          </PageActiveProvider>
         </div>
       );
     })}
   </>;
 }
 
-function AutomationTaskDetail({ openSettings, task, definition, focusStep, notice, refresh, back }: {
+function AutomationTaskDetail({ openSettings, task, definition, focusStep, notice, navigationParams, refresh, back }: {
   openSettings?: (item?: SettingsDeepLinkItem) => void;
   task: AutomationTaskSummary;
   definition: AutomationTaskTypeDefinition;
   focusStep: string;
   notice?: NoticeValue;
+  navigationParams?: CrossModuleNavigationParams;
   refresh: () => Promise<AutomationTaskSummary[]>;
   back: () => void;
 }) {
@@ -318,7 +338,7 @@ function AutomationTaskDetail({ openSettings, task, definition, focusStep, notic
   }
 
   if (isDaily) return <MessageTemplatePage id={task.id} back={back} changed={refresh} openSettings={openSettings} />;
-  if (task.taskType === "notion_fill") return <NotionFillPage id={task.id} back={back} changed={refresh} openSettings={openSettings} />;
+  if (task.taskType === "notion_fill") return <NotionFillPage id={task.id} back={back} changed={refresh} openSettings={openSettings} navigationParams={navigationParams} />;
 
   return <PageShell data-shadcn-surface="">
     <PageHeader

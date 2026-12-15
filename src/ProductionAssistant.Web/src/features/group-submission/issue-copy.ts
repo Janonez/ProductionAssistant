@@ -1,3 +1,4 @@
+import type { NavigateInDocumentOptions } from '../../routes/navigation'
 import type { GroupSubmissionPlanItem } from './types'
 
 export type SourceValueStatus = 'ok' | 'missing' | 'needs_rebind' | 'error'
@@ -22,7 +23,7 @@ export type IssueCopy = {
 export type IssueSeverity = 'blocking' | 'decision' | 'readonly'
 
 export type WorkbenchIssueAction =
-  | { kind: 'navigate'; label: string; routeTag: string }
+  | { kind: 'navigate'; label: string; routeTag: string; params?: NavigateInDocumentOptions }
   | { kind: 'open-document'; label: string }
   | { kind: 'configure'; label: string }
   | { kind: 'open-settings'; item: 'tencent' | 'teable'; label: string }
@@ -381,38 +382,140 @@ export function formatNumericDisplay(valueText?: string | null, rawNumber?: numb
   return '—'
 }
 
-function resolveMissingDataEntry(item: GroupSubmissionPlanItem): {
-  kind: 'cutting' | 'weld' | 'material-profile' | 'material-plate' | 'other'
+function buildNavigateParams(
+  targetDate: string | null,
+  extra: Omit<NavigateInDocumentOptions, 'date' | 'source'>,
+): NavigateInDocumentOptions {
+  return {
+    ...(targetDate ? { date: targetDate } : {}),
+    ...extra,
+    source: 'group-submission',
+  }
+}
+
+function resolveMissingDataEntry(
+  item: GroupSubmissionPlanItem,
+  targetDate: string | null,
+): {
+  kind: 'cutting' | 'weld' | 'material-profile' | 'material-plate' | 'material-unknown' | 'other'
   reason: string
   action: WorkbenchIssueAction
 } {
   const name = item.businessName ?? ''
+  const moduleKey = item.sourceModuleKey
+
+  if (moduleKey !== undefined) {
+    const normalizedKey = moduleKey?.trim() ?? ''
+    if (!normalizedKey) {
+      return {
+        kind: 'other',
+        reason: '当日暂无可填报数据，请先补充业务记录后再核对',
+        action: { kind: 'configure', label: '去配置' },
+      }
+    }
+    if (normalizedKey === 'production-message-cutting' || normalizedKey === 'production-message-tower-daily') {
+      return {
+        kind: 'cutting',
+        reason: '生产消息里没有这一天的下料记录，请补充后再核对',
+        action: {
+          kind: 'navigate',
+          label: '去生产消息录入',
+          routeTag: 'production-message',
+          params: buildNavigateParams(targetDate, { metric: name || '下料' }),
+        },
+      }
+    }
+    if (normalizedKey === 'daily-weld-simulation') {
+      return {
+        kind: 'weld',
+        reason: '每日焊接里没有这一天的焊接记录，请补充后再核对',
+        action: {
+          kind: 'navigate',
+          label: '去每日焊接',
+          routeTag: 'daily-weld',
+          params: buildNavigateParams(targetDate, {
+            ...(targetDate ? { month: targetDate.slice(0, 7) } : {}),
+            metric: name || '焊接',
+          }),
+        },
+      }
+    }
+    if (normalizedKey === 'notion_fill') {
+      const materialKind = name.includes('型材')
+        ? 'material-profile'
+        : name.includes('板材')
+          ? 'material-plate'
+          : 'material-unknown'
+      return {
+        kind: materialKind,
+        reason: '原材料入库里没有这一天的记录，夜间取数可能没有成功',
+        action: {
+          kind: 'navigate',
+          label: '去原材料入库检查',
+          routeTag: 'daily-report:notion_fill',
+          params: buildNavigateParams(targetDate, {
+            taskType: 'notion_fill',
+            metric: name || '原材料入库',
+          }),
+        },
+      }
+    }
+    return {
+      kind: 'other',
+      reason: '当日暂无可填报数据，请先补充业务记录后再核对',
+      action: { kind: 'configure', label: '去配置' },
+    }
+  }
+
   if (name.includes('下料')) {
     return {
       kind: 'cutting',
       reason: '生产消息里没有这一天的下料记录，请补充后再核对',
-      action: { kind: 'navigate', label: '去生产消息录入', routeTag: 'production-message' },
+      action: {
+        kind: 'navigate',
+        label: '去生产消息录入',
+        routeTag: 'production-message',
+        params: buildNavigateParams(targetDate, { metric: '下料' }),
+      },
     }
   }
   if (name.includes('焊接')) {
     return {
       kind: 'weld',
       reason: '每日焊接里没有这一天的焊接记录，请补充后再核对',
-      action: { kind: 'navigate', label: '去每日焊接', routeTag: 'daily-weld' },
+      action: {
+        kind: 'navigate',
+        label: '去每日焊接',
+        routeTag: 'daily-weld',
+        params: buildNavigateParams(targetDate, {
+          ...(targetDate ? { month: targetDate.slice(0, 7) } : {}),
+          metric: '焊接',
+        }),
+      },
     }
   }
   if (name.includes('型材')) {
     return {
       kind: 'material-profile',
       reason: '原材料入库里没有这一天的记录，夜间取数可能没有成功',
-      action: { kind: 'navigate', label: '去原材料入库检查', routeTag: 'daily-report:notion_fill' },
+      action: {
+        kind: 'navigate',
+        label: '去原材料入库检查',
+        routeTag: 'daily-report:notion_fill',
+        params: buildNavigateParams(targetDate, { taskType: 'notion_fill', metric: name || '型材' }),
+      },
     }
   }
   if (name.includes('板材')) {
     return {
       kind: 'material-plate',
       reason: '原材料入库里没有这一天的记录，夜间取数可能没有成功',
-      action: { kind: 'navigate', label: '去原材料入库检查', routeTag: 'daily-report:notion_fill' },
+      action: {
+        kind: 'navigate',
+        label: '去原材料入库检查',
+        routeTag: 'daily-report:notion_fill',
+        params: buildNavigateParams(targetDate, { taskType: 'notion_fill', metric: name || '板材' }),
+      },
     }
   }
   return {
@@ -439,7 +542,7 @@ export function buildWorkbenchIssues(
   const autoSkipped: WorkbenchAutoSkippedItem[] = []
   const normalItems: WorkbenchNormalItem[] = []
 
-  const missingMaterialItems: { item: GroupSubmissionPlanItem; kind: 'material-profile' | 'material-plate' }[] = []
+  const missingMaterialItems: { item: GroupSubmissionPlanItem; kind: 'material-profile' | 'material-plate' | 'material-unknown' }[] = []
   const targetDate = options?.targetDate ?? null
 
   for (const item of items) {
@@ -470,8 +573,12 @@ export function buildWorkbenchIssues(
     }
 
     if (item.status === 'missing_data' || code === 'MissingData' || item.sourceValue?.status === 'missing') {
-      const missingMeta = resolveMissingDataEntry(item)
-      if (missingMeta.kind === 'material-profile' || missingMeta.kind === 'material-plate') {
+      const missingMeta = resolveMissingDataEntry(item, targetDate)
+      if (
+        missingMeta.kind === 'material-profile' ||
+        missingMeta.kind === 'material-plate' ||
+        missingMeta.kind === 'material-unknown'
+      ) {
         missingMaterialItems.push({ item, kind: missingMeta.kind })
         continue
       }
@@ -600,17 +707,28 @@ export function buildWorkbenchIssues(
   if (missingMaterialItems.length > 0) {
     const hasProfile = missingMaterialItems.some(entry => entry.kind === 'material-profile')
     const hasPlate = missingMaterialItems.some(entry => entry.kind === 'material-plate')
-    if (hasProfile && hasPlate) {
+    if ((hasProfile && hasPlate) || missingMaterialItems.length > 1) {
       const details = missingMaterialItems
         .map(entry => `${entry.item.businessName}（${entry.item.reason?.code || 'MissingData'}）`)
         .join('、')
+      const mergedMetric = hasProfile && hasPlate
+        ? '型材、板材'
+        : missingMaterialItems.map(entry => entry.item.businessName).filter(Boolean).join('、') || '原材料入库'
       actionRequired.push({
         key: 'missing:material-merged',
-        title: '型材入库量、板材入库量',
+        title: hasProfile && hasPlate ? '型材入库量、板材入库量' : mergedMetric,
         reason: '原材料入库里没有这一天的记录，夜间取数可能没有成功',
         severity: 'blocking',
         category: 'missing_data',
-        action: { kind: 'navigate', label: '去原材料入库检查', routeTag: 'daily-report:notion_fill' },
+        action: {
+          kind: 'navigate',
+          label: '去原材料入库检查',
+          routeTag: 'daily-report:notion_fill',
+          params: buildNavigateParams(targetDate, {
+            taskType: 'notion_fill',
+            metric: mergedMetric,
+          }),
+        },
         technicalDetail: `同源缺数合并：${details}`,
       })
     } else {
@@ -621,7 +739,15 @@ export function buildWorkbenchIssues(
           reason: '原材料入库里没有这一天的记录，夜间取数可能没有成功',
           severity: 'blocking',
           category: 'missing_data',
-          action: { kind: 'navigate', label: '去原材料入库检查', routeTag: 'daily-report:notion_fill' },
+          action: {
+            kind: 'navigate',
+            label: '去原材料入库检查',
+            routeTag: 'daily-report:notion_fill',
+            params: buildNavigateParams(targetDate, {
+              taskType: 'notion_fill',
+              metric: item.businessName || '原材料入库',
+            }),
+          },
           technicalDetail: buildTechnicalDetail(item.reason?.code || 'MissingData', item.reason?.message),
         })
       }

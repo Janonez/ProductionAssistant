@@ -8,7 +8,7 @@ import { cn } from '../../components/layout/utils'
 import { Button } from '../../components/ui/button'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs'
-import { navigateInDocument, openSettingsRoute, type SettingsDeepLinkItem } from '../../routes/navigation'
+import { navigateInDocument, openSettingsRoute, type NavigateInDocumentOptions, type SettingsDeepLinkItem } from '../../routes/navigation'
 import { useGlobalConnections } from '../settings/useGlobalConnections'
 import { SubmissionWorkbench } from './SubmissionWorkbench'
 import { SubmissionSettings } from './SubmissionSettings'
@@ -164,8 +164,8 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
     openSettingsRoute({ item })
   }, [])
 
-  const handleNavigateModule = useCallback((routeTag: string) => {
-    navigateInDocument(routeTag)
+  const handleNavigateModule = useCallback((routeTag: string, params?: NavigateInDocumentOptions) => {
+    navigateInDocument(routeTag, params)
   }, [])
 
   const ready = selectedId !== undefined && !listError && !loadingJob && !jobError && (!selectedId || job?.id === selectedId)

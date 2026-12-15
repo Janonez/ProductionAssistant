@@ -32,6 +32,7 @@ public sealed class GroupSubmissionPreflightService
     private readonly GroupSubmissionPlanStore _planStore;
     private readonly Func<DateTimeOffset> _nowProvider;
     private readonly TimeZoneInfo _localTimeZone;
+    private readonly Func<string?, string?>? _sourceModuleKeyResolver;
 
     public GroupSubmissionPreflightService(
         DataProviderRegistry providers,
@@ -39,7 +40,8 @@ public sealed class GroupSubmissionPreflightService
         Func<JsonObject, CancellationToken, Task<JsonElement>> workerCall,
         GroupSubmissionPlanStore planStore,
         Func<DateTimeOffset>? nowProvider = null,
-        TimeZoneInfo? localTimeZone = null)
+        TimeZoneInfo? localTimeZone = null,
+        Func<string?, string?>? sourceModuleKeyResolver = null)
     {
         _providers = providers ?? throw new ArgumentNullException(nameof(providers));
         _profileResolver = profileResolver ?? throw new ArgumentNullException(nameof(profileResolver));
@@ -47,6 +49,7 @@ public sealed class GroupSubmissionPreflightService
         _planStore = planStore ?? throw new ArgumentNullException(nameof(planStore));
         _nowProvider = nowProvider ?? (() => DateTimeOffset.Now);
         _localTimeZone = localTimeZone ?? TimeZoneInfo.Local;
+        _sourceModuleKeyResolver = sourceModuleKeyResolver;
     }
 
     public async Task<GroupSubmissionPrepareRunResult> PrepareRunAsync(
@@ -188,7 +191,11 @@ public sealed class GroupSubmissionPreflightService
             var business = selectedBusinesses[i];
             var sourceOutcome = sourceOutcomes[i];
             workerItemsById.TryGetValue(business.Id, out var workerItem);
-            planItems[i] = BuildPlanItem(business, sourceOutcome, workerItem, workerTargetBusinessIds.Contains(business.Id), configuration.Rules);
+            var sourceModuleKey = !string.IsNullOrWhiteSpace(business.DataSource.SourceModuleKey)
+                ? business.DataSource.SourceModuleKey
+                : _sourceModuleKeyResolver?.Invoke(business.DataSource.SourceId);
+            planItems[i] = BuildPlanItem(business, sourceOutcome, workerItem, workerTargetBusinessIds.Contains(business.Id), configuration.Rules)
+                with { SourceModuleKey = sourceModuleKey };
         }
 
         var summary = Summarize(planItems);
