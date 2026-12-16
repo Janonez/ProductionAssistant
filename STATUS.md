@@ -15,7 +15,7 @@
 ## 待人工验收与待决策
 
 - **待决策**：老业务模块数据层迁移节奏，以及稳定版更新与 Release 时机。
-- **待确认清理（只报告、未操作）**：4 条本地 `git stash`、`deployments/` 下历史 `production-backup-*` / `production-userdata-before-*` 备份、以及仓库根目录未跟踪的 `.vite/`（原额外 worktree `ProductionAssistant-hotfix-frame-detached` 已清理）。
+- **本机保留备份**：`deployments/` 下保留最近 1 份 `production-backup-before-f8e126d-20261113-163201` 与对应用户数据压缩包（其余历史备份、`.vite/`、`artifacts/`、`spikes/` 与旧 `git stash` 已清理）。
 - **长期约束**：稳定版更新（`-SyncRelease`）、版本标签与 Release 须经专项确认；不修改第三方参考目录 `tools/ui-main/`。
 
 ## 归档
