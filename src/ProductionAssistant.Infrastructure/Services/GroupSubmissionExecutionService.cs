@@ -55,7 +55,8 @@ public sealed class GroupSubmissionExecutionService
 
     public async Task<GroupSubmissionRunRecord> ExecuteRunAsync(
         GroupSubmissionExecuteRunRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool persistToStore = true)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -281,9 +282,10 @@ public sealed class GroupSubmissionExecutionService
                 BlockingError: blockingError,
                 Summary: summary,
                 Diagnostics: new GroupSubmissionRunDiagnostics(closedPreviewWindow),
-                Items: runItems);
+                Items: runItems,
+                UpdatedAt: finishedIso);
 
-            return _runsStore.Append(record);
+            return persistToStore ? _runsStore.Append(record) : record;
         }
         finally
         {
@@ -485,6 +487,7 @@ public sealed class GroupSubmissionExecutionService
                 {
                     Status = overallStatus,
                     FinishedAt = authTime,
+                    UpdatedAt = authTime,
                     BlockingError = overallBlocking,
                     Summary = summary,
                     Diagnostics = latest.Diagnostics with
@@ -771,7 +774,7 @@ public sealed class GroupSubmissionExecutionService
         if (blockingError is not null)
             return summary.Completed > 0 || summary.AlreadySame > 0 ? "partial" : "blocked";
 
-        if (summary.ConflictPending > 0 || (summary.Blocked > 0 && summary.Completed > 0))
+        if (summary.ConflictPending > 0 || summary.MissingData > 0 || (summary.Blocked > 0 && summary.Completed > 0))
             return "partial";
 
         if (summary.Blocked > 0 && summary.Completed == 0 && summary.AlreadySame == 0 && summary.ConflictSkipped == 0 && summary.MissingData == 0)

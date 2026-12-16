@@ -1,4 +1,4 @@
-import type { SubmissionReadiness } from './business-configuration.types'
+import type { ExecutionRules, SubmissionReadiness } from './business-configuration.types'
 import {
   buildRunIssueItems,
   buildWorkbenchIssues,
@@ -30,12 +30,15 @@ export type GroupSubmissionWorkbenchState =
   | 'scheduled_waiting'
   | 'scheduled_retrying'
   | 'issues_auto'
+  | 'mixed'
+  | 'norun'
 
 export type StatusTone = 'success' | 'warning' | 'destructive' | 'info' | 'neutral'
 
 export type StatusPrimaryAction =
   | { kind: 'prepare'; label: string; variant: 'default' | 'outline' }
   | { kind: 'execute'; label: string; variant: 'default' | 'outline' }
+  | { kind: 'authorize-run-conflicts'; runId: string; decisions: Record<string, 'overwrite' | 'skip'>; label: string; variant: 'default' | 'outline' }
   | { kind: 'retry-unwritten'; label: string; variant: 'default' | 'outline'; businessIds: string[] }
   | { kind: 'history'; label: string; variant: 'default' | 'outline' }
   | { kind: 'settings'; item: 'tencent' | 'teable'; label: string; variant: 'default' | 'outline' }
@@ -63,6 +66,7 @@ export type WorkbenchDerivedModel = {
   readyItems: WorkbenchNormalItem[]
   alreadySameItems: WorkbenchNormalItem[]
   writableCount: number
+  writtenSummaryLabel?: string
 }
 
 export type DeriveWorkbenchInput = {
@@ -79,6 +83,7 @@ export type DeriveWorkbenchInput = {
   businessDate?: string
   configurationRevision?: number
   readiness?: SubmissionReadiness
+  rules?: ExecutionRules
   tencentConnectionStatus?: string
   teableConnectionStatus?: string
   nowMs?: number
@@ -94,19 +99,17 @@ function parseTimestamp(value?: string | null): number {
   return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY
 }
 
+export function sortRunsByUpdatedAt(runs: readonly GroupSubmissionRunRecord[]): GroupSubmissionRunRecord[] {
+  return [...runs].sort((a, b) => {
+    const timeA = parseTimestamp(a.updatedAt ?? a.finishedAt ?? a.startedAt)
+    const timeB = parseTimestamp(b.updatedAt ?? b.finishedAt ?? b.startedAt)
+    return timeB - timeA
+  })
+}
+
 export function pickLatestRun(runs: readonly GroupSubmissionRunRecord[]): GroupSubmissionRunRecord | null {
   if (!runs || runs.length === 0) return null
-  let best = runs[0]
-  let bestTime = parseTimestamp(best.updatedAt ?? best.finishedAt ?? best.startedAt)
-  for (let i = 1; i < runs.length; i++) {
-    const candidate = runs[i]
-    const candidateTime = parseTimestamp(candidate.updatedAt ?? candidate.finishedAt ?? candidate.startedAt)
-    if (candidateTime > bestTime) {
-      best = candidate
-      bestTime = candidateTime
-    }
-  }
-  return best
+  return sortRunsByUpdatedAt(runs)[0] ?? null
 }
 
 function isPlanExpired(
@@ -136,14 +139,14 @@ function isPlanExpired(
   return false
 }
 
-function isRunDoneForToday(
+function filterMatchingRunsForDate(
   runs: readonly GroupSubmissionRunRecord[],
   documentId?: string,
   documentUrl?: string,
   businessDate?: string,
-): GroupSubmissionRunRecord | null {
+): GroupSubmissionRunRecord[] {
   const normalizedUrl = documentUrl?.trim()
-  const matching = runs.filter(run => {
+  return runs.filter(run => {
     if (businessDate && run.targetDate !== businessDate) return false
     if (normalizedUrl) {
       if (run.documentUrl?.trim() !== normalizedUrl) return false
@@ -152,10 +155,64 @@ function isRunDoneForToday(
     }
     return true
   })
-  const latestForDate = pickLatestRun(matching)
+}
+
+function isRunDoneForToday(
+  runs: readonly GroupSubmissionRunRecord[],
+  documentId?: string,
+  documentUrl?: string,
+  businessDate?: string,
+): GroupSubmissionRunRecord | null {
+  const latestForDate = pickLatestRun(filterMatchingRunsForDate(runs, documentId, documentUrl, businessDate))
   if (!latestForDate) return null
   if (latestForDate.status !== 'completed' && latestForDate.status !== 'succeeded') return null
   return latestForDate
+}
+
+function formatLocalTimeHHmm(iso?: string | null): string | null {
+  if (!iso) return null
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return null
+  const date = new Date(ms)
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+function isMissedScheduledRunForDate(
+  businessDate: string | undefined,
+  rules: ExecutionRules | undefined,
+  nowMs: number,
+): boolean {
+  if (!rules?.automatic || !businessDate || !/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) return false
+  const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(rules.time?.trim() ?? '')
+  if (!timeMatch) return false
+
+  const [y, m, d] = businessDate.split('-').map(Number)
+  const scheduledDate = rules.businessDateMode === 'today'
+    ? new Date(y, m - 1, d)
+    : new Date(y, m - 1, d + 1)
+
+  const nowDate = new Date(nowMs)
+  if (
+    scheduledDate.getFullYear() !== nowDate.getFullYear() ||
+    scheduledDate.getMonth() !== nowDate.getMonth() ||
+    scheduledDate.getDate() !== nowDate.getDate()
+  ) {
+    return false
+  }
+
+  if (!rules.weekdays.includes(scheduledDate.getDay())) return false
+
+  const scheduledAtMs = new Date(
+    scheduledDate.getFullYear(),
+    scheduledDate.getMonth(),
+    scheduledDate.getDate(),
+    Number(timeMatch[1]),
+    Number(timeMatch[2]),
+    0,
+    0,
+  ).getTime()
+
+  return nowMs >= scheduledAtMs
 }
 
 const EMPTY_LISTS = {
@@ -559,6 +616,8 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
     }
   }
 
+  const nowMs = input.nowMs ?? Date.now()
+  const matchingRuns = filterMatchingRunsForDate(input.runs, input.documentId, input.documentUrl, input.businessDate)
   const doneRun = isRunDoneForToday(input.runs, input.documentId, input.documentUrl, input.businessDate)
   if (doneRun) {
     return {
@@ -570,6 +629,111 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
       hideDetails: false,
       showLastRun: true,
       latestRun: doneRun,
+      dbConnectionAlert: null,
+      ...EMPTY_LISTS,
+    }
+  }
+
+  const latestScheduledForDate = pickLatestRun(
+    matchingRuns.filter(run => run.trigger === 'scheduled' || run.trigger === 'automatic'),
+  )
+  if (latestScheduledForDate && latestScheduledForDate.status !== 'completed' && latestScheduledForDate.status !== 'succeeded') {
+    const writtenItems: WorkbenchNormalItem[] = []
+    const autoSkipped: WorkbenchAutoSkippedItem[] = []
+    for (const item of latestScheduledForDate.items ?? []) {
+      if (item.status === 'completed' || item.status === 'already_same') {
+        writtenItems.push({
+          key: `written:${item.businessId}`,
+          businessId: item.businessId,
+          title: item.businessName,
+          valueText: item.valueText?.trim() || (item.numericValue != null ? String(item.numericValue) : '—'),
+          unit: item.unit?.trim() || '吨',
+          alreadySame: item.status === 'already_same',
+        })
+      } else if (item.errorCode === 'TargetCellHasFormula' || item.status === 'skipped') {
+        autoSkipped.push({
+          key: `skipped:${item.businessId}`,
+          title: item.businessName,
+          reason: item.errorCode === 'TargetCellHasFormula'
+            ? '这个格是公式，系统不会去动它'
+            : (item.errorMessage?.trim() || '已按规则自动跳过'),
+          tag: item.errorCode === 'TargetCellHasFormula' ? '公式格' : '已跳过',
+        })
+      }
+    }
+
+    const actionRequired = buildRunIssueItems(latestScheduledForDate, {
+      includeMissingData: true,
+      allowConflictDecision: true,
+    })
+
+    if (writtenItems.length > 0 && actionRequired.length > 0) {
+      const overwriteItems = actionRequired.filter(
+        item => item.action.kind === 'conflict-decision' && input.conflictDecisions?.[item.action.businessId] === 'overwrite',
+      )
+      let primaryAction: StatusPrimaryAction = { kind: 'prepare', label: '立即重试', variant: 'outline' }
+      if (overwriteItems.length === 1 && overwriteItems[0].action.kind === 'conflict-decision') {
+        const bId = overwriteItems[0].action.businessId
+        primaryAction = {
+          kind: 'authorize-run-conflicts',
+          runId: latestScheduledForDate.runId,
+          decisions: { [bId]: 'overwrite' },
+          label: `写入${overwriteItems[0].title}（覆盖）`,
+          variant: 'default',
+        }
+      } else if (overwriteItems.length > 1) {
+        const decisions: Record<string, 'overwrite' | 'skip'> = {}
+        for (const item of overwriteItems) {
+          if (item.action.kind === 'conflict-decision') {
+            decisions[item.action.businessId] = 'overwrite'
+          }
+        }
+        primaryAction = {
+          kind: 'authorize-run-conflicts',
+          runId: latestScheduledForDate.runId,
+          decisions,
+          label: `确认写入 ${overwriteItems.length} 项`,
+          variant: 'default',
+        }
+      }
+
+      const nextRetryMs = parseTimestamp(latestScheduledForDate.nextRetryAt)
+      const nextRetryHHmm = nextRetryMs > nowMs ? formatLocalTimeHHmm(latestScheduledForDate.nextRetryAt) : null
+      const description = nextRetryHHmm
+        ? `缺的数据补上后会自动重试，下次 ${nextRetryHHmm}`
+        : '请处理下方未完成项后手动重试或确认写入。'
+
+      return {
+        state: 'mixed',
+        tone: 'warning',
+        title: `已写入 ${writtenItems.length} 项，${actionRequired.length} 项需要你处理`,
+        description,
+        primaryAction,
+        hideDetails: false,
+        showLastRun: Boolean(latestRun),
+        latestRun,
+        dbConnectionAlert: null,
+        actionRequired,
+        autoSkipped,
+        normalItems: writtenItems,
+        readyItems: writtenItems.filter(item => !item.alreadySame),
+        alreadySameItems: writtenItems.filter(item => item.alreadySame),
+        writableCount: overwriteItems.length,
+        writtenSummaryLabel: `已写入 ${writtenItems.length} 项`,
+      }
+    }
+  }
+
+  if (matchingRuns.length === 0 && isMissedScheduledRunForDate(input.businessDate, input.rules, nowMs)) {
+    return {
+      state: 'norun',
+      tone: 'warning',
+      title: '今天的自动填报没有运行',
+      description: `${input.rules!.time} 没有运行记录，可能是软件没有打开。`,
+      primaryAction: { kind: 'prepare', label: '立即获取数据', variant: 'default' },
+      hideDetails: false,
+      showLastRun: Boolean(latestRun),
+      latestRun,
       dbConnectionAlert: null,
       ...EMPTY_LISTS,
     }

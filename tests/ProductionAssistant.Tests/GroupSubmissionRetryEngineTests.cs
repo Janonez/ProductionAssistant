@@ -1,0 +1,284 @@
+using System.Globalization;
+using System.Text.Json;
+using ProductionAssistant.Models;
+using ProductionAssistant.Services;
+using Xunit;
+
+namespace ProductionAssistant.Tests;
+
+public sealed class GroupSubmissionRetryEngineTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "group-submission-retry-test-" + Guid.NewGuid().ToString("N"));
+    private static readonly GroupSubmissionDocument Document = new("doc-1", 1);
+    private const string DocumentUrl = "https://docs.qq.com/sheet/test";
+
+    private sealed class FakeTimeProvider(DateTimeOffset initialUtc) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = initialUtc;
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
+        public void SetUtcNow(DateTimeOffset utcNow) => _utcNow = utcNow;
+    }
+
+    private string RunsPath => Path.Combine(_directory, GroupSubmissionRunsStore.FileName);
+
+    [Fact]
+    public async Task Writes_ready_items_immediately_retries_missing_and_stops_when_only_conflict_remains()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+        // 2026-12-16 08:40 +08:00 (Wednesday)
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 40, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        var runsStore = new GroupSubmissionRunsStore(RunsPath);
+        var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
+        var configView = CreateConfigView(rules);
+
+        var attemptCall = 0;
+        var engine = new GroupSubmissionRetryEngine(
+            contextLoader: _ => Task.FromResult((configView, (GroupSubmissionDocument?)Document, (string?)DocumentUrl, (string?)"集团月报")),
+            prepareRunAsync: (req, cfg, doc, url, ct) =>
+            {
+                attemptCall++;
+                if (attemptCall == 1)
+                {
+                    Assert.Null(req.BusinessIds);
+                    return Task.FromResult(MakePlan(
+                        "plan-1",
+                        "2026-12-15",
+                        [
+                            ReadyItem("b1", "下料"),
+                            MissingItem("b2", "型材"),
+                            MissingItem("b3", "板材"),
+                            ConflictItem("b4", "焊接"),
+                        ]));
+                }
+
+                // Second attempt should only retry b2 and b3 (not b1 or b4).
+                Assert.NotNull(req.BusinessIds);
+                Assert.Equal(["b2", "b3"], req.BusinessIds!);
+                return Task.FromResult(MakePlan(
+                    "plan-2",
+                    "2026-12-15",
+                    [
+                        ReadyItem("b2", "型材"),
+                        ReadyItem("b3", "板材"),
+                    ]));
+            },
+            executeRunAsync: (req, ct) =>
+            {
+                var nowIso = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+                if (req.PlanToken == "plan-1")
+                {
+                    return Task.FromResult(MakeRunRecord("run-a1", "2026-12-15", "partial", nowIso, [
+                        RunItem("b1", "下料", "completed"),
+                        RunItem("b2", "型材", "missing_data", "MissingData", "无数据"),
+                        RunItem("b3", "板材", "missing_data", "MissingData", "无数据"),
+                        RunItem("b4", "焊接", "conflict_pending", "ValueConflict", "已有不同值"),
+                    ]));
+                }
+
+                return Task.FromResult(MakeRunRecord("run-a2", "2026-12-15", "completed", nowIso, [
+                    RunItem("b2", "型材", "completed"),
+                    RunItem("b3", "板材", "completed"),
+                ]));
+            },
+            runsStore: runsStore,
+            timeProvider: clock,
+            timeZone: tz);
+
+        // 08:40 first scheduled tick
+        await engine.TickAsync();
+        var afterFirst = runsStore.List("doc-1", 10);
+        Assert.Single(afterFirst);
+        Assert.Equal("partial", afterFirst[0].Status);
+        Assert.NotNull(afterFirst[0].NextRetryAt);
+        Assert.Single(afterFirst[0].Attempts!);
+
+        // Advance 30 minutes to 09:10 -> second attempt writes b2, b3, leaving only b4 (conflict_pending)
+        clock.Advance(TimeSpan.FromMinutes(30));
+        await engine.TickAsync();
+
+        var afterSecond = runsStore.List("doc-1", 10);
+        Assert.Single(afterSecond);
+        Assert.Equal(afterFirst[0].RunId, afterSecond[0].RunId);
+        Assert.Equal(2, afterSecond[0].Attempts!.Length);
+        Assert.Equal(3, afterSecond[0].Summary.Completed);
+        Assert.Equal(1, afterSecond[0].Summary.ConflictPending);
+        Assert.Null(afterSecond[0].NextRetryAt); // Stops retrying when only conflict remains
+        Assert.NotEqual(afterFirst[0].FinishedAt, afterSecond[0].UpdatedAt);
+    }
+
+    [Theory]
+    [InlineData("blocked", "DataSourceNeedsRebind")]
+    [InlineData("blocked", "LoginRequired")]
+    [InlineData("blocked", "SheetNotFound")]
+    [InlineData("blocked", "AccessDenied")]
+    [InlineData("blocked", "CellProtected")]
+    [InlineData("blocked", "TargetCellHasFormula")]
+    [InlineData("conflict_pending", "ValueConflict")]
+    [InlineData("uncertain", "WriteStateUncertain")]
+    public void Non_retryable_errors_never_schedule_retry(string itemStatus, string errorCode)
+    {
+        var item = RunItem("b1", "下料", itemStatus, errorCode, "不可重试");
+        Assert.False(GroupSubmissionRetryEngine.IsItemRetryable(item));
+    }
+
+    [Fact]
+    public async Task Stops_retrying_after_cutoff_time()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 13, 45, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        var runsStore = new GroupSubmissionRunsStore(RunsPath);
+        var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
+        var configView = CreateConfigView(rules);
+
+        var engine = new GroupSubmissionRetryEngine(
+            contextLoader: _ => Task.FromResult((configView, (GroupSubmissionDocument?)Document, (string?)DocumentUrl, (string?)"集团月报")),
+            prepareRunAsync: (req, cfg, doc, url, ct) => Task.FromResult(MakePlan(null, "2026-12-15", [MissingItem("b1", "下料")])),
+            executeRunAsync: (req, ct) => throw new InvalidOperationException("Should not execute"),
+            runsStore: runsStore,
+            timeProvider: clock,
+            timeZone: tz);
+
+        // At 13:45, next retry (14:15) > 14:00 cutoff -> NextRetryAt must be null
+        await engine.TickAsync();
+        var runs = runsStore.List("doc-1", 10);
+        Assert.Single(runs);
+        Assert.Null(runs[0].NextRetryAt);
+    }
+
+    [Fact]
+    public async Task Merges_same_day_scheduled_runs_and_sorts_by_updated_at_above_newer_manual_run()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 40, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        var runsStore = new GroupSubmissionRunsStore(RunsPath);
+        var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 140, "14:00", "yesterday", "ask", 30);
+        var configView = CreateConfigView(rules);
+
+        var call = 0;
+        var engine = new GroupSubmissionRetryEngine(
+            contextLoader: _ => Task.FromResult((configView, (GroupSubmissionDocument?)Document, (string?)DocumentUrl, (string?)"集团月报")),
+            prepareRunAsync: (req, cfg, doc, url, ct) =>
+            {
+                call++;
+                return Task.FromResult(call == 1
+                    ? MakePlan(null, "2026-12-15", [MissingItem("b1", "下料")])
+                    : MakePlan("plan-2", "2026-12-15", [ReadyItem("b1", "下料")]));
+            },
+            executeRunAsync: (req, ct) =>
+            {
+                var iso = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+                return Task.FromResult(MakeRunRecord("run-sched-exec", "2026-12-15", "completed", iso, [RunItem("b1", "下料", "completed")]));
+            },
+            runsStore: runsStore,
+            timeProvider: clock,
+            timeZone: tz);
+
+        await engine.TickAsync(); // 08:40 scheduled attempt 1 (next retry 11:00)
+
+        // 09:30 manual run
+        var manualIso = new DateTimeOffset(2026, 12, 16, 9, 30, 0, TimeSpan.FromHours(8)).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        runsStore.Append(MakeRunRecord("run-manual-0930", "2026-12-15", "completed", manualIso, [RunItem("b1", "下料", "completed")], trigger: "manual"));
+
+        // 11:00 scheduled retry attempt 2
+        clock.SetUtcNow(new DateTimeOffset(2026, 12, 16, 11, 0, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        await engine.TickAsync();
+
+        var ordered = runsStore.List("doc-1", 10);
+        Assert.Equal(2, ordered.Length);
+        Assert.Equal("scheduled", ordered[0].Trigger); // 08:40 started, 11:00 updated -> ranks before 09:30 manual
+        Assert.Equal("manual", ordered[1].Trigger);
+        Assert.Equal(2, ordered[0].Attempts!.Length);
+
+        var rawJson = GroupSubmissionRunsStore.Read(RunsPath, "doc-1", 10);
+        Assert.Equal("scheduled", rawJson[0].GetProperty("trigger").GetString());
+    }
+
+    [Fact]
+    public async Task Exclusive_gate_busy_schedules_retry_without_crashing()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 40, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        var runsStore = new GroupSubmissionRunsStore(RunsPath);
+        var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
+        var configView = CreateConfigView(rules);
+
+        var engine = new GroupSubmissionRetryEngine(
+            contextLoader: _ => Task.FromResult((configView, (GroupSubmissionDocument?)Document, (string?)DocumentUrl, (string?)"集团月报")),
+            prepareRunAsync: (_, _, _, _, _) => throw new InvalidOperationException("Should not run when busy"),
+            executeRunAsync: (_, _) => throw new InvalidOperationException("Should not run when busy"),
+            runsStore: runsStore,
+            exclusiveExecuteGate: (_, _) => throw new InvalidOperationException("该操作正在进行中，请等待完成。"),
+            timeProvider: clock,
+            timeZone: tz);
+
+        await engine.TickAsync();
+        var runs = runsStore.List("doc-1", 10);
+        Assert.Single(runs);
+        Assert.Equal("OperationBusy", runs[0].BlockingError?.Code);
+        Assert.NotNull(runs[0].NextRetryAt);
+    }
+
+    [Fact]
+    public void Missed_run_watcher_triggers_once_per_day_when_past_delay_and_no_runs()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 9, 15, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        var runsStore = new GroupSubmissionRunsStore(RunsPath);
+        var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
+        var configView = CreateConfigView(rules);
+
+        var events = new List<GroupSubmissionMissedRunDetected>();
+        var engine = new GroupSubmissionRetryEngine(
+            contextLoader: _ => Task.FromResult((configView, (GroupSubmissionDocument?)Document, (string?)DocumentUrl, (string?)"集团月报")),
+            prepareRunAsync: (_, _, _, _, _) => throw new NotImplementedException(),
+            executeRunAsync: (_, _) => throw new NotImplementedException(),
+            runsStore: runsStore,
+            timeProvider: clock,
+            timeZone: tz);
+        engine.MissedRunDetected += events.Add;
+
+        // 09:05 < 08:40 + 30min (09:10) -> does not trigger
+        engine.EvaluateMissedRun(configView, Document, new DateTimeOffset(2026, 12, 16, 9, 5, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        Assert.Empty(events);
+
+        // 09:15 >= 09:10 -> triggers once
+        engine.EvaluateMissedRun(configView, Document);
+        Assert.Single(events);
+        Assert.Equal("2026-12-15", events[0].TargetDate);
+
+        // Repeated check same day -> idempotent
+        engine.EvaluateMissedRun(configView, Document);
+        Assert.Single(events);
+    }
+
+    private static GroupSubmissionConfigurationView CreateConfigView(GroupSubmissionRules rules) =>
+        new(1, [], rules, true, null, [], new GroupSubmissionReadiness(1, 1, 0, 0, 0, []));
+
+    private static GroupSubmissionPlanItem ReadyItem(string id, string name) =>
+        new(id, name, "ready_to_write", new("ok", 10, "10", 1, "吨"), new("s1", "2026年12月", 5, 10, "K6"), new("", "", true, false), new("writable"), "fp-" + id, "write", null);
+
+    private static GroupSubmissionPlanItem MissingItem(string id, string name) =>
+        new(id, name, "missing_data", new("missing", null, null, 0), new("s1", "2026年12月", 5, 10, "K6"), new("", "", true, false), new("writable"), "fp-" + id, "wait_missing", new("MissingData", "无数据"));
+
+    private static GroupSubmissionPlanItem ConflictItem(string id, string name) =>
+        new(id, name, "conflict", new("ok", 20, "20", 1, "吨"), new("s1", "2026年12月", 5, 10, "K6"), new("15", "15", false, false), new("writable"), "fp-" + id, "ask_overwrite", new("ValueConflict", "已有不同值"));
+
+    private static GroupSubmissionPrepareRunResult MakePlan(string? planToken, string targetDate, GroupSubmissionPlanItem[] items) =>
+        new(planToken is null ? "blocked" : "ready", planToken, "2099-01-01T00:00:00Z", 1, targetDate, "yesterday", "ask", "scheduled",
+            new GroupSubmissionPlanDocument(Document.Id, Document.Revision, DocumentUrl, "集团月报"),
+            null, new GroupSubmissionPlanSummary(items.Length, 0, 0, 0, 0, 0, 0), items);
+
+    private static GroupSubmissionRunItem RunItem(string id, string name, string status, string? errorCode = null, string? errorMsg = null) =>
+        new(id, name, status, null, null, "10", 10, new("s1", "2026年12月", 5, 10, "K6"), new("", "", true, false), null, "fp-" + id, null, errorCode, errorMsg);
+
+    private static GroupSubmissionRunRecord MakeRunRecord(string runId, string targetDate, string status, string iso, GroupSubmissionRunItem[] items, string trigger = "scheduled") =>
+        new(runId, "plan-1", 1, Document.Id, Document.Revision, DocumentUrl, "集团月报", targetDate, "yesterday", "ask", trigger, status, iso, iso, null,
+            GroupSubmissionExecutionService.Summarize(items), new(false), items, iso);
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_directory))
+            Directory.Delete(_directory, true);
+    }
+}

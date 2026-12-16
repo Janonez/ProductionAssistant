@@ -543,4 +543,150 @@ describe('SubmissionWorkbench', () => {
     expect(container.querySelector('[data-workbench-state="uptodate"]')).not.toBeNull()
     expect(container.querySelector('section[aria-label="提醒"]')).not.toBeNull()
   })
+
+  it('activates mixed state after scheduled partial run and switches primary button on conflict overwrite', async () => {
+    const onAuthorizeRunConflicts = vi.fn()
+    const scheduledPartialRun: GroupSubmissionRunRecord = {
+      ...baseRun,
+      runId: 'run-sched-mixed',
+      trigger: 'scheduled',
+      status: 'partial',
+      targetDate: '2026-12-14',
+      startedAt: '2026-12-15T08:40:00+08:00',
+      finishedAt: '2026-12-15T08:40:20+08:00',
+      updatedAt: '2026-12-15T08:40:20+08:00',
+      nextRetryAt: '2026-12-15T09:10:00+08:00',
+      summary: {
+        total: 3,
+        attempted: 1,
+        completed: 1,
+        alreadySame: 0,
+        conflictPending: 1,
+        conflictSkipped: 0,
+        missingData: 1,
+        blocked: 0,
+        failed: 0,
+        uncertain: 0,
+      },
+      items: [
+        {
+          businessId: 'b1',
+          businessName: '下料量',
+          status: 'completed',
+          valueText: '12.5',
+          numericValue: 12.5,
+          target: { sheetName: '12月', address: 'F9' },
+        },
+        {
+          businessId: 'b2',
+          businessName: '型材入库',
+          status: 'missing_data',
+          errorCode: 'MissingData',
+          errorMessage: '昨日数据暂未录完',
+        },
+        {
+          businessId: 'b3',
+          businessName: '焊接量',
+          status: 'conflict_pending',
+          valueText: '18.2',
+          numericValue: 18.2,
+          existingBefore: { rawValue: '15', displayText: '15', isEmpty: false, hasFormula: false },
+          errorCode: 'ValueConflict',
+          errorMessage: '目标格已有不同内容',
+        },
+      ],
+    }
+
+    const nowMs = Date.parse('2026-12-15T08:45:00+08:00')
+    await renderWorkbench({
+      runs: [scheduledPartialRun],
+      businessDate: '2026-12-14',
+      nowMs,
+      onAuthorizeRunConflicts,
+    })
+
+    expect(container.querySelector('[data-workbench-state="mixed"]')).not.toBeNull()
+    expect(container.textContent).toContain('已写入 1 项，2 项需要你处理')
+    expect(container.textContent).toContain('缺的数据补上后会自动重试，下次 09:10')
+    expect(container.textContent).toContain('已写入 1 项')
+    expect(findButton('立即重试')).toBeDefined()
+
+    await renderWorkbench({
+      runs: [scheduledPartialRun],
+      businessDate: '2026-12-14',
+      nowMs,
+      conflictDecisions: { b3: 'overwrite' },
+      onAuthorizeRunConflicts,
+    })
+
+    const overwriteBtn = findButton('写入焊接量（覆盖）')
+    expect(overwriteBtn).toBeDefined()
+    await act(async () => {
+      overwriteBtn!.click()
+    })
+    expect(onAuthorizeRunConflicts).toHaveBeenCalledWith('run-sched-mixed', { b3: 'overwrite' })
+  })
+
+  it('activates norun state when automatic schedule missed for current displayed date', async () => {
+    const yesterdayRun: GroupSubmissionRunRecord = {
+      ...baseRun,
+      runId: 'run-prev',
+      targetDate: '2026-12-13',
+      startedAt: '2026-12-14T08:40:00+08:00',
+      finishedAt: '2026-12-14T08:40:10+08:00',
+      updatedAt: '2026-12-14T08:40:10+08:00',
+    }
+    const nowMs = new Date(2026, 11, 15, 9, 15, 0, 0).getTime() // 2026-12-15 (Tuesday) 09:15 local
+
+    await renderWorkbench({
+      runs: [yesterdayRun],
+      businessDate: '2026-12-14',
+      nowMs,
+      rules: {
+        automatic: true,
+        businessDateMode: 'yesterday',
+        time: '08:40',
+        weekdays: [1, 2, 3, 4, 5],
+        missingData: 'wait',
+        retryMinutes: 30,
+        retryUntil: '14:00',
+        conflictPolicy: 'ask',
+        missedRunAlertDelayMinutes: 30,
+      },
+    })
+
+    expect(container.querySelector('[data-workbench-state="norun"]')).not.toBeNull()
+    expect(container.textContent).toContain('今天的自动填报没有运行')
+    expect(container.textContent).toContain('08:40 没有运行记录，可能是软件没有打开。')
+    expect(findButton('立即获取数据')).toBeDefined()
+  })
+
+  it('picks latest run by updatedAt over newer startedAt manual run', async () => {
+    const scheduledUpdatedLater: GroupSubmissionRunRecord = {
+      ...baseRun,
+      runId: 'run-sched-0840',
+      trigger: 'scheduled',
+      targetDate: '2026-12-13',
+      startedAt: '2026-12-15T08:40:00+08:00',
+      finishedAt: '2026-12-15T11:00:00+08:00',
+      updatedAt: '2026-12-15T11:00:00+08:00',
+    }
+    const manualLaterStart: GroupSubmissionRunRecord = {
+      ...baseRun,
+      runId: 'run-manual-0930',
+      trigger: 'manual',
+      targetDate: '2026-12-13',
+      startedAt: '2026-12-15T09:30:00+08:00',
+      finishedAt: '2026-12-15T09:30:10+08:00',
+      updatedAt: '2026-12-15T09:30:10+08:00',
+    }
+
+    await renderWorkbench({
+      runs: [manualLaterStart, scheduledUpdatedLater],
+      businessDate: '2026-12-14',
+    })
+
+    const lastRunSection = container.querySelector('section[aria-label="最近一次运行"]')!
+    expect(lastRunSection.textContent).toContain('自动填报')
+  })
 })

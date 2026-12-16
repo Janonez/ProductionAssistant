@@ -167,6 +167,16 @@ export type GroupSubmissionRunItem = {
   errorMessage?: string | null
 }
 
+export type GroupSubmissionRunAttempt = {
+  attemptIndex: number
+  startedAt: string
+  finishedAt: string
+  triggerReason: string
+  writtenItems: string[]
+  pendingItems: string[]
+  blockingError?: GroupSubmissionBlockingError | null
+}
+
 export type GroupSubmissionRunRecord = {
   runId: string
   planToken: string
@@ -183,6 +193,8 @@ export type GroupSubmissionRunRecord = {
   startedAt: string
   finishedAt: string
   updatedAt?: string | null
+  nextRetryAt?: string | null
+  attempts?: GroupSubmissionRunAttempt[] | null
   blockingError?: GroupSubmissionBlockingError | null
   summary: GroupSubmissionRunSummary
   diagnostics: GroupSubmissionRunDiagnostics

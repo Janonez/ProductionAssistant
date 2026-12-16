@@ -116,6 +116,7 @@ export type ExecutionRules = {
   retryMinutes: number
   retryUntil: string
   conflictPolicy: 'ask' | 'skip'
+  missedRunAlertDelayMinutes?: number
 }
 export type SubmissionReadinessScope = 'connection' | 'catalog' | 'business' | 'position'
 export type SubmissionReadinessIssueCode =

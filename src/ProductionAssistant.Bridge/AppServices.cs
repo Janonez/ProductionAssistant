@@ -100,6 +100,29 @@ internal static class AppServices
             resolvedDocResolver,
             utcNowProvider);
     }
+    internal static async Task<int> RunGroupSubmissionScheduledTaskAsync(string documentId, CancellationToken cancellationToken = default)
+    {
+        var jobs = TencentSheetTaskHandler.Load().OfType<System.Text.Json.Nodes.JsonObject>().ToArray();
+        var job = jobs.FirstOrDefault(item => string.Equals((string?)item["id"], documentId, StringComparison.Ordinal));
+        if (job is null)
+            return (int)Models.DailyReportExitCode.JobNotFound;
+
+        var docUrl = (string?)job["config"]?["documentUrl"];
+        var document = new GroupSubmissionDocument(documentId, (int?)job["configRevision"] ?? 0);
+        var dispatcher = new OperationDispatcher(new HeadlessDiagnosticHost());
+        var engine = dispatcher.CreateGroupSubmissionRetryEngine();
+        var run = await engine.RunScheduledAttemptAsync(cancellationToken: cancellationToken);
+        return run.Status is "completed" or "succeeded" or "partial" ? 0 : 1;
+    }
+
+    private sealed class HeadlessDiagnosticHost : IBridgeHost
+    {
+        public void Post(string json) { }
+        public nint GetWindowHandle() => 0;
+        public void Mark(string stage) => Console.Error.WriteLine($"[{DateTimeOffset.Now:O}] {stage}");
+        public string? AppVersion => null;
+    }
+
     internal static SettingsTencentSessionService SettingsTencentSessions { get; } = new(TencentSheetTasks.Service);
     internal static TencentDocumentAuthService TencentDocumentAuth { get; } = new(SettingsTencentSessions);
     internal static TencentSessionService TencentSessions { get; } = new(TencentSheetTasks.Service, SettingsTencentSessions);

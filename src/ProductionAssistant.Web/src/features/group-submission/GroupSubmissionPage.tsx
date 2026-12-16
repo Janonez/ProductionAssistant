@@ -292,7 +292,11 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
   }, [selectedId, displayDate, refreshWeldMonthReminder])
 
   const handleConflictDecisionChange = useCallback(async (businessId: string, decision: 'skip' | 'overwrite') => {
-    if (!plan?.planToken || prepareInFlight.current || executeInFlight.current) return
+    if (prepareInFlight.current || executeInFlight.current) return
+    if (!plan?.planToken) {
+      setConflictDecisions(current => ({ ...current, [businessId]: decision }))
+      return
+    }
     const previous = conflictDecisions[businessId] ?? 'skip'
     setConflictDecisions(current => ({ ...current, [businessId]: decision }))
     setAuthorizingConflictId(businessId)
@@ -397,6 +401,44 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
     }
   }, [plan, conflictDecisions, refreshRuns])
 
+  const handleAuthorizeRunConflicts = useCallback(async (runId: string, decisions: Record<string, 'overwrite' | 'skip'>) => {
+    if (!runId || prepareInFlight.current || executeInFlight.current) return
+    executeInFlight.current = true
+    setWriting(true)
+    setBusyError(null)
+    setWriteFailureMessage(null)
+    try {
+      const result = await invoke<GroupSubmissionAuthorizeConflictResult>(
+        'groupSubmission.authorizeConflict',
+        { runId, decisions },
+        120000,
+      )
+      await refreshRuns()
+      setConflictDecisions({})
+      if (result.run) {
+        if (result.run.status === 'completed' || result.run.status === 'succeeded') {
+          setActiveRun(null)
+        } else {
+          setActiveRun(result.run)
+        }
+      }
+    } catch (failure) {
+      const code = getErrorCode(failure)
+      if (code && BUSY_ERROR_CODES.has(code)) {
+        setBusyError({
+          code,
+          message: failure instanceof Error ? failure.message : undefined,
+          retryAction: 'prepare',
+        })
+        return
+      }
+      setWriteFailureMessage(failure instanceof Error ? failure.message : '授权写入失败，请重试。')
+    } finally {
+      executeInFlight.current = false
+      setWriting(false)
+    }
+  }, [refreshRuns])
+
   useEffect(() => {
     if (!busyError) return
     const timer = window.setTimeout(() => {
@@ -494,6 +536,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
               isManualDate={isManualDate}
               configurationRevision={configuration?.revision}
               readiness={configuration?.readiness}
+              rules={configuration?.rules}
               plan={plan}
               activeRun={activeRun}
               runs={recentRuns}
@@ -511,6 +554,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
               weldMonthReminder={weldMonthReminder}
               onPrepareRun={() => { void handlePrepareRun() }}
               onExecuteRun={() => { void handleExecuteRun() }}
+              onAuthorizeRunConflicts={(runId, decisions) => { void handleAuthorizeRunConflicts(runId, decisions) }}
               onRetryUnwritten={businessIds => { void handlePrepareRun(businessIds) }}
               onDateChange={handleDateChange}
               onResetDate={handleResetDate}

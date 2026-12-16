@@ -35,6 +35,8 @@ public static class TencentSheetTaskScheduler
         }
     }
 
+    public const string GroupSubmissionTaskType = "group_submission";
+
     public static DateTimeOffset? NextGroupSubmissionRun(GroupSubmissionRules rules, bool hasBusiness, DateTimeOffset now, TimeZoneInfo timeZone) =>
         rules.Automatic && hasBusiness ? WeeklySchedule.Create(rules.Weekdays, [rules.Time]).Next(now, timeZone) : null;
 
@@ -43,6 +45,56 @@ public static class TencentSheetTaskScheduler
     {
         if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidOperationException("任务标识无效。");
         return "ProductionAssistant-" + RuntimeEnvironment.Current.Name + "-TencentSheet-" + id;
+    }
+
+    public static string GroupSubmissionTaskName(string documentId)
+    {
+        if (!Guid.TryParseExact(documentId, "N", out _)) throw new InvalidOperationException("文档标识无效。");
+        return "ProductionAssistant-" + RuntimeEnvironment.Current.Name + "-GroupSubmission-" + documentId;
+    }
+
+    public static string CreateGroupSubmissionXml(string documentId, string executable, string userId, GroupSubmissionRules rules)
+    {
+        _ = GroupSubmissionTaskName(documentId);
+        ArgumentNullException.ThrowIfNull(rules);
+        var schedule = WeeklySchedule.Create(rules.Weekdays, [rules.Time]);
+        XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+        XElement E(string name, params object[] content) => new(ns + name, content);
+        return new XDocument(E("Task", new XAttribute("version", "1.2"),
+            E("Triggers", schedule.Times.Select(time => E("CalendarTrigger",
+                E("StartBoundary", $"2026-01-01T{time.ToString("HH:mm", CultureInfo.InvariantCulture)}:00+08:00"), E("Enabled", "true"),
+                E("ScheduleByWeek", E("WeeksInterval", "1"), E("DaysOfWeek", schedule.Days.Select(day => E(day.ToString())).ToArray())))).ToArray()),
+            E("Principals", E("Principal", new XAttribute("id", "Author"), E("UserId", userId), E("LogonType", "InteractiveToken"), E("RunLevel", "LeastPrivilege"))),
+            E("Settings", E("MultipleInstancesPolicy", "IgnoreNew"), E("DisallowStartIfOnBatteries", "false"), E("StopIfGoingOnBatteries", "false"),
+                E("StartWhenAvailable", "false"), E("Enabled", "true"), E("ExecutionTimeLimit", "PT15M")),
+            E("Actions", new XAttribute("Context", "Author"), E("Exec", E("Command", executable),
+                E("Arguments", $"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {GroupSubmissionTaskType} --task-id {documentId}"),
+                E("WorkingDirectory", Path.GetDirectoryName(executable)!))))).ToString();
+    }
+
+    public static async Task SyncGroupSubmissionScheduleAsync(string? documentId, GroupSubmissionRules rules)
+    {
+        if (!IsAvailable || string.IsNullOrWhiteSpace(documentId) || !Guid.TryParseExact(documentId, "N", out _))
+            return;
+
+        if (!rules.Automatic)
+        {
+            try { await RunAsync(["/Delete", "/TN", GroupSubmissionTaskName(documentId), "/F"]); }
+            catch (InvalidOperationException) { }
+            return;
+        }
+
+        var executable = ScheduledTaskExecutable.Resolve();
+        if (string.IsNullOrEmpty(executable) || !File.Exists(executable))
+            throw new InvalidOperationException("程序路径无效。");
+
+        var path = Path.Combine(Path.GetTempPath(), "group-submission-schedule-" + Guid.NewGuid().ToString("N") + ".xml");
+        try
+        {
+            await File.WriteAllTextAsync(path, CreateGroupSubmissionXml(documentId, executable, WindowsIdentity.GetCurrent().User!.Value, rules), Encoding.Unicode);
+            await RunAsync(["/Create", "/TN", GroupSubmissionTaskName(documentId), "/XML", path, "/F"]);
+        }
+        finally { File.Delete(path); }
     }
 
     public static string CreateXml(string id, string executable, string userId, JsonObject config)

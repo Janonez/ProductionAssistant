@@ -16,13 +16,14 @@ import { Button } from '../../components/ui/button'
 import { BusinessDatePicker } from './BusinessDatePicker'
 import {
   deriveWorkbenchModel,
+  type GroupSubmissionWorkbenchState,
   type StatusPrimaryAction,
   type StatusTone,
 } from './state'
 import type { NavigateInDocumentOptions } from '../../routes/navigation'
 import { ROUTES } from '../../routes/routeTable'
 import type { WorkbenchIssueItem } from './issue-copy'
-import type { SubmissionReadiness } from './business-configuration.types'
+import type { ExecutionRules, SubmissionReadiness } from './business-configuration.types'
 import type { WeldMonthReminderData } from './weld-month-reminder'
 import type {
   GroupSubmissionPrepareRunResult,
@@ -62,7 +63,7 @@ function formatDateTime(value?: string | null): string {
   return DATE_TIME_FORMAT.format(new Date(parsed))
 }
 
-function StatusGlyph({ tone, spinning }: { tone: StatusTone; spinning?: boolean }) {
+function StatusGlyph({ tone, spinning, state }: { tone: StatusTone; spinning?: boolean; state?: GroupSubmissionWorkbenchState }) {
   const toneClass =
     tone === 'success'
       ? 'bg-success/15 text-ok-text'
@@ -81,6 +82,8 @@ function StatusGlyph({ tone, spinning }: { tone: StatusTone; spinning?: boolean 
     >
       {spinning ? (
         <Loader2 className="size-5 animate-spin motion-reduce:animate-none" />
+      ) : state === 'norun' ? (
+        <Clock className="size-5" />
       ) : tone === 'success' ? (
         <Check className="size-5" />
       ) : tone === 'warning' ? (
@@ -113,6 +116,7 @@ export type SubmissionWorkbenchProps = {
   isManualDate?: boolean
   configurationRevision?: number
   readiness?: SubmissionReadiness
+  rules?: ExecutionRules
   plan?: GroupSubmissionPrepareRunResult | null
   activeRun?: GroupSubmissionRunRecord | null
   runs?: readonly GroupSubmissionRunRecord[]
@@ -128,8 +132,10 @@ export type SubmissionWorkbenchProps = {
   tencentConnectionStatus?: string
   teableConnectionStatus?: string
   weldMonthReminder?: WeldMonthReminderData | null
+  nowMs?: number
   onPrepareRun?: () => void
   onExecuteRun?: () => void
+  onAuthorizeRunConflicts?: (runId: string, decisions: Record<string, 'overwrite' | 'skip'>) => void
   onRetryUnwritten?: (businessIds: string[]) => void
   onDateChange?: (nextDate: string) => void
   onResetDate?: () => void
@@ -150,6 +156,7 @@ export function SubmissionWorkbench({
   isManualDate = false,
   configurationRevision,
   readiness,
+  rules,
   plan = null,
   activeRun = null,
   runs = [],
@@ -165,8 +172,10 @@ export function SubmissionWorkbench({
   tencentConnectionStatus,
   teableConnectionStatus,
   weldMonthReminder = null,
+  nowMs,
   onPrepareRun,
   onExecuteRun,
+  onAuthorizeRunConflicts,
   onRetryUnwritten,
   onDateChange,
   onResetDate,
@@ -193,8 +202,10 @@ export function SubmissionWorkbench({
     businessDate,
     configurationRevision,
     readiness,
+    rules,
     tencentConnectionStatus,
     teableConnectionStatus,
+    nowMs,
   })
 
   const resolvedDocName = plan?.document?.documentName?.trim() || documentName?.trim() || (documentUrl ? '腾讯文档' : '未配置目标文档')
@@ -211,6 +222,9 @@ export function SubmissionWorkbench({
         break
       case 'execute':
         onExecuteRun?.()
+        break
+      case 'authorize-run-conflicts':
+        onAuthorizeRunConflicts?.(action.runId, action.decisions)
         break
       case 'retry-unwritten':
         onRetryUnwritten?.(action.businessIds)
@@ -354,6 +368,7 @@ export function SubmissionWorkbench({
             <StatusGlyph
               tone={model.tone}
               spinning={model.state === 'running' || model.state === 'writing' || model.state === 'busy'}
+              state={model.state}
             />
             <div className="min-w-0 flex-1 space-y-0.5">
               <h2 className="m-0 text-base font-semibold leading-snug text-foreground">
@@ -555,11 +570,13 @@ export function SubmissionWorkbench({
               aria-hidden="true"
             />
             <span className="tabular-nums">
-              {model.readyItems.length > 0 && model.alreadySameItems.length > 0
-                ? `待写入 ${model.readyItems.length} 项，另有 ${model.alreadySameItems.length} 项已一致无需写入`
-                : model.readyItems.length > 0
-                  ? `待写入 ${model.readyItems.length} 项`
-                  : `已有 ${model.alreadySameItems.length} 项一致，无需写入`}
+              {model.writtenSummaryLabel
+                ? model.writtenSummaryLabel
+                : model.readyItems.length > 0 && model.alreadySameItems.length > 0
+                  ? `待写入 ${model.readyItems.length} 项，另有 ${model.alreadySameItems.length} 项已一致无需写入`
+                  : model.readyItems.length > 0
+                    ? `待写入 ${model.readyItems.length} 项`
+                    : `已有 ${model.alreadySameItems.length} 项一致，无需写入`}
             </span>
           </button>
 
@@ -574,7 +591,7 @@ export function SubmissionWorkbench({
                         {item.title}
                       </span>
                       <Badge variant={item.alreadySame ? 'outline' : 'secondary'} className="shrink-0">
-                        {item.alreadySame ? '已一致' : '待写入'}
+                        {item.alreadySame ? '已一致' : model.state === 'mixed' ? '已写入' : '待写入'}
                       </Badge>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">

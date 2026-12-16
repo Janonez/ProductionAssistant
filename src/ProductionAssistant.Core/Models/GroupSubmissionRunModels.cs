@@ -42,6 +42,15 @@ public sealed record GroupSubmissionRunItem(
     string? ErrorCode,
     string? ErrorMessage);
 
+public sealed record GroupSubmissionRunAttempt(
+    int AttemptIndex,
+    string StartedAt,
+    string FinishedAt,
+    string TriggerReason,
+    string[] WrittenItems,
+    string[] PendingItems,
+    GroupSubmissionBlockingError? BlockingError = null);
+
 public sealed record GroupSubmissionRunRecord(
     string RunId,
     string PlanToken,
@@ -60,7 +69,10 @@ public sealed record GroupSubmissionRunRecord(
     GroupSubmissionBlockingError? BlockingError,
     GroupSubmissionRunSummary Summary,
     GroupSubmissionRunDiagnostics Diagnostics,
-    GroupSubmissionRunItem[] Items);
+    GroupSubmissionRunItem[] Items,
+    string? UpdatedAt = null,
+    string? NextRetryAt = null,
+    GroupSubmissionRunAttempt[]? Attempts = null);
 
 public sealed record GroupSubmissionAuthorizeConflictResult(
     string Mode,

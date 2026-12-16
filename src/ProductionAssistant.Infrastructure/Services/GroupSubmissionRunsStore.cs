@@ -66,6 +66,102 @@ public sealed class GroupSubmissionRunsStore
         });
     }
 
+    public GroupSubmissionRunRecord UpsertScheduledRun(
+        GroupSubmissionRunRecord incoming,
+        GroupSubmissionRunAttempt attempt,
+        string? nextRetryAt)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        ArgumentNullException.ThrowIfNull(attempt);
+        if (string.IsNullOrWhiteSpace(incoming.RunId))
+            throw new ArgumentException("执行记录缺少 runId。", nameof(incoming));
+
+        var docId = incoming.DocumentId?.Trim() ?? string.Empty;
+        var targetDate = incoming.TargetDate?.Trim() ?? string.Empty;
+
+        return _store.Update(existing =>
+        {
+            var matchIndex = existing.FindIndex(item =>
+                string.Equals(item.DocumentId?.Trim(), docId, StringComparison.Ordinal) &&
+                string.Equals(item.TargetDate?.Trim(), targetDate, StringComparison.Ordinal) &&
+                string.Equals(NormalizeTrigger(item.Trigger), "scheduled", StringComparison.Ordinal));
+
+            GroupSubmissionRunRecord merged;
+            if (matchIndex < 0)
+            {
+                var firstAttempt = attempt with { AttemptIndex = 1 };
+                merged = incoming with
+                {
+                    Trigger = "scheduled",
+                    UpdatedAt = incoming.FinishedAt,
+                    NextRetryAt = nextRetryAt,
+                    Attempts = [firstAttempt],
+                };
+            }
+            else
+            {
+                var current = existing[matchIndex];
+                var mergedItems = MergeItems(current.Items, incoming.Items);
+                var summary = GroupSubmissionExecutionService.Summarize(mergedItems);
+                var overallStatus = GroupSubmissionExecutionService.DeriveOverallStatus(summary, incoming.BlockingError);
+                var existingAttempts = current.Attempts ?? [];
+                var nextAttempt = attempt with { AttemptIndex = existingAttempts.Length + 1 };
+                var updatedAt = string.IsNullOrWhiteSpace(incoming.UpdatedAt) ? incoming.FinishedAt : incoming.UpdatedAt;
+
+                merged = current with
+                {
+                    PlanToken = incoming.PlanToken,
+                    ConfigurationRevision = incoming.ConfigurationRevision,
+                    DocumentRevision = incoming.DocumentRevision,
+                    DocumentUrl = incoming.DocumentUrl ?? current.DocumentUrl,
+                    DocumentName = incoming.DocumentName ?? current.DocumentName,
+                    BusinessDateMode = incoming.BusinessDateMode,
+                    ConflictPolicy = incoming.ConflictPolicy,
+                    Trigger = "scheduled",
+                    Status = overallStatus,
+                    FinishedAt = incoming.FinishedAt,
+                    BlockingError = incoming.BlockingError,
+                    Summary = summary,
+                    Diagnostics = current.Diagnostics with
+                    {
+                        ClosedPreviewWindow = current.Diagnostics.ClosedPreviewWindow || incoming.Diagnostics.ClosedPreviewWindow,
+                    },
+                    Items = mergedItems,
+                    UpdatedAt = updatedAt,
+                    NextRetryAt = nextRetryAt,
+                    Attempts = [.. existingAttempts, nextAttempt],
+                };
+            }
+
+            var next = new List<GroupSubmissionRunRecord>(Math.Min(existing.Count + 1, MaxStoredRuns))
+            {
+                merged,
+            };
+            for (var i = 0; i < existing.Count; i++)
+            {
+                if (i == matchIndex || string.Equals(existing[i].RunId, merged.RunId, StringComparison.Ordinal))
+                    continue;
+                if (next.Count >= MaxStoredRuns)
+                    break;
+                next.Add(existing[i]);
+            }
+
+            return (next, merged);
+        });
+    }
+
+    public GroupSubmissionRunRecord? ClearNextRetryAt(string runId)
+    {
+        if (string.IsNullOrWhiteSpace(runId))
+            return null;
+
+        return Update(runId, current => current.NextRetryAt is null
+            ? current
+            : current with { NextRetryAt = null });
+    }
+
+    public GroupSubmissionRunRecord[] ReadAll() => _store.Read().ToArray();
+
     public GroupSubmissionRunRecord? GetById(string? runId)
     {
         if (string.IsNullOrWhiteSpace(runId))
@@ -85,7 +181,9 @@ public sealed class GroupSubmissionRunsStore
             .Where(item => expectedDocId is null || string.Equals(item.DocumentId?.Trim(), expectedDocId, StringComparison.Ordinal))
             .Select((item, index) => (
                 Item: item,
-                HasTimestamp: TryParseTimestamp(item.StartedAt, out var ticks) || TryParseTimestamp(item.FinishedAt, out ticks),
+                HasTimestamp: TryParseTimestamp(item.UpdatedAt, out var ticks)
+                    || TryParseTimestamp(item.FinishedAt, out ticks)
+                    || TryParseTimestamp(item.StartedAt, out ticks),
                 TimestampTicks: ticks,
                 Index: index))
             .OrderByDescending(entry => entry.HasTimestamp)
@@ -184,7 +282,7 @@ public sealed class GroupSubmissionRunsStore
 
     private static bool TryReadRunTimestamp(JsonElement item, out long utcTicks)
     {
-        foreach (var propName in new[] { "startedAt", "finishedAt", "time" })
+        foreach (var propName in new[] { "updatedAt", "finishedAt", "startedAt", "time" })
         {
             if (item.TryGetProperty(propName, out var prop) &&
                 prop.ValueKind == JsonValueKind.String &&
@@ -196,5 +294,42 @@ public sealed class GroupSubmissionRunsStore
 
         utcTicks = 0;
         return false;
+    }
+
+    private static string NormalizeTrigger(string? trigger) =>
+        string.Equals(trigger?.Trim(), "scheduled", StringComparison.OrdinalIgnoreCase)
+            ? "scheduled"
+            : "manual";
+
+    private static GroupSubmissionRunItem[] MergeItems(
+        GroupSubmissionRunItem[] existingItems,
+        GroupSubmissionRunItem[] incomingItems)
+    {
+        var merged = new List<GroupSubmissionRunItem>(existingItems.Length + incomingItems.Length);
+        var indexByBusinessId = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var item in existingItems)
+        {
+            indexByBusinessId[item.BusinessId] = merged.Count;
+            merged.Add(item);
+        }
+
+        foreach (var incoming in incomingItems)
+        {
+            if (indexByBusinessId.TryGetValue(incoming.BusinessId, out var existingIndex))
+            {
+                var existing = merged[existingIndex];
+                if (string.Equals(existing.Status, "completed", StringComparison.Ordinal))
+                    continue;
+                merged[existingIndex] = incoming;
+            }
+            else
+            {
+                indexByBusinessId[incoming.BusinessId] = merged.Count;
+                merged.Add(incoming);
+            }
+        }
+
+        return merged.ToArray();
     }
 }

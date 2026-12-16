@@ -106,6 +106,7 @@ public sealed partial class OperationDispatcher
     private static readonly TimeSpan GroupSubmissionCatalogCacheTtl = TimeSpan.FromMinutes(5);
     private readonly object _groupSubmissionCatalogLock = new();
     private (string CacheKey, DateTimeOffset CachedAtUtc, GroupSubmissionCatalogContext Context)? _groupSubmissionCatalogCache;
+    private GroupSubmissionRetryEngine? _groupSubmissionRetryEngine;
 
     private sealed record GroupSubmissionDiskCatalogCache(
         string CacheKey,
@@ -148,7 +149,18 @@ public sealed partial class OperationDispatcher
             .FirstOrDefault(item => (string?)item["id"] == id);
         var document = job is null ? null : new GroupSubmissionDocument(id, (int?)job["configRevision"] ?? 0);
         var store = new GroupSubmissionConfigurationStore(Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionConfigurationStore.FileName), _host.Mark);
-        return save ? store.Save(payload, document, catalog) : store.Read(document, catalog);
+        if (!save)
+            return store.Read(document, catalog);
+
+        var result = store.Save(payload, document, catalog);
+        if (result.Configuration is { } savedConfig &&
+            payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("rules", out _) &&
+            TencentSheetTaskScheduler.IsAvailable)
+        {
+            await TencentSheetTaskScheduler.SyncGroupSubmissionScheduleAsync(document?.Id, savedConfig.Rules);
+        }
+        return result;
     }
 
     internal object GetGroupSubmissionRuns(JsonElement payload)
@@ -859,5 +871,69 @@ public sealed partial class OperationDispatcher
         }
 
         throw new InvalidOperationException("不支持的位置录制操作。");
+    }
+
+    internal GroupSubmissionRetryEngine CreateGroupSubmissionRetryEngine(
+        TimeProvider? timeProvider = null,
+        TimeZoneInfo? timeZone = null)
+    {
+        var runsStore = AppServices.CreateGroupSubmissionRunsStore(diagnostic: _host.Mark);
+        DataCatalog? lastLiveCatalog = null;
+
+        return new GroupSubmissionRetryEngine(
+            contextLoader: async ct =>
+            {
+                var jobs = TencentSheetTaskHandler.Load().OfType<JsonObject>().ToArray();
+                var job = jobs.FirstOrDefault(item => !string.IsNullOrWhiteSpace((string?)item["config"]?["documentUrl"]));
+                var docId = (string?)job?["id"];
+                var docUrl = (string?)job?["config"]?["documentUrl"];
+                var docName = (string?)job?["name"];
+                var document = job is null || string.IsNullOrWhiteSpace(docId)
+                    ? null
+                    : new GroupSubmissionDocument(docId, (int?)job["configRevision"] ?? 0);
+
+                var configPath = Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionConfigurationStore.FileName);
+                var store = new GroupSubmissionConfigurationStore(configPath, _host.Mark);
+                var quickView = store.Read(document, []);
+                if (document is null || !quickView.Rules.Automatic)
+                {
+                    lastLiveCatalog = null;
+                    return (quickView, document, docUrl, docName);
+                }
+
+                var catalog = await ResolveGroupSubmissionCatalogAsync(allowCache: false, ct, providers: null);
+                lastLiveCatalog = catalog.LiveCatalog;
+                var fullView = store.Read(document, catalog);
+                return (fullView, document, docUrl, docName);
+            },
+            prepareRunAsync: async (req, configView, doc, docUrl, ct) =>
+            {
+                var preflight = AppServices.CreateGroupSubmissionPreflightService();
+                return await preflight.PrepareRunAsync(req, configView, doc, docUrl, lastLiveCatalog, ct);
+            },
+            executeRunAsync: async (req, ct) =>
+            {
+                var execution = AppServices.CreateGroupSubmissionExecutionService(runsStore: runsStore, diagnostic: _host.Mark);
+                return await execution.ExecuteRunAsync(req, ct, persistToStore: false);
+            },
+            runsStore: runsStore,
+            exclusiveExecuteGate: async (action, ct) =>
+            {
+                using var lease = _registry.Begin(
+                    $"sched-{Guid.NewGuid():N}",
+                    "groupSubmission.executeRun",
+                    exclusive: true);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.Token);
+                return await action(linked.Token);
+            },
+            timeProvider: timeProvider,
+            timeZone: timeZone,
+            diagnostic: _host.Mark);
+    }
+
+    public Task TickGroupSubmissionSchedulerAsync(CancellationToken cancellationToken = default)
+    {
+        _groupSubmissionRetryEngine ??= CreateGroupSubmissionRetryEngine();
+        return _groupSubmissionRetryEngine.TickAsync(cancellationToken);
     }
 }
