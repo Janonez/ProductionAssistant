@@ -9,7 +9,7 @@ import { HeaderActions } from './HeaderActionsContext'
 import { ThemeProvider } from './ThemeProvider'
 
 const { invoke, notifyReady } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady: vi.fn() }))
-vi.mock('../../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
+vi.mock('../../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), startFeishuReceiveIdCapture: vi.fn(), cancelFeishuReceiveIdCapture: vi.fn(), subscribeFeishuCapture: () => () => {}, restartApplication: vi.fn() }))
 vi.mock('../../features/production-message/ProductionMessagePage', () => ({ default: () => <h1 data-business-page="production-message">生产消息入库</h1> }))
 vi.mock('../../features/daily-weld/DailyWeldPage', () => ({ DailyWeldPage: () => <h1 data-business-page="daily-weld">每日焊接</h1> }))
 vi.mock('../../features/database-viewer/DatabaseViewerPage', () => ({ DatabaseViewerPage: () => <h1 data-business-page="database-viewer">数据查询</h1> }))
@@ -33,7 +33,7 @@ describe('transplanted shadcn application shell', () => {
   }
   const settings = {
     notion: { configured: false, rootPageId: '', dataSourceCount: 0, lastSyncedAt: '', sources: [] },
-    notification: { enabled: false, channelName: '', webhookConfigured: false, secretConfigured: false, connected: null, status: '', checkedAt: '', rules: [] },
+    notification: { enabled: false, appId: '', hasAppSecret: false, receiveId: '', receiveIdType: 'chat_id', channelName: '', connected: null, status: '', checkedAt: '', rules: [] },
     version: '',
   }
   beforeEach(async () => {

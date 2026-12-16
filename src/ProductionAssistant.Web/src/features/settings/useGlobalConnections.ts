@@ -50,9 +50,11 @@ export type SettingsStateSnapshot = {
   }
   notification: {
     enabled: boolean
+    appId: string
+    hasAppSecret: boolean
+    receiveId: string
+    receiveIdType: 'chat_id' | 'open_id'
     channelName: string
-    webhookConfigured: boolean
-    secretConfigured: boolean
     connected: boolean | null
     status: string
     checkedAt: string

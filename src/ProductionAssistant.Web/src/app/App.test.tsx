@@ -8,7 +8,7 @@ import * as operationAvailability from './operationAvailability'
 
 const { invoke, notifyReady } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-vi.mock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
+vi.mock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), startFeishuReceiveIdCapture: vi.fn(), cancelFeishuReceiveIdCapture: vi.fn(), subscribeFeishuCapture: () => () => {}, restartApplication: vi.fn() }))
 vi.mock('motion/react', () => ({
   AnimatePresence: ({ children }: { children: unknown }) => children,
   motion: {
@@ -31,7 +31,7 @@ const draft: Draft = {
 const readyFields = [{ key: 'weight', name: '重量', propertyType: 'number', parsedValue: '2吨', databaseValue: '', status: 'new', message: '' }]
 const settingsState = {
   notion: { configured: true, rootPageId: 'root', dataSourceCount: 2, lastSyncedAt: '2026-08-28 14:10', sources: [] },
-  notification: { enabled: true, channelName: '生产管理群', webhookConfigured: true, secretConfigured: true, connected: true, status: '连接正常', checkedAt: '2026-08-28 14:00', rules: [] },
+  notification: { enabled: true, appId: 'cli_test', hasAppSecret: true, receiveId: 'oc_test', receiveIdType: 'chat_id', channelName: '生产管理群', connected: true, status: '连接正常', checkedAt: '2026-08-28 14:00', rules: [] },
   version: '1.5.3',
 }
 
@@ -451,14 +451,14 @@ describe('production message Demo UI', () => {
 describe('shared operation sidebar', () => {
   afterEach(() => {
     vi.resetModules()
-    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
+    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), startFeishuReceiveIdCapture: vi.fn(), cancelFeishuReceiveIdCapture: vi.fn(), subscribeFeishuCapture: () => () => {}, restartApplication: vi.fn() }))
   })
 
   it('renders daily weld as a React route with the shared sidebar selected', async () => {
     const invoke = vi.fn()
     const notifyReady = vi.fn()
     vi.resetModules()
-    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
+    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), startFeishuReceiveIdCapture: vi.fn(), cancelFeishuReceiveIdCapture: vi.fn(), subscribeFeishuCapture: () => () => {}, restartApplication: vi.fn() }))
 
     history.replaceState({}, '', '?route=daily-weld&loadId=weld')
     const container = document.createElement('div')
@@ -487,7 +487,7 @@ describe('shared operation sidebar', () => {
     const invoke = vi.fn()
     const notifyReady = vi.fn()
     vi.resetModules()
-    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
+    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), startFeishuReceiveIdCapture: vi.fn(), cancelFeishuReceiveIdCapture: vi.fn(), subscribeFeishuCapture: () => () => {}, restartApplication: vi.fn() }))
 
     history.replaceState({}, '', '?route=daily-weld&loadId=weld')
     const container = document.createElement('div')
@@ -510,7 +510,7 @@ describe('shared operation sidebar', () => {
     const invoke = vi.fn()
     const notifyReady = vi.fn()
     vi.resetModules()
-    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
+    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), startFeishuReceiveIdCapture: vi.fn(), cancelFeishuReceiveIdCapture: vi.fn(), subscribeFeishuCapture: () => () => {}, restartApplication: vi.fn() }))
 
     history.replaceState({}, '', '?route=navigation:production-message&loadId=settings-page')
     const container = document.createElement('div')
@@ -546,7 +546,7 @@ describe('shared operation sidebar', () => {
     const invoke = vi.fn()
     const notifyReady = vi.fn()
     vi.resetModules()
-    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
+    vi.doMock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), startFeishuReceiveIdCapture: vi.fn(), cancelFeishuReceiveIdCapture: vi.fn(), subscribeFeishuCapture: () => () => {}, restartApplication: vi.fn() }))
     invoke.mockImplementation((operation: string) => Promise.resolve(operation === 'settings.open' ? settingsState : {}))
     history.replaceState({}, '', '?route=navigation:production-message&loadId=first')
     const container = document.createElement('div')

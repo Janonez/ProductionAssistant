@@ -2,13 +2,26 @@ export interface BridgeRequest<T = unknown> { id: string; operation: string; pay
 export interface BridgeResponse<T = unknown> { id: string; ok?: boolean; type?: 'progress'; data?: T; error?: string; errorCode?: string; retryable?: boolean; state?: string }
 
 export type ServiceState = { state: 'NotStarted' | 'Starting' | 'Initializing' | 'Ready' | 'Failed' | 'Stopping' | 'Stopped'; startupId?: string; phase?: string; errorCode?: string }
+export type FeishuWsStatus = 'unconfigured' | 'connecting' | 'connected' | 'disconnected'
+export type FeishuWsState = { status: FeishuWsStatus; message?: string; detail?: string; updatedAt?: string }
+export type FeishuCaptureStatus = 'waiting' | 'captured' | 'timeout' | 'cancelled' | 'error'
+export type FeishuCaptureEvent = { status: FeishuCaptureStatus; receiveId?: string; receiveIdType?: 'chat_id' | 'open_id'; message?: string }
 const serviceListeners = new Set<() => void>()
+const feishuWsListeners = new Set<() => void>()
+const feishuCaptureListeners = new Set<(event: FeishuCaptureEvent) => void>()
 let serviceState: ServiceState = { state: 'NotStarted' }
+let feishuWsState: FeishuWsState = { status: 'unconfigured', message: '未配置' }
 const browserReady: ServiceState = { state: 'Ready' }
 const host = () => (window as typeof window & { paHost?: Host }).paHost
 export const getServiceState = () => host() ? serviceState : browserReady
 export const subscribeServiceState = (listener: () => void) => { serviceListeners.add(listener); return () => { serviceListeners.delete(listener) } }
 export const requestServiceState = () => host()?.postMessage({ type: 'app.serviceState' })
+export const getFeishuWsState = () => feishuWsState
+export const subscribeFeishuWsState = (listener: () => void) => { feishuWsListeners.add(listener); return () => { feishuWsListeners.delete(listener) } }
+export const requestFeishuWsState = () => host()?.postMessage({ type: 'app.feishuWsState' })
+export const startFeishuReceiveIdCapture = () => host()?.postMessage({ type: 'app.feishuCaptureStart' })
+export const cancelFeishuReceiveIdCapture = () => host()?.postMessage({ type: 'app.feishuCaptureCancel' })
+export const subscribeFeishuCapture = (listener: (event: FeishuCaptureEvent) => void) => { feishuCaptureListeners.add(listener); return () => { feishuCaptureListeners.delete(listener) } }
 export const restartApplication = () => host()?.postMessage({ type: 'app.restart' })
 
 type Pending = { resolve: (value: unknown) => void; reject: (reason: Error) => void; timer: number; progress?: (value: unknown) => void }
@@ -24,11 +37,27 @@ export function notifyTheme(theme: 'light' | 'dark' | 'system') {
 }
 
 export function receive(response: BridgeResponse) {
-  const event = response as unknown as { type?: string; data?: ServiceState }
+  const event = response as unknown as { type?: string; data?: ServiceState | FeishuWsState | FeishuCaptureEvent }
   if (event.type === 'service.state') {
-    if (event.data && ['NotStarted', 'Starting', 'Initializing', 'Ready', 'Failed', 'Stopping', 'Stopped'].includes(event.data.state)) {
-      serviceState = event.data
+    const data = event.data as ServiceState | undefined
+    if (data && ['NotStarted', 'Starting', 'Initializing', 'Ready', 'Failed', 'Stopping', 'Stopped'].includes(data.state)) {
+      serviceState = data
       serviceListeners.forEach(listener => listener())
+    }
+    return
+  }
+  if (event.type === 'feishu.wsState') {
+    const data = event.data as FeishuWsState | undefined
+    if (data && ['unconfigured', 'connecting', 'connected', 'disconnected'].includes(data.status)) {
+      feishuWsState = data
+      feishuWsListeners.forEach(listener => listener())
+    }
+    return
+  }
+  if (event.type === 'feishu.captureEvent') {
+    const data = event.data as FeishuCaptureEvent | undefined
+    if (data && ['waiting', 'captured', 'timeout', 'cancelled', 'error'].includes(data.status)) {
+      feishuCaptureListeners.forEach(listener => listener(data))
     }
     return
   }

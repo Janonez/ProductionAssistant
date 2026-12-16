@@ -12,12 +12,16 @@ public static class NotificationSettingsStore
 
     public static NotificationSettings Load() => WithLock(LoadCore);
 
-    public static NotificationSettings Update(Action<NotificationSettings> update, string webhook = "", string secret = "") =>
+    public static NotificationSettings Update(
+        Action<NotificationSettings> update,
+        string webhook = "",
+        string secret = "",
+        string feishuAppSecret = "") =>
         WithLock(path =>
         {
             var settings = LoadCore(path);
             update(settings);
-            SaveCore(path, settings, webhook, secret);
+            SaveCore(path, settings, webhook, secret, feishuAppSecret);
             return settings;
         });
 
@@ -39,19 +43,29 @@ public static class NotificationSettingsStore
         }
     }
 
-    public static void Save(NotificationSettings settings, string webhook = "", string secret = "") =>
+    public static void Save(
+        NotificationSettings settings,
+        string webhook = "",
+        string secret = "",
+        string feishuAppSecret = "") =>
         WithLock(path =>
         {
             // Snapshot callers must not overwrite an unreadable existing configuration either.
             _ = LoadCore(path);
-            SaveCore(path, settings, webhook, secret);
+            SaveCore(path, settings, webhook, secret, feishuAppSecret);
             return true;
         });
 
-    private static void SaveCore(string path, NotificationSettings settings, string webhook = "", string secret = "")
+    private static void SaveCore(
+        string path,
+        NotificationSettings settings,
+        string webhook = "",
+        string secret = "",
+        string feishuAppSecret = "")
     {
         if (!string.IsNullOrWhiteSpace(webhook)) settings.EncryptedWebhook = WindowsTokenProtector.Protect(webhook.Trim());
         if (!string.IsNullOrWhiteSpace(secret)) settings.EncryptedSecret = WindowsTokenProtector.Protect(secret.Trim());
+        if (!string.IsNullOrWhiteSpace(feishuAppSecret)) settings.EncryptedFeishuAppSecret = WindowsTokenProtector.Protect(feishuAppSecret.Trim());
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
@@ -60,6 +74,7 @@ public static class NotificationSettingsStore
 
     public static string ReadWebhook(NotificationSettings settings) => Unprotect(settings.EncryptedWebhook);
     public static string ReadSecret(NotificationSettings settings) => Unprotect(settings.EncryptedSecret);
+    public static string ReadFeishuAppSecret(NotificationSettings settings) => Unprotect(settings.EncryptedFeishuAppSecret);
 
     public static void ImportLegacy(string encryptedWebhook, string encryptedSecret)
     {

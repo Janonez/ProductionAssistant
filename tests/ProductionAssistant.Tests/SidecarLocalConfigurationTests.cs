@@ -16,6 +16,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     [
         "settings.open", "settings.saveConnection", "settings.refreshDataSources",
         "settings.saveNotification", "settings.testNotification", "settings.saveNotificationRules",
+        "settings.getFeishuRuntimeCredentials",
         "data.listConnections", "data.testConnection", "data.getCatalog",
         "data.saveVisibleTables", "data.queryTable", "data.quickLookup", "data.openConnection",
         "production.parse", "production.check", "production.write",
@@ -380,43 +381,41 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     [Fact]
     public async Task Channel_save_roundtrips_without_plaintext_on_disk_or_credentials_in_responses()
     {
-        var saved = await SendAsync("settings.saveNotification", Channel("local channel", FakeWebhook, FakeSecret));
+        var saved = await SendAsync("settings.saveNotification", Channel("local channel", "cli_local", FakeSecret, "oc_local"));
         var opened = await SendAsync("settings.open");
         AssertSuccess(saved);
         AssertSuccess(opened);
         var state = Notification(opened);
         Assert.Equal("local channel", state.GetProperty("channelName").GetString());
         Assert.True(state.GetProperty("enabled").GetBoolean());
-        Assert.True(state.GetProperty("webhookConfigured").GetBoolean());
-        Assert.True(state.GetProperty("secretConfigured").GetBoolean());
+        Assert.Equal("cli_local", state.GetProperty("appId").GetString());
+        Assert.True(state.GetProperty("hasAppSecret").GetBoolean());
+        Assert.Equal("oc_local", state.GetProperty("receiveId").GetString());
         Assert.Equal(Notification(saved).GetRawText(), state.GetRawText());
         var settings = NotificationSettingsStore.Load();
-        Assert.Equal(FakeWebhook, NotificationSettingsStore.ReadWebhook(settings));
-        Assert.Equal(FakeSecret, NotificationSettingsStore.ReadSecret(settings));
+        Assert.Equal("cli_local", settings.FeishuAppId);
+        Assert.Equal(FakeSecret, NotificationSettingsStore.ReadFeishuAppSecret(settings));
         var disk = File.ReadAllText(SettingsPath);
-        Assert.DoesNotContain(FakeWebhook, disk);
         Assert.DoesNotContain(FakeSecret, disk);
         foreach (var response in new[] { saved, opened })
         {
-            Assert.DoesNotContain(FakeWebhook, response.GetRawText());
             Assert.DoesNotContain(FakeSecret, response.GetRawText());
-            Assert.DoesNotContain(settings.EncryptedWebhook, response.GetRawText());
-            Assert.DoesNotContain(settings.EncryptedSecret, response.GetRawText());
+            Assert.DoesNotContain(settings.EncryptedFeishuAppSecret, response.GetRawText());
         }
     }
 
     [Fact]
     public async Task Rule_save_preserves_the_channel_credentials_and_rule_metadata()
     {
-        AssertSuccess(await SendAsync("settings.saveNotification", Channel("keep channel", FakeWebhook, FakeSecret)));
+        AssertSuccess(await SendAsync("settings.saveNotification", Channel("keep channel", "cli_keep", FakeSecret, "oc_keep")));
         var before = NotificationSettingsStore.Load();
         var response = await SendAsync("settings.saveNotificationRules", Rules(NotificationEvents.ReportSendFailed, false));
         AssertSuccess(response);
         var after = NotificationSettingsStore.Load();
         Assert.False(after.Rules.Single(rule => rule.EventType == NotificationEvents.ReportSendFailed).Enabled);
-        Assert.Equal(before.DingTalkChannelName, after.DingTalkChannelName);
-        Assert.Equal(before.EncryptedWebhook, after.EncryptedWebhook);
-        Assert.Equal(before.EncryptedSecret, after.EncryptedSecret);
+        Assert.Equal(before.FeishuChannelName, after.FeishuChannelName);
+        Assert.Equal(before.FeishuAppId, after.FeishuAppId);
+        Assert.Equal(before.EncryptedFeishuAppSecret, after.EncryptedFeishuAppSecret);
         Assert.Equal(before.Rules.Select(rule => (rule.EventType, rule.Name, rule.Template, rule.Level)),
             after.Rules.Select(rule => (rule.EventType, rule.Name, rule.Template, rule.Level)));
         var opened = await SendAsync("settings.open");
@@ -429,79 +428,87 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     {
         NotificationSettingsStore.Update(settings =>
         {
-            settings.DingTalkConnected = true;
-            settings.DingTalkStatus = "previous status";
+            settings.FeishuAppId = "cli_keep";
+            settings.FeishuReceiveId = "oc_keep";
+            settings.FeishuConnected = true;
+            settings.FeishuStatus = "previous status";
             settings.Rules.Single(rule => rule.EventType == NotificationEvents.ReportSendFailed).Enabled = false;
-        }, FakeWebhook, FakeSecret);
+        }, feishuAppSecret: FakeSecret);
         var before = NotificationSettingsStore.Load();
-        AssertSuccess(await SendAsync("settings.saveNotification", Channel("renamed", "  ", "")));
+        AssertSuccess(await SendAsync("settings.saveNotification", Channel("renamed", "cli_keep", "  ", "oc_keep")));
         var after = NotificationSettingsStore.Load();
-        Assert.Equal("renamed", after.DingTalkChannelName);
-        Assert.Equal(before.EncryptedWebhook, after.EncryptedWebhook);
-        Assert.Equal(before.EncryptedSecret, after.EncryptedSecret);
-        Assert.True(after.DingTalkConnected);
-        Assert.Equal("previous status", after.DingTalkStatus);
+        Assert.Equal("renamed", after.FeishuChannelName);
+        Assert.Equal(before.EncryptedFeishuAppSecret, after.EncryptedFeishuAppSecret);
+        Assert.True(after.FeishuConnected);
+        Assert.Equal("previous status", after.FeishuStatus);
         Assert.False(after.Rules.Single(rule => rule.EventType == NotificationEvents.ReportSendFailed).Enabled);
     }
 
     [Theory]
     [InlineData("none")]
-    [InlineData("webhook")]
+    [InlineData("appId")]
     [InlineData("secret")]
     [InlineData("both")]
     public async Task Notification_test_preserves_interleaved_configuration_and_rejects_stale_credentials(string credentialChange)
     {
-        NotificationSettingsStore.Update(settings => settings.DingTalkChannelName = "original channel", TestWebhook, FakeSecret);
+        FeishuNotificationClient.ClearTokenCache();
+        NotificationSettingsStore.Update(settings =>
+        {
+            settings.FeishuChannelName = "original channel";
+            settings.FeishuAppId = "cli_orig";
+            settings.FeishuReceiveId = "oc_orig";
+        }, feishuAppSecret: FakeSecret);
         var handler = new PausedNotificationHandler(true);
         using var client = new HttpClient(handler);
         var dispatcher = new OperationDispatcher(new StdioHost(TextReader.Null, TextWriter.Null, TextWriter.Null));
-        var pending = dispatcher.TestSettingsNotificationAsync(JsonSerializer.SerializeToElement(Channel("original channel")),
-            CancellationToken.None, new DailyReportService(dingTalkClient: client));
+        var pending = dispatcher.TestSettingsNotificationAsync(
+            JsonSerializer.SerializeToElement(Channel("original channel", "cli_orig", "", "oc_orig")),
+            CancellationToken.None,
+            new NotificationService(new FeishuNotificationClient(client)));
         try
         {
             await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             var old = NotificationSettingsStore.Load();
             Assert.False(pending.IsCompleted);
-            var webhookChanged = credentialChange is "webhook" or "both";
+            var appIdChanged = credentialChange is "appId" or "both";
             var secretChanged = credentialChange is "secret" or "both";
             NotificationSettingsStore.Update(current =>
             {
-                current.DingTalkChannelName = "updated channel";
-                current.DingTalkEnabled = false;
+                current.FeishuChannelName = "updated channel";
+                current.FeishuEnabled = false;
+                if (appIdChanged) current.FeishuAppId = "cli_new";
                 current.Rules.Single(rule => rule.EventType == NotificationEvents.ReportSendFailed).Enabled = false;
                 if (credentialChange != "none")
                 {
-                    current.DingTalkConnected = null;
-                    current.DingTalkCheckedAt = null;
-                    current.DingTalkStatus = "new credentials pending";
+                    current.FeishuConnected = null;
+                    current.FeishuCheckedAt = null;
+                    current.FeishuStatus = "new credentials pending";
                 }
-            }, webhookChanged ? TestWebhook + "/replacement" : "", secretChanged ? FakeSecret + "-replacement" : "");
+            }, feishuAppSecret: secretChanged ? FakeSecret + "-replacement" : "");
             var edited = NotificationSettingsStore.Load();
-            Assert.Equal("original channel", old.DingTalkChannelName);
+            Assert.Equal("original channel", old.FeishuChannelName);
             Assert.True(old.Rules.Single(rule => rule.EventType == NotificationEvents.ReportSendFailed).Enabled);
-            Assert.Equal(TestWebhook, handler.RequestUri!.GetLeftPart(UriPartial.Path));
             Assert.Contains("original channel", handler.Body);
             handler.Release.TrySetResult(true);
             var response = JsonSerializer.SerializeToElement(await pending);
             var saved = NotificationSettingsStore.Load();
-            Assert.Equal(edited.DingTalkChannelName, saved.DingTalkChannelName);
-            Assert.False(saved.DingTalkEnabled);
-            Assert.Equal(edited.EncryptedWebhook, saved.EncryptedWebhook);
-            Assert.Equal(edited.EncryptedSecret, saved.EncryptedSecret);
+            Assert.Equal(edited.FeishuChannelName, saved.FeishuChannelName);
+            Assert.False(saved.FeishuEnabled);
+            Assert.Equal(edited.EncryptedFeishuAppSecret, saved.EncryptedFeishuAppSecret);
             Assert.Equal(JsonSerializer.Serialize(edited.Rules), JsonSerializer.Serialize(saved.Rules));
             Assert.Equal("updated channel", response.GetProperty("state").GetProperty("notification").GetProperty("channelName").GetString());
-            Assert.Equal(1, handler.RequestCount);
+            Assert.Equal(2, handler.RequestCount);
             if (credentialChange == "none")
             {
-                Assert.True(saved.DingTalkConnected);
-                Assert.NotNull(saved.DingTalkCheckedAt);
-                Assert.Equal("钉钉发送成功。", saved.DingTalkStatus);
+                Assert.True(saved.FeishuConnected);
+                Assert.NotNull(saved.FeishuCheckedAt);
+                Assert.Equal("飞书通知发送成功。", saved.FeishuStatus);
             }
             else
             {
-                Assert.Null(saved.DingTalkConnected);
-                Assert.Null(saved.DingTalkCheckedAt);
-                Assert.Equal("new credentials pending", saved.DingTalkStatus);
+                Assert.Null(saved.FeishuConnected);
+                Assert.Null(saved.FeishuCheckedAt);
+                Assert.Equal("new credentials pending", saved.FeishuStatus);
                 Assert.Equal("通知凭据已变化，请使用当前配置重新测试。", response.GetProperty("message").GetString());
             }
         }
@@ -517,34 +524,39 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     [InlineData(false)]
     public async Task Notification_test_updates_only_result_fields_when_credentials_are_unchanged(bool succeeded)
     {
+        FeishuNotificationClient.ClearTokenCache();
         NotificationSettingsStore.Update(settings =>
         {
             settings.ConfigVersion = 7;
-            settings.DingTalkChannelName = "normal channel";
+            settings.FeishuChannelName = "normal channel";
+            settings.FeishuAppId = "cli_norm";
+            settings.FeishuReceiveId = "oc_norm";
             settings.Rules.Single(rule => rule.EventType == NotificationEvents.ReportSendFailed).Enabled = false;
-        }, TestWebhook, FakeSecret);
+        }, feishuAppSecret: FakeSecret);
         var before = NotificationSettingsStore.Load();
         var handler = new PausedNotificationHandler(succeeded);
         using var client = new HttpClient(handler);
         var dispatcher = new OperationDispatcher(new StdioHost(TextReader.Null, TextWriter.Null, TextWriter.Null));
         var startedAt = DateTimeOffset.UtcNow;
-        var pending = dispatcher.TestSettingsNotificationAsync(JsonSerializer.SerializeToElement(Channel("normal channel")),
-            CancellationToken.None, new DailyReportService(dingTalkClient: client));
+        var pending = dispatcher.TestSettingsNotificationAsync(
+            JsonSerializer.SerializeToElement(Channel("normal channel", "cli_norm", "", "oc_norm")),
+            CancellationToken.None,
+            new NotificationService(new FeishuNotificationClient(client)));
         try
         {
             await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             handler.Release.TrySetResult(true);
             var response = JsonSerializer.SerializeToElement(await pending);
             var saved = NotificationSettingsStore.Load();
-            Assert.Equal(succeeded, saved.DingTalkConnected);
-            Assert.InRange(saved.DingTalkCheckedAt!.Value, startedAt, DateTimeOffset.UtcNow);
-            Assert.Equal(response.GetProperty("message").GetString(), saved.DingTalkStatus);
-            before.DingTalkConnected = succeeded;
-            before.DingTalkCheckedAt = saved.DingTalkCheckedAt;
-            before.DingTalkStatus = saved.DingTalkStatus;
+            Assert.Equal(succeeded, saved.FeishuConnected);
+            Assert.InRange(saved.FeishuCheckedAt!.Value, startedAt, DateTimeOffset.UtcNow);
+            Assert.Equal(response.GetProperty("message").GetString(), saved.FeishuStatus);
+            before.FeishuConnected = succeeded;
+            before.FeishuCheckedAt = saved.FeishuCheckedAt;
+            before.FeishuStatus = saved.FeishuStatus;
             Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(saved));
             Assert.Equal(succeeded, response.GetProperty("state").GetProperty("notification").GetProperty("connected").GetBoolean());
-            Assert.Equal(1, handler.RequestCount);
+            Assert.Equal(2, handler.RequestCount);
         }
         finally
         {
@@ -556,20 +568,25 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     [Fact]
     public async Task Notification_test_keeps_the_disabled_channel_guard_without_sending()
     {
-        NotificationSettingsStore.Update(settings => settings.DingTalkEnabled = false, TestWebhook, FakeSecret);
+        NotificationSettingsStore.Update(settings =>
+        {
+            settings.FeishuEnabled = false;
+            settings.FeishuAppId = "cli_disabled";
+            settings.FeishuReceiveId = "oc_disabled";
+        }, feishuAppSecret: FakeSecret);
         var before = NotificationSettingsStore.Load();
         var handler = new PausedNotificationHandler(true);
         using var client = new HttpClient(handler);
         var dispatcher = new OperationDispatcher(new StdioHost(TextReader.Null, TextWriter.Null, TextWriter.Null));
         var response = JsonSerializer.SerializeToElement(await dispatcher.TestSettingsNotificationAsync(
-            JsonSerializer.SerializeToElement(new { enabled = false, channelName = "disabled channel", webhook = "", secret = "" }),
-            CancellationToken.None, new DailyReportService(dingTalkClient: client)));
+            JsonSerializer.SerializeToElement(new { enabled = false, channelName = "disabled channel", appId = "cli_disabled", appSecret = "", receiveId = "oc_disabled" }),
+            CancellationToken.None,
+            new NotificationService(new FeishuNotificationClient(client))));
         var saved = NotificationSettingsStore.Load();
         Assert.Equal(0, handler.RequestCount);
-        Assert.False(saved.DingTalkEnabled);
-        Assert.False(saved.DingTalkConnected);
-        Assert.Equal(before.EncryptedWebhook, saved.EncryptedWebhook);
-        Assert.Equal(before.EncryptedSecret, saved.EncryptedSecret);
+        Assert.False(saved.FeishuEnabled);
+        Assert.False(saved.FeishuConnected);
+        Assert.Equal(before.EncryptedFeishuAppSecret, saved.EncryptedFeishuAppSecret);
         Assert.Equal("系统通知渠道未启用。", response.GetProperty("message").GetString());
     }
 
@@ -644,7 +661,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
             Assert.Equal(before, File.ReadAllBytes(SettingsPath));
         }
         AssertSuccess(await SendAsync("settings.saveNotification", Channel("retry")));
-        Assert.Equal("retry", NotificationSettingsStore.Load().DingTalkChannelName);
+        Assert.Equal("retry", NotificationSettingsStore.Load().FeishuChannelName);
     }
 
     [Fact]
@@ -663,7 +680,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     [Fact]
     public async Task Concurrent_host_requests_preserve_each_distinct_rule_change_and_the_channel()
     {
-        NotificationSettingsStore.Update(_ => { }, FakeWebhook, FakeSecret);
+        NotificationSettingsStore.Update(_ => { }, feishuAppSecret: FakeSecret);
         var defaults = NotificationRule.CreateDefaults();
         var requests = defaults.Select(rule => Request("settings.saveNotificationRules", Rules(rule.EventType, !rule.Enabled)))
             .Append(Request("settings.saveNotification", Channel("concurrent channel"))).ToArray();
@@ -706,9 +723,8 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         Assert.Equal(requests.Length, responses.Length);
         Assert.All(responses, AssertSuccess);
         var saved = NotificationSettingsStore.Load();
-        Assert.Equal("concurrent channel", saved.DingTalkChannelName);
-        Assert.Equal(FakeWebhook, NotificationSettingsStore.ReadWebhook(saved));
-        Assert.Equal(FakeSecret, NotificationSettingsStore.ReadSecret(saved));
+        Assert.Equal("concurrent channel", saved.FeishuChannelName);
+        Assert.Equal(FakeSecret, NotificationSettingsStore.ReadFeishuAppSecret(saved));
         foreach (var rule in defaults)
             Assert.Equal(!rule.Enabled, saved.Rules.Single(item => item.EventType == rule.EventType).Enabled);
     }
@@ -716,16 +732,16 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     [Fact]
     public async Task Two_sidecar_processes_wait_for_the_shared_store_lease_then_preserve_both_updates()
     {
-        NotificationSettingsStore.Update(_ => { }, FakeWebhook, FakeSecret);
+        NotificationSettingsStore.Update(_ => { }, feishuAppSecret: FakeSecret);
         await using var first = await SidecarSession.StartAsync(_folder);
         await using var second = await SidecarSession.StartAsync(_folder);
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        var holder = HoldUpdateAsync(entered, release, settings => settings.DingTalkStatus = "held update");
+        var holder = HoldUpdateAsync(entered, release, settings => settings.FeishuStatus = "held update");
         try
         {
             Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
-            var channel = first.SendAsync("settings.saveNotification", Channel("process channel"));
+            var channel = first.SendAsync("settings.saveNotification", Channel("process channel", appId: "", receiveId: ""));
             var rules = second.SendAsync("settings.saveNotificationRules", Rules(NotificationEvents.ReportSendFailed, false));
             await Task.Delay(200);
             Assert.False(channel.IsCompleted);
@@ -739,8 +755,8 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
             Assert.Equal("process channel", Notification(opened).GetProperty("channelName").GetString());
             var saved = NotificationSettingsStore.Load();
             Assert.False(saved.Rules.Single(rule => rule.EventType == NotificationEvents.ReportSendFailed).Enabled);
-            Assert.Equal("held update", saved.DingTalkStatus);
-            Assert.Equal(FakeWebhook, NotificationSettingsStore.ReadWebhook(saved));
+            Assert.Equal("held update", saved.FeishuStatus);
+            Assert.Equal(FakeSecret, NotificationSettingsStore.ReadFeishuAppSecret(saved));
         }
         finally
         {
@@ -764,7 +780,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         Assert.Equal(webhook, saved.EncryptedWebhook);
         Assert.Equal(secret, saved.EncryptedSecret);
         Assert.False(saved.Rules.Single(rule => rule.EventType == NotificationEvents.ReportSendFailed).Enabled);
-        Assert.Equal("migrated channel", saved.DingTalkChannelName);
+        Assert.Equal("migrated channel", saved.FeishuChannelName);
     }
 
     [Fact]
@@ -808,7 +824,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         NotificationSettingsStore.Update(settings =>
         {
             _ = NotificationSettingsStore.Load();
-            settings.DingTalkChannelName = "nested";
+            settings.FeishuChannelName = "nested";
         });
         var before = File.ReadAllBytes(SettingsPath);
         Assert.Throws<InvalidOperationException>(() => NotificationSettingsStore.Update(_ => throw new InvalidOperationException("test failure")));
@@ -928,8 +944,8 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         Assert.False(File.Exists(SettingsPath));
     }
 
-    private static object Channel(string name, string webhook = "", string secret = "") =>
-        new { enabled = true, channelName = name, webhook, secret };
+    private static object Channel(string name, string appId = "cli_test", string appSecret = "", string receiveId = "oc_test") =>
+        new { enabled = true, channelName = name, appId, appSecret, receiveId, receiveIdType = "chat_id" };
 
     private static object Rules(string eventType, bool enabled) => new { rules = new[] { new { eventType, enabled } } };
 
@@ -981,11 +997,18 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
             RequestCount++;
             RequestUri = request.RequestUri;
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            if (request.RequestUri!.AbsolutePath.Contains("tenant_access_token", StringComparison.Ordinal))
+            {
+                return new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"code\":0,\"tenant_access_token\":\"t-test\",\"expire\":7200}")
+                };
+            }
             Started.TrySetResult(true);
             await Release.Task.WaitAsync(cancellationToken);
             return new(HttpStatusCode.OK)
             {
-                Content = new StringContent(succeeded ? "{\"errcode\":0}" : "{\"errcode\":123,\"errmsg\":\"local rejection\"}")
+                Content = new StringContent(succeeded ? "{\"code\":0,\"data\":{\"message_id\":\"om_test\"}}" : "{\"code\":123,\"msg\":\"local rejection\"}")
             };
         }
     }

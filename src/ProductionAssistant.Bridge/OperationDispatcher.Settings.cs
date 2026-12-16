@@ -8,7 +8,7 @@ namespace ProductionAssistant;
 
 public sealed partial class OperationDispatcher
 {
-    private static readonly DailyReportService SettingsNotifications = new();
+    private static readonly NotificationService SettingsNotifications = new();
 
     internal async Task<object> SaveSettingsConnectionAsync(
         JsonElement payload,
@@ -69,24 +69,21 @@ public sealed partial class OperationDispatcher
     internal async Task<object> TestSettingsNotificationAsync(
         JsonElement payload,
         CancellationToken cancellationToken,
-        DailyReportService? sender = null)
+        NotificationService? sender = null)
     {
         var tested = SaveNotificationChannel(payload);
-        // Send the captured credentials through the existing HTTP implementation; do not reload them after capturing.
-        var result = !tested.DingTalkEnabled
-            ? new DailyReportSendResult(false, "系统通知渠道未启用。")
-            : await (sender ?? SettingsNotifications).SendAsync(
-                NotificationSettingsStore.ReadWebhook(tested), NotificationSettingsStore.ReadSecret(tested),
-                $"【生产助手测试通知】\n渠道：{tested.DingTalkChannelName}\n时间：{DateTime.Now:yyyy-MM-dd HH:mm}",
-                cancellationToken);
+        var result = await (sender ?? SettingsNotifications).SendTestCardAsync(tested, cancellationToken);
         var credentialsChanged = false;
         var settings = NotificationSettingsStore.Update(current =>
         {
-            credentialsChanged = current.EncryptedWebhook != tested.EncryptedWebhook || current.EncryptedSecret != tested.EncryptedSecret;
+            credentialsChanged =
+                !string.Equals(current.FeishuAppId, tested.FeishuAppId, StringComparison.Ordinal) ||
+                !string.Equals(current.EncryptedFeishuAppSecret, tested.EncryptedFeishuAppSecret, StringComparison.Ordinal) ||
+                !string.Equals(current.FeishuReceiveId, tested.FeishuReceiveId, StringComparison.Ordinal);
             if (credentialsChanged) return;
-            current.DingTalkConnected = result.Succeeded;
-            current.DingTalkCheckedAt = DateTimeOffset.Now;
-            current.DingTalkStatus = result.Message;
+            current.FeishuConnected = result.Succeeded;
+            current.FeishuCheckedAt = DateTimeOffset.Now;
+            current.FeishuStatus = result.Message;
         });
         return SettingsResult(credentialsChanged ? "通知凭据已变化，请使用当前配置重新测试。" : result.Message, notification: settings);
     }
@@ -117,23 +114,54 @@ public sealed partial class OperationDispatcher
 
     private static NotificationSettings SaveNotificationChannel(JsonElement payload)
     {
-        var rawWebhook = ReadString(payload, "webhook").Trim();
-        var rawSecret = ReadString(payload, "secret").Trim();
-        var webhook = IsCredentialMaskOrEmpty(rawWebhook) ? string.Empty : rawWebhook;
-        var secret = IsCredentialMaskOrEmpty(rawSecret) ? string.Empty : rawSecret;
+        var rawAppId = ReadString(payload, "appId").Trim();
+        var rawAppSecret = ReadString(payload, "appSecret").Trim();
+        var rawReceiveId = ReadString(payload, "receiveId").Trim();
+        var rawReceiveIdType = ReadString(payload, "receiveIdType").Trim();
+        var rawChannelName = ReadString(payload, "channelName").Trim();
+        var appSecret = IsCredentialMaskOrEmpty(rawAppSecret) ? string.Empty : rawAppSecret;
         return NotificationSettingsStore.Update(settings =>
         {
-            if (!string.IsNullOrWhiteSpace(webhook) || !string.IsNullOrWhiteSpace(secret))
+            var appIdChanged = !string.Equals(settings.FeishuAppId, rawAppId, StringComparison.Ordinal);
+            var receiveChanged = !string.Equals(settings.FeishuReceiveId, rawReceiveId, StringComparison.Ordinal);
+            if (appIdChanged || !string.IsNullOrWhiteSpace(appSecret) || receiveChanged)
             {
-                settings.DingTalkConnected = null;
-                settings.DingTalkStatus = "凭据已更新，请发送测试。";
+                settings.FeishuConnected = null;
+                settings.FeishuStatus = "凭据已更新，请发送测试。";
             }
-            settings.DingTalkEnabled = payload.ValueKind == JsonValueKind.Object &&
-                payload.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True;
-            settings.DingTalkChannelName = string.IsNullOrWhiteSpace(ReadString(payload, "channelName"))
-                ? "生产管理群"
-                : ReadString(payload, "channelName").Trim();
-        }, webhook, secret);
+            if (payload.ValueKind == JsonValueKind.Object &&
+                payload.TryGetProperty("enabled", out var enabled) &&
+                enabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                settings.FeishuEnabled = enabled.GetBoolean();
+            }
+            if (payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("appId", out _))
+                settings.FeishuAppId = rawAppId;
+            if (payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("receiveId", out _))
+                settings.FeishuReceiveId = rawReceiveId;
+            if (!string.IsNullOrWhiteSpace(rawReceiveIdType))
+                settings.FeishuReceiveIdType = FeishuNotificationClient.NormalizeReceiveIdType(rawReceiveIdType);
+            settings.FeishuChannelName = string.IsNullOrWhiteSpace(rawChannelName)
+                ? (string.IsNullOrWhiteSpace(settings.FeishuChannelName) ? "生产管理群" : settings.FeishuChannelName)
+                : rawChannelName;
+        }, feishuAppSecret: appSecret);
+    }
+
+    internal static object GetFeishuRuntimeCredentials()
+    {
+        var settings = NotificationSettingsStore.Load();
+        var appSecret = NotificationSettingsStore.ReadFeishuAppSecret(settings);
+        return new
+        {
+            enabled = settings.FeishuEnabled,
+            appId = settings.FeishuAppId,
+            appSecret,
+            receiveId = settings.FeishuReceiveId,
+            receiveIdType = FeishuNotificationClient.NormalizeReceiveIdType(settings.FeishuReceiveIdType),
+            configured = settings.FeishuEnabled &&
+                         !string.IsNullOrWhiteSpace(settings.FeishuAppId) &&
+                         !string.IsNullOrWhiteSpace(appSecret)
+        };
     }
 
     internal static bool IsCredentialMaskOrEmpty(string? value)
@@ -222,13 +250,15 @@ public sealed partial class OperationDispatcher
             },
             notification = new
             {
-                enabled = notification.DingTalkEnabled,
-                channelName = notification.DingTalkChannelName,
-                webhookConfigured = !string.IsNullOrWhiteSpace(notification.EncryptedWebhook),
-                secretConfigured = !string.IsNullOrWhiteSpace(notification.EncryptedSecret),
-                connected = notification.DingTalkConnected,
-                status = notification.DingTalkStatus,
-                checkedAt = notification.DingTalkCheckedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? string.Empty,
+                enabled = notification.FeishuEnabled,
+                appId = notification.FeishuAppId,
+                hasAppSecret = !string.IsNullOrWhiteSpace(notification.EncryptedFeishuAppSecret),
+                receiveId = notification.FeishuReceiveId,
+                receiveIdType = FeishuNotificationClient.NormalizeReceiveIdType(notification.FeishuReceiveIdType),
+                channelName = notification.FeishuChannelName,
+                connected = notification.FeishuConnected,
+                status = notification.FeishuStatus,
+                checkedAt = notification.FeishuCheckedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? string.Empty,
                 rules = notification.Rules.Select(rule => new
                 {
                     rule.EventType,

@@ -51,11 +51,9 @@ public sealed partial class OperationDispatcher
             schedulingAvailable = DailyReportTaskScheduler.IsSchedulingAvailable,
             validated = DailyReportTaskHandler.IsValidated(job),
             job.DraftTemplate, job.DraftTemplateDocument,
-            notificationConfigured = notification.DingTalkEnabled &&
-                !string.IsNullOrWhiteSpace(notification.EncryptedWebhook) &&
-                !string.IsNullOrWhiteSpace(notification.EncryptedSecret),
-            notificationConnected = notification.DingTalkConnected,
-            notificationStatus = notification.DingTalkStatus,
+            notificationConfigured = notification.FeishuEnabled && notification.IsFeishuConfigured,
+            notificationConnected = notification.FeishuConnected,
+            notificationStatus = notification.FeishuStatus,
             schedulerInstalled = scheduler.Installed, schedulerMessage = scheduler.Message,
             usesBusinessSections = catalog.UsesBusinessSections,
             businessSections = catalog.BusinessSections,

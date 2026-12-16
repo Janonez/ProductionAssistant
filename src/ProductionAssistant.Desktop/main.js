@@ -10,6 +10,7 @@ const { checkSender } = require('./lib/sender-check');
 const { resolveFile } = require('./lib/file-resolver');
 const { SidecarClient } = require('./lib/sidecar-client');
 const { resolveRendererBuild, compareInstanceBuild } = require('./lib/renderer-build');
+const { isBlockedRendererOperation } = require('./lib/preload-guard');
 
 const PROTOCOL_HOST = 'app';
 const INDEX_PATH = '/index.html';
@@ -89,19 +90,84 @@ function start() {
   let resourceStats = { count: 0, totalMs: 0, maxMs: 0 };
   let quitting = false;
   let rendererVerified = false;
+  let feishuWsManager = null;
+  let feishuWsState = { status: 'unconfigured', message: '未配置飞书长连接', detail: '', updatedAt: new Date().toISOString() };
+  let internalRequestSeq = 0;
+  const internalRequests = new Map();
   const openDialogs = new Set();
   const forwarded = new Map();
+  const emitToRenderer = message => {
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send('bridge:response', message);
+  };
   const reply = message => {
+    if (message && typeof message.id === 'string' && internalRequests.has(message.id)) {
+      if (message.type === 'progress') return;
+      const pendingInternal = internalRequests.get(message.id);
+      internalRequests.delete(message.id);
+      clearTimeout(pendingInternal.timer);
+      if (message.ok) pendingInternal.resolve(message.data);
+      else pendingInternal.reject(new Error(message.error || '内部服务调用失败。'));
+      return;
+    }
     if (message.type !== 'progress' && typeof message.ok === 'boolean') {
       const request = forwarded.get(message.id);
       if (request) {
         forwarded.delete(message.id);
         log('request-done', { requestId: message.id, operation: request.operation, elapsedMs: now() - request.startedT, ok: message.ok, errorCode: message.errorCode });
+        if (message.ok && (request.operation === 'settings.saveNotification' || request.operation === 'settings.testNotification')) {
+          void refreshFeishuWsConnection();
+        }
       }
     }
-    if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
-      window.webContents.send('bridge:response', message);
+    emitToRenderer(message);
   };
+  function invokeSidecarInternal(operation, payload = undefined, timeoutMs = 30000) {
+    if (!client) return Promise.reject(new Error('本地服务尚未就绪。'));
+    const id = `main-${++internalRequestSeq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        internalRequests.delete(id);
+        reject(new Error(`内部服务调用超时: ${operation}`));
+      }, timeoutMs);
+      internalRequests.set(id, { resolve, reject, timer });
+      const sent = client.send({
+        id,
+        line: JSON.stringify({ id, operation, payload }),
+        timeoutMs,
+      });
+      if (!sent && internalRequests.has(id)) {
+        internalRequests.delete(id);
+        clearTimeout(timer);
+        reject(new Error('本地服务不可用。'));
+      }
+    });
+  }
+  async function ensureFeishuWsManager() {
+    if (feishuWsManager) return feishuWsManager;
+    const mod = await import('./feishu-ws-runtime.mjs');
+    feishuWsManager = mod.createFeishuWsManager({
+      invokeSidecar: invokeSidecarInternal,
+      log: (evt, details) => log(evt, details),
+      onStateChange: nextState => {
+        feishuWsState = nextState;
+        emitToRenderer({ type: 'feishu.wsState', data: nextState });
+      },
+      onCaptureEvent: evt => {
+        emitToRenderer({ type: 'feishu.captureEvent', data: evt });
+      },
+    });
+    return feishuWsManager;
+  }
+  async function refreshFeishuWsConnection() {
+    try {
+      const manager = await ensureFeishuWsManager();
+      const credentials = await invokeSidecarInternal('settings.getFeishuRuntimeCredentials');
+      await manager.syncCredentials(credentials);
+    } catch (error) {
+      log('feishu-ws-sync-failed', { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
   function summarizeResources() {
     log('resource-summary', { ...resourceStats });
   }
@@ -181,7 +247,10 @@ function start() {
     if (quitting) return;
     quitting = true;
     event.preventDefault();
-    Promise.resolve(client?.shutdown()).then(() => {
+    Promise.all([
+      Promise.resolve(feishuWsManager?.stop?.()),
+      Promise.resolve(client?.shutdown()),
+    ]).then(() => {
       try {
         if (JSON.parse(fs.readFileSync(identityFile, 'utf8')).startupId === startupId) fs.unlinkSync(identityFile);
       } catch (error) { if (error.code !== 'ENOENT') log('instance-identity-cleanup-failed', { error: error.name }); }
@@ -214,6 +283,7 @@ function start() {
       onState: state => {
         log(state.state === 'Ready' ? 'sidecar-ready' : 'sidecar-state', { state: state.state, phase: state.phase, sidecarPid: state.pid, errorCode: state.errorCode });
         reply({ type: 'service.state', data: state });
+        if (state.state === 'Ready') void refreshFeishuWsConnection();
       },
       onFirstOutput: () => log('sidecar-first-output'),
       onDiagnostic: diagnostic => {
@@ -318,6 +388,16 @@ function start() {
         updateTitleBar();
       } else if (request.kind === 'service-status') {
         reply({ type: 'service.state', data: client.snapshot });
+      } else if (request.kind === 'feishu-ws-status') {
+        emitToRenderer({ type: 'feishu.wsState', data: feishuWsState });
+      } else if (request.kind === 'feishu-capture-start') {
+        if (!feishuWsManager) {
+          emitToRenderer({ type: 'feishu.captureEvent', data: { status: 'error', message: '请先保存 App ID 和 App Secret 并等待长连接在线。' } });
+        } else {
+          feishuWsManager.startReceiveIdCapture();
+        }
+      } else if (request.kind === 'feishu-capture-cancel') {
+        feishuWsManager?.cancelReceiveIdCapture();
       } else if (request.kind === 'restart') {
         void dialog.showMessageBox(window, { type: 'question', title: '重新启动应用', message: '重新启动将关闭当前窗口，请先保存正在编辑的内容。',
           buttons: ['取消', '重新启动'], defaultId: 0, cancelId: 0 }).then(result => {
@@ -339,6 +419,11 @@ function start() {
       } else if (request.kind === 'local') {
         void pick(request);
       } else {
+        if (isBlockedRendererOperation(request.operation)) {
+          log('ipc-blocked-operation', { operation: request.operation });
+          reply({ id: request.id, ok: false, error: '受限操作禁止由渲染进程调用。', errorCode: 'OPERATION_FORBIDDEN' });
+          return;
+        }
         if (!rendererVerified) {
           reply({ id: request.id, ok: false, error: '界面资源版本尚未确认，请重新加载。', errorCode: 'RENDERER_NOT_VERIFIED', retryable: true });
           return;
@@ -358,6 +443,7 @@ function start() {
     Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: '视图', submenu: viewMenu }]));
     window.setMenuBarVisibility(false);
     window.on('closed', () => {
+      feishuWsManager?.cancelReceiveIdCapture?.(true);
       ipcMain.removeListener('bridge:message', onBridgeMessage);
       nativeTheme.removeListener('updated', updateTitleBar);
       window = null;

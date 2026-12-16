@@ -62,6 +62,7 @@ public sealed class GroupSubmissionRetryEngine
     private readonly SemaphoreSlim _tickLock = new(1, 1);
 
     public event Action<GroupSubmissionMissedRunDetected>? MissedRunDetected;
+    public event Action<GroupSubmissionRunRecord>? ScheduledRunCompleted;
 
     public GroupSubmissionRetryEngine(
         Func<CancellationToken, Task<(GroupSubmissionConfigurationView Configuration, GroupSubmissionDocument? Document, string? DocumentUrl, string? DocumentName)>> contextLoader,
@@ -406,7 +407,9 @@ public sealed class GroupSubmissionRetryEngine
         var nextRetryAt = ComputeNextRetryAt(record, configuration.Rules, scheduledDate, nowUtc);
         var attempt = BuildAttempt(record, startedIso, triggerReason);
 
-        return _runsStore.UpsertScheduledRun(record, attempt, nextRetryAt);
+        var persisted = _runsStore.UpsertScheduledRun(record, attempt, nextRetryAt);
+        ScheduledRunCompleted?.Invoke(persisted);
+        return persisted;
     }
 
     private string? ComputeNextRetryAt(

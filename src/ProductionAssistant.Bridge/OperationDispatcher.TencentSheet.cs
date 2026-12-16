@@ -107,6 +107,8 @@ public sealed partial class OperationDispatcher
     private readonly object _groupSubmissionCatalogLock = new();
     private (string CacheKey, DateTimeOffset CachedAtUtc, GroupSubmissionCatalogContext Context)? _groupSubmissionCatalogCache;
     private GroupSubmissionRetryEngine? _groupSubmissionRetryEngine;
+    private WeldMonthReminderNotifier? _weldMonthReminderNotifier;
+    private readonly NotificationService _groupSubmissionNotifications = new();
 
     private sealed record GroupSubmissionDiskCatalogCache(
         string CacheKey,
@@ -880,7 +882,7 @@ public sealed partial class OperationDispatcher
         var runsStore = AppServices.CreateGroupSubmissionRunsStore(diagnostic: _host.Mark);
         DataCatalog? lastLiveCatalog = null;
 
-        return new GroupSubmissionRetryEngine(
+        var engine = new GroupSubmissionRetryEngine(
             contextLoader: async ct =>
             {
                 var jobs = TencentSheetTaskHandler.Load().OfType<JsonObject>().ToArray();
@@ -929,11 +931,60 @@ public sealed partial class OperationDispatcher
             timeProvider: timeProvider,
             timeZone: timeZone,
             diagnostic: _host.Mark);
+
+        engine.MissedRunDetected += missed =>
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await GroupSubmissionNotificationDispatcher.NotifyMissedRunAsync(_groupSubmissionNotifications, missed); }
+                catch { /* 通知失败不得影响调度器 */ }
+            });
+        };
+
+        engine.ScheduledRunCompleted += run =>
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await GroupSubmissionNotificationDispatcher.NotifyScheduledRunAsync(_groupSubmissionNotifications, run); }
+                catch { /* 通知失败不得影响调度器 */ }
+            });
+        };
+
+        return engine;
     }
 
-    public Task TickGroupSubmissionSchedulerAsync(CancellationToken cancellationToken = default)
+    public async Task TickGroupSubmissionSchedulerAsync(CancellationToken cancellationToken = default)
     {
         _groupSubmissionRetryEngine ??= CreateGroupSubmissionRetryEngine();
-        return _groupSubmissionRetryEngine.TickAsync(cancellationToken);
+        await _groupSubmissionRetryEngine.TickAsync(cancellationToken);
+
+        _weldMonthReminderNotifier ??= new WeldMonthReminderNotifier();
+        try
+        {
+            await _weldMonthReminderNotifier.CheckAndNotifyAsync(
+                async (tableId, dateFieldId, startDate, endDate, ct) =>
+                {
+                    var json = JsonSerializer.Serialize(new
+                    {
+                        tableId,
+                        dateFieldId,
+                        startDate,
+                        endDate,
+                        limit = string.IsNullOrWhiteSpace(startDate) ? 1 : 100
+                    });
+                    using var doc = JsonDocument.Parse(json);
+                    return await QueryDataTableAsync(doc.RootElement, ct);
+                },
+                _groupSubmissionNotifications,
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // 焊接月分解提醒巡检异常不得中断调度器
+        }
     }
 }

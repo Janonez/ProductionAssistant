@@ -185,9 +185,8 @@ public sealed class DailyReportTaskHandler : IAutomationTaskHandler
     public static (string Step, string Message)? MissingStep(DailyReportJob job)
     {
         var notification = NotificationSettingsStore.Load();
-        if (!notification.DingTalkEnabled || string.IsNullOrWhiteSpace(notification.EncryptedWebhook) ||
-            string.IsNullOrWhiteSpace(notification.EncryptedSecret))
-            return ("notification", "请先在系统设置中完成通知渠道配置。");
+        if (!notification.FeishuEnabled || !notification.IsFeishuConfigured)
+            return ("notification", "请先在系统设置中完成飞书通知渠道配置。");
         return null;
     }
 
@@ -203,8 +202,8 @@ public sealed class DailyReportTaskHandler : IAutomationTaskHandler
         var status = enabled && !schedulerInstalled ? "schedule-error" : enabled ? "enabled" :
             missing is not null ? "incomplete" : "ready";
         var notification = NotificationSettingsStore.Load();
-        var connection = notification.DingTalkConnected == true ? "全局通知正常" :
-            string.IsNullOrWhiteSpace(notification.EncryptedWebhook) ? "全局通知未配置" : "全局通知待检测";
+        var connection = notification.FeishuConnected == true ? "全局通知正常" :
+            !notification.IsFeishuConfigured ? "全局通知未配置" : "全局通知待检测";
         return new(Type, "日报推送", job.Id, job.Name, job.SendTime, enabled,
             DailyReportTaskScheduler.IsSchedulingAvailable, status, schedulerMessage, connection,
             last is null ? "暂无运行记录" : $"{last.StartedAt:MM-dd HH:mm} · {(last.Succeeded ? "成功" : "失败")}",

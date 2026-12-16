@@ -18,7 +18,7 @@ export function notifyRouteChanged(): void {
   for (const listener of routeListeners) listener()
 }
 
-export type SettingsDeepLinkItem = 'tencent' | 'intranet' | 'teable' | 'dingtalk' | 'rules'
+export type SettingsDeepLinkItem = 'tencent' | 'intranet' | 'teable' | 'feishu' | 'dingtalk' | 'rules'
 export type NavigateInDocumentOptions = Omit<CrossModuleNavigationParams, 'navToken'> & {
   navToken?: string
 }
