@@ -8,6 +8,9 @@
     "prepare:renderer": "node scripts/prepare-renderer.js",
     "test": "node --test"
   },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.76.0"
+  },
   "devDependencies": {
     "electron": "45.0.0"
   }

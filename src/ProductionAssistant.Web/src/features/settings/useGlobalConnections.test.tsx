@@ -26,8 +26,10 @@ const settingsPayload: SettingsStateSnapshot = {
   notification: {
     enabled: true,
     channelName: '生产管理群',
-    webhookConfigured: true,
-    secretConfigured: true,
+    appId: 'cli_test',
+    hasAppSecret: true,
+    receiveId: 'oc_test',
+    receiveIdType: 'chat_id',
     connected: true,
     status: '连接正常',
     checkedAt: '2026-12-10 09:00',

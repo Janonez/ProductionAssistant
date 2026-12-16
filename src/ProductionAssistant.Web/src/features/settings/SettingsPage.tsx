@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, LoaderCircle } from 'lucide-react'
-import { invoke } from '../../bridge/index'
+import {
+  getFeishuWsState,
+  invoke,
+  requestFeishuWsState,
+  subscribeFeishuWsState,
+  type FeishuWsState,
+} from '../../bridge/index'
 import { useLocalData } from '../../app/LocalData'
 import { PageShell } from '../../components/layout/PageShell'
 import { useTheme } from '../../components/layout/ThemeProvider'
@@ -42,11 +48,12 @@ function cleanEndpointInput(value: string): string {
 
 function parseDeepLinkItem(search: string): SettingsDeepLinkItem | '' {
   const value = new URLSearchParams(search).get('open')
+  if (value === 'dingtalk') return 'feishu'
   if (
     value === 'tencent' ||
     value === 'intranet' ||
     value === 'teable' ||
-    value === 'dingtalk' ||
+    value === 'feishu' ||
     value === 'rules'
   ) {
     return value
@@ -146,15 +153,20 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   const [teableTestFeedback, setTeableTestFeedback] = useState<{ ok: boolean; message: string } | null>(null)
   const [teableError, setTeableError] = useState<InlineError | null>(null)
 
-  // 钉钉通知草稿
-  const [dingEnabled, setDingEnabled] = useState(false)
-  const [dingChannelName, setDingChannelName] = useState('生产管理群')
-  const [dingWebhook, setDingWebhook] = useState('')
-  const [dingSecret, setDingSecret] = useState('')
-  const [dingWebhookChanged, setDingWebhookChanged] = useState(false)
-  const [dingSecretChanged, setDingSecretChanged] = useState(false)
-  const [dingChannelDirty, setDingChannelDirty] = useState(false)
-  const [dingError, setDingError] = useState<InlineError | null>(null)
+  // 飞书通知草稿
+  const [feishuEnabled, setFeishuEnabled] = useState(false)
+  const [feishuAppId, setFeishuAppId] = useState('')
+  const [feishuAppSecret, setFeishuAppSecret] = useState('')
+  const [feishuReceiveId, setFeishuReceiveId] = useState('')
+  const [feishuReceiveIdType, setFeishuReceiveIdType] = useState<'chat_id' | 'open_id'>('chat_id')
+  const [feishuChannelName, setFeishuChannelName] = useState('生产管理群')
+  const [feishuAppIdDirty, setFeishuAppIdDirty] = useState(false)
+  const [feishuAppSecretChanged, setFeishuAppSecretChanged] = useState(false)
+  const [feishuReceiveIdDirty, setFeishuReceiveIdDirty] = useState(false)
+  const [feishuReceiveTypeDirty, setFeishuReceiveTypeDirty] = useState(false)
+  const [feishuChannelDirty, setFeishuChannelDirty] = useState(false)
+  const [feishuError, setFeishuError] = useState<InlineError | null>(null)
+  const [feishuWs, setFeishuWs] = useState<FeishuWsState>(() => getFeishuWsState?.() ?? { status: 'unconfigured' })
   const [rules, setRules] = useState<SettingsStateSnapshot['notification']['rules']>([])
 
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({})
@@ -162,6 +174,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   const teableInputRef = useRef<HTMLInputElement | null>(null)
   const ruleSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
   const prevErrorStateRef = useRef<Partial<Record<GlobalConnectionId, boolean>>>({})
+  const prevFeishuDisconnectedRef = useRef(false)
 
   // 深链参数同步展开、滚入视口并聚焦 Trigger
   useEffect(() => {
@@ -191,15 +204,38 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     }
   }, [connections, tencentError])
 
+  // 订阅飞书长连接实时四态
+  useEffect(() => {
+    const sync = () => setFeishuWs(getFeishuWsState?.() ?? { status: 'unconfigured' })
+    sync()
+    const unsubscribe = subscribeFeishuWsState?.(sync)
+    requestFeishuWsState?.()
+    return () => {
+      unsubscribe?.()
+    }
+  }, [])
+
+  // 长连接断开时自动展开飞书行
+  useEffect(() => {
+    const isDisconnected = feishuWs.status === 'disconnected'
+    if (isDisconnected && !prevFeishuDisconnectedRef.current) {
+      setOpenItem('feishu')
+    }
+    prevFeishuDisconnectedRef.current = isDisconnected
+  }, [feishuWs.status])
+
   // 初次加载或后台刷新后同步未编辑字段
   useEffect(() => {
     if (!settingsState) return
     if (!teableUrlDirty) setTeableUrl(settingsState.notion.serverUrl ?? '')
     if (!teableUrlDirty) setTeableRootPageId(settingsState.notion.rootPageId ?? '')
-    setDingEnabled(settingsState.notification.enabled)
-    if (!dingChannelDirty) setDingChannelName(settingsState.notification.channelName || '生产管理群')
+    setFeishuEnabled(settingsState.notification.enabled)
+    if (!feishuAppIdDirty) setFeishuAppId(settingsState.notification.appId ?? '')
+    if (!feishuReceiveIdDirty) setFeishuReceiveId(settingsState.notification.receiveId ?? '')
+    if (!feishuReceiveTypeDirty) setFeishuReceiveIdType(settingsState.notification.receiveIdType === 'open_id' ? 'open_id' : 'chat_id')
+    if (!feishuChannelDirty) setFeishuChannelName(settingsState.notification.channelName || '生产管理群')
     setRules(settingsState.notification.rules)
-  }, [settingsState, teableUrlDirty, dingChannelDirty])
+  }, [settingsState, teableUrlDirty, feishuAppIdDirty, feishuReceiveIdDirty, feishuReceiveTypeDirty, feishuChannelDirty])
 
   useEffect(() => {
     if (!reportState) return
@@ -212,7 +248,12 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   )
   const intranetDraftDirty = intranetUrlDirty || intranetUsernameDirty || intranetPasswordChanged
   const teableDraftDirty = teableUrlDirty || teableTokenChanged
-  const dingDraftDirty = dingChannelDirty || dingWebhookChanged || dingSecretChanged
+  const feishuDraftDirty =
+    feishuAppIdDirty ||
+    feishuAppSecretChanged ||
+    feishuReceiveIdDirty ||
+    feishuReceiveTypeDirty ||
+    feishuChannelDirty
 
   const applySettingsResult = useCallback(
     (result: SettingsResult, clearCache = false) => {
@@ -501,50 +542,59 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     }
   }
 
-  // --- 通知 ---
+  // --- 飞书通知 ---
   const handleToggleNotificationEnabled = async (checked: boolean) => {
-    setDingEnabled(checked)
-    setDingError(null)
+    setFeishuEnabled(checked)
+    setFeishuError(null)
     try {
       const result = await invoke<SettingsResult>('settings.saveNotification', {
         enabled: checked,
-        channelName: dingChannelName,
-        webhook: '',
-        secret: '',
+        appId: feishuAppId,
+        appSecret: '',
+        receiveId: feishuReceiveId,
+        receiveIdType: feishuReceiveIdType,
+        channelName: feishuChannelName,
       })
       applySettingsResult(result)
     } catch (reason) {
-      setDingEnabled(!checked)
+      setFeishuEnabled(!checked)
       const msg = reason instanceof Error ? reason.message : '保存通知开关失败，请重试。'
-      setDingError({ summary: '保存通知总开关失败，请重试。', detail: msg })
+      setFeishuError({ summary: '保存通知总开关失败，请重试。', detail: msg })
     }
   }
 
-  const handleSaveDingtalk = async (operation: 'settings.saveNotification' | 'settings.testNotification') => {
+  const handleSaveFeishu = async (operation: 'settings.saveNotification' | 'settings.testNotification') => {
     if (busyOp) return
+    const cleanedAppId = feishuAppId.trim()
+    const cleanedReceiveId = feishuReceiveId.trim()
+    setFeishuAppId(cleanedAppId)
+    setFeishuReceiveId(cleanedReceiveId)
     setBusyOp(operation)
-    setDingError(null)
+    setFeishuError(null)
     try {
       const result = await invoke<SettingsResult>(
         operation,
         {
-          enabled: dingEnabled,
-          channelName: dingChannelName,
-          webhook: dingWebhookChanged ? dingWebhook : '',
-          secret: dingSecretChanged ? dingSecret : '',
+          enabled: feishuEnabled,
+          appId: cleanedAppId,
+          appSecret: feishuAppSecretChanged ? feishuAppSecret : '',
+          receiveId: cleanedReceiveId,
+          receiveIdType: feishuReceiveIdType,
+          channelName: feishuChannelName,
         },
         60000,
       )
       applySettingsResult(result)
-      setDingWebhook('')
-      setDingSecret('')
-      setDingWebhookChanged(false)
-      setDingSecretChanged(false)
-      setDingChannelDirty(false)
+      setFeishuAppSecret('')
+      setFeishuAppSecretChanged(false)
+      setFeishuAppIdDirty(false)
+      setFeishuReceiveIdDirty(false)
+      setFeishuReceiveTypeDirty(false)
+      setFeishuChannelDirty(false)
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '通知操作失败，请重试。'
-      setDingError({ summary: '保存或测试钉钉通道失败，请核对 Webhook 与加签密钥。', detail: msg })
-      setOpenItem('dingtalk')
+      setFeishuError({ summary: '保存或测试飞书机器人失败，请核对应用凭据与接收目标 ID。', detail: msg })
+      setOpenItem('feishu')
     } finally {
       setBusyOp('')
     }
@@ -571,6 +621,30 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   const provider = settingsState?.notion.provider ?? 'Teable'
   const enabledRulesCount = rules.filter(r => r.enabled).length
   const notification = settingsState?.notification
+  const feishuConnStatus =
+    feishuWs.status === 'connected'
+      ? 'ready'
+      : feishuWs.status === 'connecting'
+        ? 'checking'
+        : feishuWs.status === 'disconnected'
+          ? 'error'
+          : 'unconfigured'
+  const feishuConnLabel =
+    feishuWs.status === 'connected'
+      ? '长连接在线'
+      : feishuWs.status === 'connecting'
+        ? '正在连接…'
+        : feishuWs.status === 'disconnected'
+          ? '长连接已断开'
+          : '未配置'
+  const feishuInlineError: InlineError | null =
+    feishuError ??
+    (feishuWs.status === 'disconnected'
+      ? {
+          summary: feishuWs.message || '飞书长连接已断开，请检查应用凭据与网络状态。',
+          detail: feishuWs.detail,
+        }
+      : null)
   const tencentChecking = connections.tencent.status === 'checking'
   const intranetChecking = connections.intranet.status === 'checking'
   const teableChecking = connections.teable.status === 'checking'
@@ -1112,7 +1186,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                 </div>
               </div>
               <Switch
-                checked={dingEnabled}
+                checked={feishuEnabled}
                 aria-label="启用通知"
                 onCheckedChange={checked => void handleToggleNotificationEnabled(checked)}
               />
@@ -1120,29 +1194,22 @@ export function SettingsPage({ search = window.location.search }: { search?: str
 
             <div aria-hidden="true" className="mx-4 h-px bg-border" />
 
-            {/* 钉钉机器人 */}
+            {/* 飞书机器人 */}
             <AccordionItem
-              value="dingtalk"
-              data-settings-item="dingtalk"
-              ref={el => { itemRefs.current.dingtalk = el }}
+              value="feishu"
+              data-settings-item="feishu"
+              ref={el => { itemRefs.current.feishu = el }}
               className="border-b-0"
             >
               <AccordionHeader className="px-4 py-3">
-                <AccordionTrigger aria-label="钉钉机器人" hideChevron className="py-0">
+                <AccordionTrigger aria-label="飞书机器人" hideChevron className="py-0">
                   <div className="min-w-0">
-                    <div className="pa-settings-row-title text-foreground">钉钉机器人</div>
+                    <div className="pa-settings-row-title text-foreground">飞书机器人</div>
                     <div className="pa-settings-row-desc mt-0.5 flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                      <span>钉钉机器人 Webhook</span>
+                      <span>飞书企业自建应用</span>
                       <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">
-                        {notification?.connected === true
-                          ? `连接正常${notification.checkedAt ? ` · ${notification.checkedAt}` : ''}`
-                          : notification?.connected === false
-                            ? '连接失败'
-                            : notification?.checkedAt
-                              ? `待测试 · ${notification.checkedAt}`
-                              : '尚未发送测试通知'}
-                      </span>
+                      <ConnectionStatusDot status={feishuConnStatus} />
+                      <span className={statusTextClass(feishuConnStatus)}>{feishuConnLabel}</span>
                     </div>
                   </div>
                 </AccordionTrigger>
@@ -1150,83 +1217,109 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                   aria-hidden="true"
                   className={cn(
                     'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
-                    openItem === 'dingtalk' && 'rotate-180',
+                    openItem === 'feishu' && 'rotate-180',
                   )}
                 />
               </AccordionHeader>
-              <AccordionContent forceMount hidden={openItem !== 'dingtalk'} className="px-4 pt-1 pb-4">
+              <AccordionContent forceMount hidden={openItem !== 'feishu'} className="px-4 pt-1 pb-4">
                 <div className="space-y-3 border-t border-border pt-3 text-xs">
                   <label className="block space-y-1.5">
-                    <span className="block font-medium text-foreground">Webhook URL</span>
-                    <span className="block text-muted-foreground">使用 Windows 当前用户加密后保存在本机</span>
+                    <span className="block font-medium text-foreground">App ID</span>
                     <Input
-                      aria-label="Webhook URL"
-                      type="password"
+                      aria-label="App ID"
                       autoComplete="off"
-                      placeholder="https://oapi.dingtalk.com/robot/send?..."
-                      className="pa-settings-control border-border-strong bg-input text-xs"
-                      value={
-                        dingWebhookChanged
-                          ? dingWebhook
-                          : notification?.webhookConfigured
-                            ? MASKED_CREDENTIAL
-                            : ''
-                      }
-                      onFocus={e => {
-                        if (!dingWebhookChanged && notification?.webhookConfigured) {
-                          e.currentTarget.select()
-                        }
-                      }}
+                      placeholder="cli_..."
+                      className="pa-settings-control border-border-strong bg-input font-mono text-xs"
+                      value={feishuAppId}
                       onChange={e => {
-                        setDingWebhookChanged(true)
-                        setDingWebhook(e.target.value)
+                        setFeishuAppIdDirty(true)
+                        setFeishuAppId(e.target.value)
                       }}
                     />
                   </label>
                   <label className="block space-y-1.5">
-                    <span className="block font-medium text-foreground">加签密钥</span>
-                    <span className="block text-muted-foreground">钉钉机器人 Secret，使用 Windows 当前用户加密保存</span>
+                    <span className="block font-medium text-foreground">App Secret</span>
+                    <span className="block text-muted-foreground">使用 Windows 当前用户加密保存</span>
                     <Input
-                      aria-label="加签密钥"
+                      aria-label="App Secret"
                       type="password"
                       autoComplete="off"
-                      placeholder="SEC..."
+                      placeholder="请输入飞书应用 App Secret"
                       className="pa-settings-control border-border-strong bg-input text-xs"
                       value={
-                        dingSecretChanged
-                          ? dingSecret
-                          : notification?.secretConfigured
+                        feishuAppSecretChanged
+                          ? feishuAppSecret
+                          : notification?.hasAppSecret
                             ? MASKED_CREDENTIAL
                             : ''
                       }
                       onFocus={e => {
-                        if (!dingSecretChanged && notification?.secretConfigured) {
+                        if (!feishuAppSecretChanged && notification?.hasAppSecret) {
                           e.currentTarget.select()
                         }
                       }}
                       onChange={e => {
-                        setDingSecretChanged(true)
-                        setDingSecret(e.target.value)
+                        setFeishuAppSecretChanged(true)
+                        setFeishuAppSecret(e.target.value)
                       }}
                     />
                   </label>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <span className="block font-medium text-foreground">接收目标类型</span>
+                      <Tabs
+                        value={feishuReceiveIdType}
+                        onValueChange={value => {
+                          if (value === 'chat_id' || value === 'open_id') {
+                            setFeishuReceiveTypeDirty(true)
+                            setFeishuReceiveIdType(value)
+                          }
+                        }}
+                      >
+                        <TabsList aria-label="接收目标类型">
+                          <TabsTrigger value="chat_id">群聊</TabsTrigger>
+                          <TabsTrigger value="open_id">个人</TabsTrigger>
+                        </TabsList>
+                      </Tabs>
+                    </div>
+                    <label className="block space-y-1.5 sm:col-span-2">
+                      <span className="block font-medium text-foreground">接收目标 ID</span>
+                      <Input
+                        aria-label="接收目标 ID"
+                        autoComplete="off"
+                        placeholder={feishuReceiveIdType === 'open_id' ? 'ou_...' : 'oc_...'}
+                        className="pa-settings-control border-border-strong bg-input font-mono text-xs"
+                        value={feishuReceiveId}
+                        onChange={e => {
+                          setFeishuReceiveIdDirty(true)
+                          setFeishuReceiveId(e.target.value)
+                        }}
+                      />
+                    </label>
+                  </div>
                   <label className="block space-y-1.5">
-                    <span className="block font-medium text-foreground">默认接收群</span>
+                    <span className="block font-medium text-foreground">默认备注名</span>
                     <Input
-                      aria-label="默认接收群"
+                      aria-label="默认备注名"
                       placeholder="生产管理群"
                       className="pa-settings-control border-border-strong bg-input text-xs"
-                      value={dingChannelName}
+                      value={feishuChannelName}
                       onChange={e => {
-                        setDingChannelDirty(true)
-                        setDingChannelName(e.target.value)
+                        setFeishuChannelDirty(true)
+                        setFeishuChannelName(e.target.value)
                       }}
                     />
                   </label>
+                  <p className="m-0 text-xs text-muted-foreground">
+                    电脑关机时发不出告警；软件未打开时，飞书卡片内的重试按钮无响应。
+                  </p>
                   {notification?.status && (
-                    <p className="m-0 text-xs text-muted-foreground">{notification.status}</p>
+                    <p className="m-0 text-xs text-muted-foreground tabular-nums">
+                      {notification.status}
+                      {notification.checkedAt ? ` · ${notification.checkedAt}` : ''}
+                    </p>
                   )}
-                  {dingError && <InlineErrorBanner error={dingError} />}
+                  {feishuInlineError && <InlineErrorBanner error={feishuInlineError} />}
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                     <Button
                       type="button"
@@ -1234,20 +1327,20 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                       size="sm"
                       disabled={!!busyOp}
                       className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
-                      onClick={() => void handleSaveDingtalk('settings.testNotification')}
+                      onClick={() => void handleSaveFeishu('settings.testNotification')}
                     >
                       发送测试
                     </Button>
                     <Button
                       type="button"
-                      variant={dingDraftDirty ? 'default' : 'outline'}
+                      variant={feishuDraftDirty ? 'default' : 'outline'}
                       size="sm"
-                      disabled={!dingDraftDirty || !!busyOp}
+                      disabled={!feishuDraftDirty || !!busyOp}
                       className={cn(
                         'pa-settings-control px-3 text-xs',
-                        !dingDraftDirty && 'border-border-strong bg-surface-control',
+                        !feishuDraftDirty && 'border-border-strong bg-surface-control',
                       )}
-                      onClick={() => void handleSaveDingtalk('settings.saveNotification')}
+                      onClick={() => void handleSaveFeishu('settings.saveNotification')}
                     >
                       保存设置
                     </Button>
@@ -1295,7 +1388,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                       <div className="min-w-0">
                         <div className="pa-settings-row-title text-foreground">{rule.name}</div>
                         <div className="pa-settings-row-desc text-muted-foreground">
-                          钉钉 · {levelLabel(rule.level)}
+                          飞书 · {levelLabel(rule.level)}
                         </div>
                       </div>
                       <Switch

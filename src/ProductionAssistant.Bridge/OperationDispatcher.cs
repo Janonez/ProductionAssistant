@@ -110,6 +110,7 @@ public sealed partial class OperationDispatcher
             "settings.saveNotification" => SaveSettingsNotification(payload),
             "settings.testNotification" => await TestSettingsNotificationAsync(payload, cancellationToken),
             "settings.saveNotificationRules" => SaveSettingsNotificationRules(payload),
+            "settings.getFeishuRuntimeCredentials" => GetFeishuRuntimeCredentials(),
             "settings.tencentSessionStatus" => await ExecuteSettingsTencentSessionAsync("Status", payload, cancellationToken),
             "settings.tencentSessionVerify" => await ExecuteSettingsTencentSessionAsync("Verify", payload, cancellationToken),
             "settings.tencentSessionClear" => await ExecuteSettingsTencentSessionAsync("Clear", payload, cancellationToken),

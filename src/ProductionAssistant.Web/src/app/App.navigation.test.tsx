@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 
 const { invoke, notifyReady } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady: vi.fn() }))
-vi.mock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), restartApplication: vi.fn() }))
+vi.mock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: (() => { const state = { state: 'Ready' as const }; return () => state })(), subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), restartApplication: vi.fn() }))
 vi.mock('motion/react', () => ({
   AnimatePresence: ({ children }: { children: unknown }) => children,
   motion: {
@@ -51,7 +51,7 @@ describe('App host navigation compatibility', () => {
       if (operation === 'automation.list') return Promise.resolve({ tasks: [] })
       if (operation === 'settings.open') return Promise.resolve({
         notion: { configured: false, rootPageId: '', dataSourceCount: 0, lastSyncedAt: '', sources: [] },
-        notification: { enabled: false, channelName: '', webhookConfigured: false, secretConfigured: false, connected: null, status: '', checkedAt: '', rules: [] },
+        notification: { enabled: false, appId: '', hasAppSecret: false, receiveId: '', receiveIdType: 'chat_id', channelName: '', connected: null, status: '', checkedAt: '', rules: [] },
         version: '',
       })
       return Promise.resolve({})
@@ -335,7 +335,7 @@ describe('App host navigation contracts', () => {
       if (operation === 'automation.list') return Promise.resolve({ tasks: [] })
       if (operation === 'settings.open') return Promise.resolve({
         notion: { configured: false, rootPageId: '', dataSourceCount: 0, lastSyncedAt: '', sources: [] },
-        notification: { enabled: false, channelName: '', webhookConfigured: false, secretConfigured: false, connected: null, status: '', checkedAt: '', rules: [] },
+        notification: { enabled: false, appId: '', hasAppSecret: false, receiveId: '', receiveIdType: 'chat_id', channelName: '', connected: null, status: '', checkedAt: '', rules: [] },
         version: '',
       })
       return Promise.resolve({})

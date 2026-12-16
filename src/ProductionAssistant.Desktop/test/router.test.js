@@ -74,6 +74,10 @@ test('routes both local dialogs and preserves their payloads', () => {
     assert.deepEqual(classify({ id: 'id', operation, payload: { value: 3 } }), { kind: 'local', id: 'id', operation, payload: { value: 3 } });
 });
 
+test('routes app.feishuWsState locally', () => {
+  assert.deepEqual(classify({ type: 'app.feishuWsState' }), { kind: 'feishu-ws-status' });
+});
+
 test('serializes forwarded requests as one line and omits missing payloads and extra fields', () => {
   assert.deepEqual(classify({ id: 'id', operation: 'settings.open', extra: true }),
     { kind: 'forward', id: 'id', operation: 'settings.open', timeoutMs: 29900, line: '{"id":"id","operation":"settings.open"}' });

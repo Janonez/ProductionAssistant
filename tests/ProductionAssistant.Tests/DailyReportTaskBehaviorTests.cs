@@ -21,8 +21,13 @@ public sealed class DailyReportTaskBehaviorTests : IDisposable
     {
         var job = new DailyReportJob { Name = "", ConfigurationValidated = false };
         Assert.Equal("notification", DailyReportTaskHandler.MissingStep(job)?.Step);
-        NotificationSettingsStore.Save(new NotificationSettings { DingTalkEnabled = true, DingTalkConnected = false },
-            "https://example.com/robot", "secret");
+        NotificationSettingsStore.Save(new NotificationSettings
+        {
+            FeishuEnabled = true,
+            FeishuAppId = "cli_test",
+            FeishuReceiveId = "oc_test",
+            FeishuConnected = false
+        }, feishuAppSecret: "secret");
         Assert.Null(DailyReportTaskHandler.MissingStep(job));
     }
 
@@ -43,11 +48,16 @@ public sealed class DailyReportTaskBehaviorTests : IDisposable
     [Fact]
     public async Task Today_send_uses_saved_content_without_enabling_testing_or_a_published_version()
     {
-        NotificationSettingsStore.Save(new NotificationSettings { DingTalkEnabled = true, DingTalkConnected = false },
-            "https://example.com/robot", "secret");
+        NotificationSettingsStore.Save(new NotificationSettings
+        {
+            FeishuEnabled = true,
+            FeishuAppId = "cli_test",
+            FeishuReceiveId = "oc_test",
+            FeishuConnected = false
+        }, feishuAppSecret: "secret");
         var handler = new CaptureHandler();
-        var service = new DailyReportService(dingTalkClient: new HttpClient(handler));
-        var runner = new DailyReportRunner(service, new NotificationService(service));
+        var service = new DailyReportService();
+        var runner = new DailyReportRunner(service, new NotificationService(new FeishuNotificationClient(new HttpClient(handler))));
         var job = new DailyReportJob { DraftTemplate = "当前 today(\"yyyy-MM-dd\")", ActiveTemplate = "旧内容", ConfigurationValidated = false };
         DailyReportSettingsStore.SaveJob(job);
         Assert.Equal(DailyReportExitCode.Success, await runner.SendTodayAsync(job.Id));
@@ -80,9 +90,14 @@ public sealed class DailyReportTaskBehaviorTests : IDisposable
         public List<string> Messages { get; } = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.RequestUri!.AbsolutePath.Contains("tenant_access_token", StringComparison.Ordinal))
+                return new(HttpStatusCode.OK) { Content = new StringContent("{\"code\":0,\"tenant_access_token\":\"t-test\",\"expire\":7200}") };
+
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
-            Messages.Add(body.RootElement.GetProperty("text").GetProperty("content").GetString()!);
-            return new(HttpStatusCode.OK) { Content = new StringContent("{\"errcode\":0,\"errmsg\":\"ok\"}") };
+            using var card = JsonDocument.Parse(body.RootElement.GetProperty("content").GetString()!);
+            var markdown = card.RootElement.GetProperty("body").GetProperty("elements")[0].GetProperty("content").GetString()!;
+            Messages.Add(markdown);
+            return new(HttpStatusCode.OK) { Content = new StringContent("{\"code\":0,\"data\":{\"message_id\":\"om_test\"}}") };
         }
     }
 }

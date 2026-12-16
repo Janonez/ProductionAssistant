@@ -37,7 +37,7 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
     public async Task Real_host_only_allows_migrated_operations_and_rejects_unmigrated_and_retired_operations()
     {
         var expected = SidecarLocalConfigurationTests.ExpectedAllowedOperations;
-        Assert.Equal(91, expected.Length);
+        Assert.Equal(92, expected.Length);
         Assert.True(StdioHost.AllowedOperations.SetEquals(expected));
         Assert.Equal(expected.Length, StdioHost.AllowedOperations.Count);
         var blocked = PrototypeBridgeProtocol.AllowedOperations.Except(expected).ToArray();
@@ -713,8 +713,8 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
         DailyReportSettingsStore.UpdateJob(job.Id, current => { current.ConfigurationValidated = false; return true; });
         var sender = new PausedHttpHandler();
         using var client = new HttpClient(sender);
-        var service = new DailyReportService(dingTalkClient: client, database: new PausedProvider());
-        var runner = new DailyReportRunner(service, new NotificationService(service));
+        var service = new DailyReportService(database: new PausedProvider());
+        var runner = new DailyReportRunner(service, new NotificationService(new FeishuNotificationClient(client)));
         var pending = OperationDispatcher.TestDailyReportAsync(
             JsonSerializer.SerializeToElement(new { id = job.Id, businessDate = "2026-09-06" }), CancellationToken.None, runner);
         try
@@ -844,12 +844,16 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
 
     private static void ConfigureNotification(bool forSending = false)
     {
-        var settings = new NotificationSettings { DingTalkEnabled = true };
-        if (forSending) NotificationSettingsStore.Save(settings, "https://example.invalid/sd8c", "placeholder-secret");
+        var settings = new NotificationSettings
+        {
+            FeishuEnabled = true,
+            FeishuAppId = "cli_test",
+            FeishuReceiveId = "oc_test"
+        };
+        if (forSending) NotificationSettingsStore.Save(settings, feishuAppSecret: "placeholder-secret");
         else
         {
-            settings.EncryptedWebhook = "placeholder-webhook";
-            settings.EncryptedSecret = "placeholder-secret";
+            settings.EncryptedFeishuAppSecret = "placeholder-secret";
             NotificationSettingsStore.Save(settings);
         }
     }
@@ -934,10 +938,13 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
         internal int Requests;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.RequestUri!.AbsolutePath.Contains("tenant_access_token", StringComparison.Ordinal))
+                return new(HttpStatusCode.OK) { Content = new StringContent("{\"code\":0,\"tenant_access_token\":\"t-test\",\"expire\":7200}") };
+
             Interlocked.Increment(ref Requests);
             Started.TrySetResult(true);
             await Release.Task.WaitAsync(Deadline, cancellationToken);
-            return new(HttpStatusCode.OK) { Content = new StringContent("{\"errcode\":0,\"errmsg\":\"ok\"}") };
+            return new(HttpStatusCode.OK) { Content = new StringContent("{\"code\":0,\"data\":{\"message_id\":\"om_test\"}}") };
         }
     }
 

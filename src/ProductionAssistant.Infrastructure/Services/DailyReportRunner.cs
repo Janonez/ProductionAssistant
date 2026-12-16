@@ -60,7 +60,7 @@ public sealed class DailyReportRunner(DailyReportService? service = null, Notifi
             return Finish(record, false, record.Stage, build.Message, DailyReportExitCode.InvalidData);
         }
         record.TextSummary = Summarize(build.Text);
-        record.Stage = "发送钉钉";
+        record.Stage = "发送飞书";
         DailyReportSettingsStore.AddRunRecord(record);
 
         DailyReportSendResult result = new(false, "尚未发送。", 0);

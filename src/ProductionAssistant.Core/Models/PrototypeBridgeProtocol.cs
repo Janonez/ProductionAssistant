@@ -10,6 +10,7 @@ public static class PrototypeBridgeProtocol
         "settings.saveNotification",
         "settings.testNotification",
         "settings.saveNotificationRules",
+        "settings.getFeishuRuntimeCredentials",
         "settings.tencentSessionStatus",
         "settings.tencentSessionVerify",
         "settings.tencentSessionClear",
