@@ -7,7 +7,7 @@
 ## 方案
 
 - Core 承载纯业务，Infrastructure 处理外部系统，Bridge 提供请求分发和会话管理。
-- 当前架构为纯 **Electron Desktop + React + TypeScript + Tailwind CSS v4 + shadcn/ui + 统一 Bridge + .NET 8 WinExe Sidecar**：Electron 通过标准输入输出连接 Sidecar，React 前端通过统一桥接与宿主通信；宿主迁移依据见 [Electron 宿主设计](docs/electron-host-design.md)。
+- 当前架构为纯 **Electron Desktop + React + TypeScript + Tailwind CSS v4 + shadcn/ui + 统一 Bridge + .NET 8 WinExe Sidecar**：Electron 通过标准输入输出连接 Sidecar，React 前端通过统一桥接与宿主通信。
 - 历史过渡宿主 WinUI 3 / WebView2 已于 PR #113 彻底剔除，不再维护双宿主策略。
 - 全站界面遵循纯 Apple HIG 与 `shadcn/ui` 组件体系（详见 [前端设计与组件复用规范](docs/frontend-ui-standards.md)），并保留统一 query 路由与既有业务逻辑所有权。
 
