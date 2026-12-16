@@ -89,8 +89,8 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
         Pending[] requests;
         using (var holder = new MutexHolder(DailyReportSettingsStore.CatalogMutexName()))
         {
-            requests = Enumerable.Range(0, 8).Select(_ => host.Queue("daily.create", new { })).ToArray();
-            await Task.WhenAll(requests.Select(request => request.Read)).WaitAsync(Deadline);
+            requests = host.QueueBatch(Enumerable.Range(0, 8).Select(_ => ("daily.create", (object?)new { })));
+            HostSession.WaitAllRead(requests);
             Assert.All(requests, request => Assert.False(request.Response.IsCompleted));
         }
         var responses = await Task.WhenAll(requests.Select(request => request.Response)).WaitAsync(Deadline);
@@ -120,9 +120,13 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
         Pending right;
         using (var holder = new MutexHolder(DailyReportSettingsStore.CatalogMutexName()))
         {
-            left = host.Queue("daily.saveTemplate", new { id = first.Id, text = "甲", document = "甲文档" });
-            right = host.Queue("daily.saveTemplate", new { id = second.Id, text = "乙", document = "乙文档" });
-            await Task.WhenAll(left.Read, right.Read).WaitAsync(Deadline);
+            var batch = host.QueueBatch([
+                ("daily.saveTemplate", new { id = first.Id, text = "甲", document = "甲文档" }),
+                ("daily.saveTemplate", new { id = second.Id, text = "乙", document = "乙文档" })
+            ]);
+            left = batch[0];
+            right = batch[1];
+            HostSession.WaitAllRead(left, right);
             Assert.False(left.Response.IsCompleted);
             Assert.False(right.Response.IsCompleted);
         }
@@ -1029,6 +1033,24 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
             Assert.True(_input.Writer.TryWrite(JsonSerializer.Serialize(new { id, operation, payload })));
             return new(response.Task.WaitAsync(Deadline), read.Task);
         }
+
+        internal Pending[] QueueBatch(IEnumerable<(string Operation, object? Payload)> items)
+        {
+            var prepared = items.Select(item =>
+            {
+                var id = Guid.NewGuid().ToString("N");
+                var response = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var read = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Assert.True(_responses.TryAdd(id, response));
+                Assert.True(_reads.TryAdd(id, read));
+                var json = JsonSerializer.Serialize(new { id, operation = item.Operation, payload = item.Payload });
+                return (Json: json, Pending: new Pending(response.Task.WaitAsync(Deadline), read.Task));
+            }).ToArray();
+            foreach (var entry in prepared) Assert.True(_input.Writer.TryWrite(entry.Json));
+            return prepared.Select(entry => entry.Pending).ToArray();
+        }
+        internal static void WaitAllRead(params Pending[] requests) =>
+            Assert.True(Task.WaitAll(requests.Select(request => request.Read).ToArray(), Deadline));
         internal Task<JsonElement> SendAsync(string operation, object? payload = null) => Queue(operation, payload).Response;
 
         public async ValueTask DisposeAsync()
@@ -1041,6 +1063,11 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
         {
             public override async Task<string?> ReadLineAsync()
             {
+                if (input.TryRead(out var immediate))
+                {
+                    received(immediate);
+                    return immediate;
+                }
                 if (!await input.WaitToReadAsync()) return null;
                 var line = await input.ReadAsync();
                 received(line);
