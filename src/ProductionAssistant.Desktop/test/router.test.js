@@ -78,6 +78,11 @@ test('routes app.feishuWsState locally', () => {
   assert.deepEqual(classify({ type: 'app.feishuWsState' }), { kind: 'feishu-ws-status' });
 });
 
+test('routes app.feishuCaptureStart and app.feishuCaptureCancel locally', () => {
+  assert.deepEqual(classify({ type: 'app.feishuCaptureStart' }), { kind: 'feishu-capture-start' });
+  assert.deepEqual(classify({ type: 'app.feishuCaptureCancel' }), { kind: 'feishu-capture-cancel' });
+});
+
 test('serializes forwarded requests as one line and omits missing payloads and extra fields', () => {
   assert.deepEqual(classify({ id: 'id', operation: 'settings.open', extra: true }),
     { kind: 'forward', id: 'id', operation: 'settings.open', timeoutMs: 29900, line: '{"id":"id","operation":"settings.open"}' });

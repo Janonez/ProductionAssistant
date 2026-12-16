@@ -60,6 +60,8 @@ function classify(message) {
   }
   if (message.type === 'app.serviceState') return { kind: 'service-status' };
   if (message.type === 'app.feishuWsState') return { kind: 'feishu-ws-status' };
+  if (message.type === 'app.feishuCaptureStart') return { kind: 'feishu-capture-start' };
+  if (message.type === 'app.feishuCaptureCancel') return { kind: 'feishu-capture-cancel' };
   if (message.type === 'app.restart') return { kind: 'restart' };
   if (message.type === 'app.ready') {
     return {

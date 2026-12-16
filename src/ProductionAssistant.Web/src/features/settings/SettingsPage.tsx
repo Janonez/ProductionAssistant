@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, LoaderCircle } from 'lucide-react'
 import {
+  cancelFeishuReceiveIdCapture,
   getFeishuWsState,
   invoke,
   requestFeishuWsState,
+  startFeishuReceiveIdCapture,
+  subscribeFeishuCapture,
   subscribeFeishuWsState,
+  type FeishuCaptureEvent,
   type FeishuWsState,
 } from '../../bridge/index'
 import { useLocalData } from '../../app/LocalData'
@@ -167,6 +171,8 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   const [feishuChannelDirty, setFeishuChannelDirty] = useState(false)
   const [feishuError, setFeishuError] = useState<InlineError | null>(null)
   const [feishuWs, setFeishuWs] = useState<FeishuWsState>(() => getFeishuWsState?.() ?? { status: 'unconfigured' })
+  const [feishuCapturing, setFeishuCapturing] = useState(false)
+  const [feishuCaptureNotice, setFeishuCaptureNotice] = useState('')
   const [rules, setRules] = useState<SettingsStateSnapshot['notification']['rules']>([])
 
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({})
@@ -213,6 +219,58 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     return () => {
       unsubscribe?.()
     }
+  }, [])
+
+  // 订阅飞书接收目标 ID 自动捕获事件
+  useEffect(() => {
+    const unsubscribe = subscribeFeishuCapture?.((evt: FeishuCaptureEvent) => {
+      if (evt.status === 'waiting') {
+        setFeishuCapturing(true)
+        setFeishuCaptureNotice('请在飞书给机器人发一条消息…')
+        return
+      }
+      if (evt.status === 'captured' && evt.receiveId) {
+        setFeishuCapturing(false)
+        setFeishuReceiveIdType(evt.receiveIdType === 'open_id' ? 'open_id' : 'chat_id')
+        setFeishuReceiveId(evt.receiveId)
+        setFeishuReceiveTypeDirty(true)
+        setFeishuReceiveIdDirty(true)
+        setFeishuCaptureNotice('')
+        setStatusMessage('已自动获取接收目标 ID，请点击「保存设置」。')
+        return
+      }
+      if (evt.status === 'timeout') {
+        setFeishuCapturing(false)
+        setFeishuCaptureNotice(evt.message || '等待消息超时，请重试。')
+        return
+      }
+      if (evt.status === 'cancelled') {
+        setFeishuCapturing(false)
+        setFeishuCaptureNotice('')
+        return
+      }
+      if (evt.status === 'error') {
+        setFeishuCapturing(false)
+        setFeishuCaptureNotice(evt.message || '当前无法启动自动获取。')
+      }
+    })
+    return () => {
+      unsubscribe?.()
+    }
+  }, [])
+
+  // 折叠、离开页面或长连接断开时自动取消捕获
+  useEffect(() => {
+    if (!feishuCapturing) return
+    if (openItem !== 'feishu' || feishuWs.status !== 'connected') {
+      setFeishuCapturing(false)
+      setFeishuCaptureNotice('')
+      cancelFeishuReceiveIdCapture?.()
+    }
+  }, [feishuCapturing, openItem, feishuWs.status])
+
+  useEffect(() => () => {
+    cancelFeishuReceiveIdCapture?.()
   }, [])
 
   // 长连接断开时自动展开飞书行
@@ -1284,17 +1342,61 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                     </div>
                     <label className="block space-y-1.5 sm:col-span-2">
                       <span className="block font-medium text-foreground">接收目标 ID</span>
-                      <Input
-                        aria-label="接收目标 ID"
-                        autoComplete="off"
-                        placeholder={feishuReceiveIdType === 'open_id' ? 'ou_...' : 'oc_...'}
-                        className="pa-settings-control border-border-strong bg-input font-mono text-xs"
-                        value={feishuReceiveId}
-                        onChange={e => {
-                          setFeishuReceiveIdDirty(true)
-                          setFeishuReceiveId(e.target.value)
-                        }}
-                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          aria-label="接收目标 ID"
+                          autoComplete="off"
+                          placeholder={feishuReceiveIdType === 'open_id' ? 'ou_...' : 'oc_...'}
+                          className="pa-settings-control min-w-0 flex-1 border-border-strong bg-input font-mono text-xs"
+                          value={feishuReceiveId}
+                          onChange={e => {
+                            setFeishuReceiveIdDirty(true)
+                            setFeishuReceiveId(e.target.value)
+                          }}
+                        />
+                        {feishuCapturing ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                            onClick={() => {
+                              setFeishuCapturing(false)
+                              setFeishuCaptureNotice('')
+                              cancelFeishuReceiveIdCapture?.()
+                            }}
+                          >
+                            取消
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={feishuWs.status !== 'connected' || !!busyOp}
+                            className="pa-settings-control border-border-strong bg-surface-control px-3 text-xs"
+                            onClick={() => {
+                              setFeishuCapturing(true)
+                              setFeishuCaptureNotice('请在飞书给机器人发一条消息…')
+                              startFeishuReceiveIdCapture?.()
+                            }}
+                          >
+                            发消息自动获取
+                          </Button>
+                        )}
+                      </div>
+                      {feishuCapturing ? (
+                        <p className="m-0 flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                          <span>{feishuCaptureNotice || '请在飞书给机器人发一条消息…'}</span>
+                        </p>
+                      ) : feishuWs.status !== 'connected' ? (
+                        <p className="m-0 text-xs text-muted-foreground">
+                          请先保存 App ID 和 App Secret 并等待长连接在线后再自动获取
+                        </p>
+                      ) : feishuCaptureNotice ? (
+                        <p className="m-0 text-xs text-muted-foreground">{feishuCaptureNotice}</p>
+                      ) : null}
                     </label>
                   </div>
                   <label className="block space-y-1.5">

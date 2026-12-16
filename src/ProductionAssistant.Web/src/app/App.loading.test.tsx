@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { App } from './App'
 
 const { invoke, notifyReady, service } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady: vi.fn(), service: { state: 'Ready' } }))
-vi.mock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: () => service, subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), restartApplication: vi.fn() }))
+vi.mock('../bridge/index', () => ({ invoke, notifyReady, notifyTheme: vi.fn(), getServiceState: () => service, subscribeServiceState: () => () => {}, requestServiceState: vi.fn(), getFeishuWsState: (() => { const state = { status: 'unconfigured' as const }; return () => state })(), subscribeFeishuWsState: () => () => {}, requestFeishuWsState: vi.fn(), startFeishuReceiveIdCapture: vi.fn(), cancelFeishuReceiveIdCapture: vi.fn(), subscribeFeishuCapture: () => () => {}, restartApplication: vi.fn() }))
 
 it.each([
   { name: 'shows unconnected when Sidecar has no summary', state: 'NotConnected', label: '未连接', view: 'notConnected' },

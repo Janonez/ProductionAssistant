@@ -24,6 +24,8 @@ function redactSecret(text, appSecret) {
 export function createFeishuWsManager({
   invokeSidecar,
   onStateChange = () => {},
+  onCaptureEvent = () => {},
+  captureTimeoutMs = 60_000,
   log = () => {},
   sdk = DefaultLark,
 } = {}) {
@@ -32,6 +34,8 @@ export function createFeishuWsManager({
   let activeKey = '';
   let syncQueue = Promise.resolve();
   let stopped = false;
+  let captureMode = false;
+  let captureTimer = null;
 
   function setState(status, message, detail = '') {
     state = normalizeState(status, message, detail);
@@ -47,7 +51,58 @@ export function createFeishuWsManager({
     return state;
   }
 
+  function emitCapture(evt) {
+    try {
+      onCaptureEvent(evt);
+    } catch {
+      // Ignore renderer broadcast errors during shutdown.
+    }
+  }
+
+  function clearCaptureTimer() {
+    if (captureTimer) {
+      clearTimeout(captureTimer);
+      captureTimer = null;
+    }
+  }
+
+  function cancelReceiveIdCapture(silent = false) {
+    const wasCapturing = captureMode;
+    captureMode = false;
+    clearCaptureTimer();
+    if (wasCapturing && !silent) {
+      log('feishu-capture-cancelled');
+      emitCapture({ status: 'cancelled' });
+    }
+  }
+
+  function startReceiveIdCapture() {
+    if (stopped || state.status !== 'connected') {
+      emitCapture({
+        status: 'error',
+        message: '请先保存 App ID 和 App Secret 并等待长连接在线。',
+      });
+      return false;
+    }
+
+    clearCaptureTimer();
+    captureMode = true;
+    captureTimer = setTimeout(() => {
+      if (!captureMode) return;
+      captureMode = false;
+      captureTimer = null;
+      log('feishu-capture-timeout');
+      emitCapture({ status: 'timeout', message: '等待消息超时，请重试。' });
+    }, captureTimeoutMs);
+    captureTimer.unref?.();
+
+    log('feishu-capture-started');
+    emitCapture({ status: 'waiting' });
+    return true;
+  }
+
   async function stopActiveClient() {
+    cancelReceiveIdCapture(true);
     const previous = activeClient;
     activeClient = null;
     activeKey = '';
@@ -115,6 +170,36 @@ export function createFeishuWsManager({
     return toast('info', '已收到重试请求，正在安全执行…');
   }
 
+  function handleMessageReceive(event) {
+    if (!captureMode) return;
+    if (event?.sender?.sender_type === 'app') return;
+
+    const chatType = event?.message?.chat_type;
+    let receiveId = '';
+    let receiveIdType = '';
+
+    if (chatType === 'p2p') {
+      receiveId = typeof event?.sender?.sender_id?.open_id === 'string'
+        ? event.sender.sender_id.open_id.trim()
+        : '';
+      receiveIdType = 'open_id';
+    } else if (chatType === 'group') {
+      receiveId = typeof event?.message?.chat_id === 'string'
+        ? event.message.chat_id.trim()
+        : '';
+      receiveIdType = 'chat_id';
+    } else {
+      return;
+    }
+
+    if (!receiveId) return;
+
+    captureMode = false;
+    clearCaptureTimer();
+    log('feishu-capture-succeeded', { receiveIdType });
+    emitCapture({ status: 'captured', receiveId, receiveIdType });
+  }
+
   async function applyCredentials(credentials) {
     if (stopped) return state;
 
@@ -138,6 +223,9 @@ export function createFeishuWsManager({
     try {
       const dispatcher = new sdk.EventDispatcher({}).register({
         'card.action.trigger': async event => handleCardAction(event),
+        'im.message.receive_v1': async event => {
+          handleMessageReceive(event);
+        },
       });
 
       const wsClient = new sdk.WSClient({
@@ -185,6 +273,9 @@ export function createFeishuWsManager({
     getState,
     syncCredentials,
     handleCardAction,
+    handleMessageReceive,
+    startReceiveIdCapture,
+    cancelReceiveIdCapture,
     stop,
   };
 }

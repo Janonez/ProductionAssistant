@@ -153,6 +153,9 @@ function start() {
         feishuWsState = nextState;
         emitToRenderer({ type: 'feishu.wsState', data: nextState });
       },
+      onCaptureEvent: evt => {
+        emitToRenderer({ type: 'feishu.captureEvent', data: evt });
+      },
     });
     return feishuWsManager;
   }
@@ -387,6 +390,14 @@ function start() {
         reply({ type: 'service.state', data: client.snapshot });
       } else if (request.kind === 'feishu-ws-status') {
         emitToRenderer({ type: 'feishu.wsState', data: feishuWsState });
+      } else if (request.kind === 'feishu-capture-start') {
+        if (!feishuWsManager) {
+          emitToRenderer({ type: 'feishu.captureEvent', data: { status: 'error', message: '请先保存 App ID 和 App Secret 并等待长连接在线。' } });
+        } else {
+          feishuWsManager.startReceiveIdCapture();
+        }
+      } else if (request.kind === 'feishu-capture-cancel') {
+        feishuWsManager?.cancelReceiveIdCapture();
       } else if (request.kind === 'restart') {
         void dialog.showMessageBox(window, { type: 'question', title: '重新启动应用', message: '重新启动将关闭当前窗口，请先保存正在编辑的内容。',
           buttons: ['取消', '重新启动'], defaultId: 0, cancelId: 0 }).then(result => {
@@ -432,6 +443,7 @@ function start() {
     Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: '视图', submenu: viewMenu }]));
     window.setMenuBarVisibility(false);
     window.on('closed', () => {
+      feishuWsManager?.cancelReceiveIdCapture?.(true);
       ipcMain.removeListener('bridge:message', onBridgeMessage);
       nativeTheme.removeListener('updated', updateTitleBar);
       window = null;

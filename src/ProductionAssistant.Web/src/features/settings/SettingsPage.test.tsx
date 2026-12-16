@@ -6,7 +6,7 @@ import { ThemeSwitch } from '../../components/layout/ThemeSwitch'
 import { SettingsPage } from './SettingsPage'
 import { resetGlobalConnectionsStore, type SettingsStateSnapshot } from './useGlobalConnections'
 
-import type { FeishuWsState } from '../../bridge/index'
+import type { FeishuCaptureEvent, FeishuWsState } from '../../bridge/index'
 
 const {
   invoke,
@@ -14,11 +14,16 @@ const {
   getFeishuWsState,
   subscribeFeishuWsState,
   requestFeishuWsState,
+  startFeishuReceiveIdCapture,
+  cancelFeishuReceiveIdCapture,
+  subscribeFeishuCapture,
   wsListeners,
   setMockFeishuWsState,
+  emitMockFeishuCapture,
 } = vi.hoisted(() => {
   let wsState: FeishuWsState = { status: 'connected', message: '长连接在线' }
   const listeners = new Set<() => void>()
+  const captureListeners = new Set<(evt: FeishuCaptureEvent) => void>()
   return {
     invoke: vi.fn(),
     notifyTheme: vi.fn(),
@@ -28,10 +33,19 @@ const {
       return () => listeners.delete(listener)
     }),
     requestFeishuWsState: vi.fn(),
+    startFeishuReceiveIdCapture: vi.fn(),
+    cancelFeishuReceiveIdCapture: vi.fn(),
+    subscribeFeishuCapture: vi.fn((listener: (evt: FeishuCaptureEvent) => void) => {
+      captureListeners.add(listener)
+      return () => captureListeners.delete(listener)
+    }),
     wsListeners: listeners,
     setMockFeishuWsState: (next: FeishuWsState) => {
       wsState = next
       for (const listener of [...listeners]) listener()
+    },
+    emitMockFeishuCapture: (evt: FeishuCaptureEvent) => {
+      for (const listener of [...captureListeners]) listener(evt)
     },
   }
 })
@@ -42,6 +56,9 @@ vi.mock('../../bridge/index', () => ({
   getFeishuWsState,
   subscribeFeishuWsState,
   requestFeishuWsState,
+  startFeishuReceiveIdCapture,
+  cancelFeishuReceiveIdCapture,
+  subscribeFeishuCapture,
 }))
 
 const baseSettings = (): SettingsStateSnapshot => ({
@@ -108,6 +125,8 @@ beforeEach(() => {
   localStorage.clear()
   resetGlobalConnectionsStore()
   wsListeners.clear()
+  startFeishuReceiveIdCapture.mockReset()
+  cancelFeishuReceiveIdCapture.mockReset()
   setMockFeishuWsState({ status: 'connected', message: '长连接在线' })
   currentSettings = baseSettings()
   Element.prototype.scrollIntoView = vi.fn()
@@ -322,6 +341,53 @@ describe('SettingsPage', () => {
     const alert = feishuItem.querySelector('[role="alert"]')!
     expect(alert.textContent).toContain('长连接已断开：鉴权失败')
     expect(alert.querySelector('details')?.textContent).toContain('code=99991663')
+  })
+
+  it('supports auto-capturing Feishu receiveId via incoming message with offline guard, cancel, timeout, and collapse reset', async () => {
+    setMockFeishuWsState({ status: 'unconfigured', message: '未配置' })
+    await mount('?route=settings&open=feishu')
+    const feishuItem = container.querySelector<HTMLElement>('[data-settings-item="feishu"]')!
+
+    // 1. Offline / unconfigured: button disabled with hint
+    const disabledBtn = button('发消息自动获取', feishuItem)
+    expect(disabledBtn.disabled).toBe(true)
+    expect(feishuItem.textContent).toContain('请先保存 App ID 和 App Secret 并等待长连接在线后再自动获取')
+
+    // 2. Online: click starts waiting state, capture fills receiveId & type and enables primary Save button
+    await act(async () => { setMockFeishuWsState({ status: 'connected', message: '长连接在线' }) })
+    const captureBtn = button('发消息自动获取', feishuItem)
+    expect(captureBtn.disabled).toBe(false)
+    await act(async () => { captureBtn.click() })
+    expect(startFeishuReceiveIdCapture).toHaveBeenCalledTimes(1)
+    expect(feishuItem.textContent).toContain('请在飞书给机器人发一条消息…')
+    expect(button('取消', feishuItem)).toBeDefined()
+
+    await act(async () => {
+      emitMockFeishuCapture({ status: 'captured', receiveId: 'ou_captured_99', receiveIdType: 'open_id' })
+    })
+    const receiveIdInput = feishuItem.querySelector<HTMLInputElement>('input[aria-label="接收目标 ID"]')!
+    expect(receiveIdInput.value).toBe('ou_captured_99')
+    const saveBtn = button('保存设置', feishuItem)
+    expect(saveBtn.disabled).toBe(false)
+    expect(saveBtn.className).not.toContain('bg-surface-control')
+
+    // 3. Cancel resets waiting state
+    await act(async () => { button('发消息自动获取', feishuItem).click() })
+    await act(async () => { button('取消', feishuItem).click() })
+    expect(cancelFeishuReceiveIdCapture).toHaveBeenCalled()
+    expect(feishuItem.textContent).not.toContain('请在飞书给机器人发一条消息…')
+
+    // 4. Timeout resets waiting state
+    await act(async () => { button('发消息自动获取', feishuItem).click() })
+    await act(async () => { emitMockFeishuCapture({ status: 'timeout', message: '等待消息超时，请重试。' }) })
+    expect(feishuItem.textContent).toContain('等待消息超时，请重试。')
+    expect(button('发消息自动获取', feishuItem)).toBeDefined()
+
+    // 5. Collapsing accordion while waiting cancels capture
+    await act(async () => { button('发消息自动获取', feishuItem).click() })
+    const cancelCountBeforeCollapse = cancelFeishuReceiveIdCapture.mock.calls.length
+    await act(async () => { feishuItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
+    expect(cancelFeishuReceiveIdCapture.mock.calls.length).toBeGreaterThan(cancelCountBeforeCollapse)
   })
 
   it('handles Tencent QR login inline waiting and cancel rollback using settings.tencentSession* operations', async () => {

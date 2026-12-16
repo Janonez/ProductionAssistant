@@ -45,6 +45,9 @@ export {
   getFeishuWsState,
   subscribeFeishuWsState,
   requestFeishuWsState,
+  startFeishuReceiveIdCapture,
+  cancelFeishuReceiveIdCapture,
+  subscribeFeishuCapture,
   restartApplication,
 } from './webview'
-export type { ServiceState, FeishuWsState, FeishuWsStatus } from './webview'
+export type { ServiceState, FeishuWsState, FeishuWsStatus, FeishuCaptureEvent, FeishuCaptureStatus } from './webview'
