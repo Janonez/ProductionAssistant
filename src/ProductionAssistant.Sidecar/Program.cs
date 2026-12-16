@@ -44,7 +44,20 @@ static class Program
                 var taskId = legacyDailyReport
                     ? ReadArgument(args, "--job-id")
                     : ReadArgument(args, "--task-id");
-                await AutomationLauncher.RunAsync(taskType, taskId);
+                string? targetDate = null;
+                if (automationTask)
+                {
+                    try
+                    {
+                        targetDate = AutomationLauncher.ReadTargetDateArgument(args);
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        Console.Error.WriteLine(ex.Message);
+                        return 2;
+                    }
+                }
+                await AutomationLauncher.RunAsync(taskType, taskId, targetDate);
                 return Environment.ExitCode;
             }
 

@@ -1,0 +1,572 @@
+using System.Globalization;
+using ProductionAssistant.Models;
+
+namespace ProductionAssistant.Services;
+
+public sealed record GroupSubmissionMissedRunDetected(
+    string DocumentId,
+    string TargetDate,
+    string ScheduledDate,
+    string ScheduledTime,
+    DateTimeOffset DetectedAt);
+
+public sealed class GroupSubmissionRetryEngine
+{
+    private static readonly HashSet<string> NonRetryableErrorCodes = new(StringComparer.Ordinal)
+    {
+        "DataSourceNeedsRebind",
+        "LoginRequired",
+        "AccountLoginRequired",
+        "AccessDenied",
+        "DocumentUnconfigured",
+        "InvalidDocumentUrl",
+        "NoBusinesses",
+        "SheetNotFound",
+        "SheetMissing",
+        "CellProtected",
+        "PermissionDenied",
+        "PermissionUnverified",
+        "TargetCellHasFormula",
+        "ValueConflict",
+        "ConflictPolicySkip",
+        "ConflictAuthorizedSkip",
+        "WriteStateUncertain",
+        "PositionUnconfigured",
+        "PositionInvalid",
+        "PositionVerificationError",
+        "DateColumnNotFound",
+        "RoundTripMismatch",
+    };
+
+    private static readonly HashSet<string> RetryableErrorCodes = new(StringComparer.Ordinal)
+    {
+        "MissingData",
+        "CatalogUnavailable",
+        "DataFetchFailed",
+        "OperationBusy",
+        "ProfileBusy",
+        "PlanExecuting",
+        "RecorderBusy",
+    };
+
+    private readonly Func<CancellationToken, Task<(GroupSubmissionConfigurationView Configuration, GroupSubmissionDocument? Document, string? DocumentUrl, string? DocumentName)>> _contextLoader;
+    private readonly Func<GroupSubmissionPrepareRunRequest, GroupSubmissionConfigurationView, GroupSubmissionDocument?, string?, CancellationToken, Task<GroupSubmissionPrepareRunResult>> _prepareRunAsync;
+    private readonly Func<GroupSubmissionExecuteRunRequest, CancellationToken, Task<GroupSubmissionRunRecord>> _executeRunAsync;
+    private readonly GroupSubmissionRunsStore _runsStore;
+    private readonly Func<Func<CancellationToken, Task<GroupSubmissionRunRecord>>, CancellationToken, Task<GroupSubmissionRunRecord>> _exclusiveExecuteGate;
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeZoneInfo _timeZone;
+    private readonly Action<string> _diagnostic;
+    private readonly object _missedRunGate = new();
+    private readonly HashSet<string> _emittedMissedRuns = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _tickLock = new(1, 1);
+
+    public event Action<GroupSubmissionMissedRunDetected>? MissedRunDetected;
+
+    public GroupSubmissionRetryEngine(
+        Func<CancellationToken, Task<(GroupSubmissionConfigurationView Configuration, GroupSubmissionDocument? Document, string? DocumentUrl, string? DocumentName)>> contextLoader,
+        Func<GroupSubmissionPrepareRunRequest, GroupSubmissionConfigurationView, GroupSubmissionDocument?, string?, CancellationToken, Task<GroupSubmissionPrepareRunResult>> prepareRunAsync,
+        Func<GroupSubmissionExecuteRunRequest, CancellationToken, Task<GroupSubmissionRunRecord>> executeRunAsync,
+        GroupSubmissionRunsStore runsStore,
+        Func<Func<CancellationToken, Task<GroupSubmissionRunRecord>>, CancellationToken, Task<GroupSubmissionRunRecord>>? exclusiveExecuteGate = null,
+        TimeProvider? timeProvider = null,
+        TimeZoneInfo? timeZone = null,
+        Action<string>? diagnostic = null)
+    {
+        _contextLoader = contextLoader ?? throw new ArgumentNullException(nameof(contextLoader));
+        _prepareRunAsync = prepareRunAsync ?? throw new ArgumentNullException(nameof(prepareRunAsync));
+        _executeRunAsync = executeRunAsync ?? throw new ArgumentNullException(nameof(executeRunAsync));
+        _runsStore = runsStore ?? throw new ArgumentNullException(nameof(runsStore));
+        _exclusiveExecuteGate = exclusiveExecuteGate ?? ((action, ct) => action(ct));
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _timeZone = timeZone ?? TimeZoneInfo.Local;
+        _diagnostic = diagnostic ?? (_ => { });
+    }
+
+    public static bool IsItemRetryable(GroupSubmissionRunItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        if (item.Status is "completed" or "already_same" or "conflict_pending" or "skipped" or "uncertain")
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(item.ErrorCode) && NonRetryableErrorCodes.Contains(item.ErrorCode.Trim()))
+            return false;
+
+        if (string.Equals(item.Status, "missing_data", StringComparison.Ordinal))
+            return true;
+
+        if (string.Equals(item.Status, "blocked", StringComparison.Ordinal))
+            return !string.IsNullOrWhiteSpace(item.ErrorCode) && RetryableErrorCodes.Contains(item.ErrorCode.Trim());
+
+        if (string.Equals(item.Status, "failed", StringComparison.Ordinal))
+            return true;
+
+        return false;
+    }
+
+    public static bool IsBlockingErrorRetryable(GroupSubmissionBlockingError? blockingError)
+    {
+        if (blockingError is null || string.IsNullOrWhiteSpace(blockingError.Code))
+            return false;
+
+        var code = blockingError.Code.Trim();
+        if (NonRetryableErrorCodes.Contains(code))
+            return false;
+
+        if (RetryableErrorCodes.Contains(code))
+            return true;
+
+        return code is "WriteFailed" or "PreflightFailed";
+    }
+
+    public static string[] GetRetryableBusinessIds(GroupSubmissionRunRecord run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        return run.Items
+            .Where(IsItemRetryable)
+            .Select(item => item.BusinessId)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    public async Task TickAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await _tickLock.WaitAsync(0, cancellationToken))
+            return;
+
+        try
+        {
+            var (configuration, document, documentUrl, documentName) = await _contextLoader(cancellationToken);
+            if (document is null || !configuration.Rules.Automatic)
+                return;
+
+            var nowUtc = _timeProvider.GetUtcNow();
+            var nowLocal = TimeZoneInfo.ConvertTime(nowUtc, _timeZone);
+            var todayLocal = DateOnly.FromDateTime(nowLocal.DateTime);
+            var rules = configuration.Rules;
+
+            var existingRuns = _runsStore.ReadAll()
+                .Where(r => string.Equals(r.DocumentId?.Trim(), document.Id, StringComparison.Ordinal))
+                .ToArray();
+
+            // 1. Handle due retries or expire runs past RetryCutoffTime.
+            foreach (var run in existingRuns)
+            {
+                if (!string.Equals(run.Trigger, "scheduled", StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrWhiteSpace(run.NextRetryAt))
+                {
+                    continue;
+                }
+
+                if (!DateTimeOffset.TryParse(run.NextRetryAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var nextRetryAt))
+                {
+                    _runsStore.ClearNextRetryAt(run.RunId);
+                    continue;
+                }
+
+                var runScheduledDate = ResolveRunScheduledDate(run, todayLocal);
+                var cutoff = ResolveLocalTimeOnDate(runScheduledDate, rules.RetryUntil);
+                if (cutoff is null || nowUtc > cutoff.Value)
+                {
+                    _runsStore.ClearNextRetryAt(run.RunId);
+                    continue;
+                }
+
+                if (nowUtc >= nextRetryAt)
+                {
+                    var retryableIds = GetRetryableBusinessIds(run);
+                    if (retryableIds.Length == 0 && !IsBlockingErrorRetryable(run.BlockingError))
+                    {
+                        _runsStore.ClearNextRetryAt(run.RunId);
+                        continue;
+                    }
+
+                    await RunScheduledAttemptInternalAsync(
+                        configuration,
+                        document,
+                        documentUrl,
+                        documentName,
+                        run.TargetDate,
+                        retryableIds.Length > 0 ? retryableIds : null,
+                        triggerReason: "retry",
+                        scheduledDate: runScheduledDate,
+                        cancellationToken);
+                    return;
+                }
+            }
+
+            // 2. Check scheduled start for today.
+            if (rules.Weekdays.Contains((int)todayLocal.DayOfWeek))
+            {
+                var scheduledAt = ResolveLocalTimeOnDate(todayLocal, rules.Time);
+                var cutoffAt = ResolveLocalTimeOnDate(todayLocal, rules.RetryUntil);
+                var targetDateText = ResolveTargetDate(todayLocal, rules.BusinessDateMode)
+                    .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+                var hasScheduledForToday = existingRuns.Any(r =>
+                    string.Equals(r.Trigger, "scheduled", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(r.TargetDate?.Trim(), targetDateText, StringComparison.Ordinal));
+
+                if (!hasScheduledForToday &&
+                    scheduledAt is not null &&
+                    cutoffAt is not null &&
+                    nowUtc >= scheduledAt.Value &&
+                    nowUtc <= cutoffAt.Value)
+                {
+                    await RunScheduledAttemptInternalAsync(
+                        configuration,
+                        document,
+                        documentUrl,
+                        documentName,
+                        targetDateText,
+                        businessIds: null,
+                        triggerReason: "scheduled",
+                        scheduledDate: todayLocal,
+                        cancellationToken);
+                    return;
+                }
+            }
+
+            // 3. Missed-run watcher.
+            EvaluateMissedRun(configuration, document, nowUtc);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _diagnostic($"group-submission-scheduler-tick-error:{ex.GetType().Name}");
+        }
+        finally
+        {
+            _tickLock.Release();
+        }
+    }
+
+    public async Task<GroupSubmissionRunRecord> RunScheduledAttemptAsync(
+        string? targetDate = null,
+        string[]? businessIds = null,
+        string triggerReason = "scheduled",
+        CancellationToken cancellationToken = default)
+    {
+        var (configuration, document, documentUrl, documentName) = await _contextLoader(cancellationToken);
+        if (document is null)
+            throw new GroupSubmissionExecutionException("DocumentUnconfigured", "尚未绑定目标文档，无法执行自动填报。");
+
+        var nowLocal = TimeZoneInfo.ConvertTime(_timeProvider.GetUtcNow(), _timeZone);
+        var todayLocal = DateOnly.FromDateTime(nowLocal.DateTime);
+        var resolvedTargetDate = string.IsNullOrWhiteSpace(targetDate)
+            ? ResolveTargetDate(todayLocal, configuration.Rules.BusinessDateMode).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : targetDate.Trim();
+
+        return await RunScheduledAttemptInternalAsync(
+            configuration,
+            document,
+            documentUrl,
+            documentName,
+            resolvedTargetDate,
+            businessIds,
+            triggerReason,
+            todayLocal,
+            cancellationToken);
+    }
+
+    public GroupSubmissionMissedRunDetected? EvaluateMissedRun(
+        GroupSubmissionConfigurationView configuration,
+        GroupSubmissionDocument? document,
+        DateTimeOffset? nowOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        if (document is null || !configuration.Rules.Automatic)
+            return null;
+
+        var nowUtc = nowOverride ?? _timeProvider.GetUtcNow();
+        var nowLocal = TimeZoneInfo.ConvertTime(nowUtc, _timeZone);
+        var todayLocal = DateOnly.FromDateTime(nowLocal.DateTime);
+        var rules = configuration.Rules;
+
+        if (!rules.Weekdays.Contains((int)todayLocal.DayOfWeek))
+            return null;
+
+        var scheduledAt = ResolveLocalTimeOnDate(todayLocal, rules.Time);
+        if (scheduledAt is null)
+            return null;
+
+        var alertAt = scheduledAt.Value.AddMinutes(Math.Max(0, rules.MissedRunAlertDelayMinutes));
+        if (nowUtc < alertAt)
+            return null;
+
+        var targetDateText = ResolveTargetDate(todayLocal, rules.BusinessDateMode)
+            .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        var hasAnyRunForTargetDate = _runsStore.ReadAll().Any(run =>
+            string.Equals(run.DocumentId?.Trim(), document.Id, StringComparison.Ordinal) &&
+            string.Equals(run.TargetDate?.Trim(), targetDateText, StringComparison.Ordinal));
+
+        if (hasAnyRunForTargetDate)
+            return null;
+
+        var scheduledDateText = todayLocal.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var dedupeKey = $"{document.Id}\0{scheduledDateText}";
+        lock (_missedRunGate)
+        {
+            if (!_emittedMissedRuns.Add(dedupeKey))
+                return null;
+        }
+
+        var evt = new GroupSubmissionMissedRunDetected(
+            DocumentId: document.Id,
+            TargetDate: targetDateText,
+            ScheduledDate: scheduledDateText,
+            ScheduledTime: rules.Time,
+            DetectedAt: nowUtc);
+        MissedRunDetected?.Invoke(evt);
+        return evt;
+    }
+
+    private async Task<GroupSubmissionRunRecord> RunScheduledAttemptInternalAsync(
+        GroupSubmissionConfigurationView configuration,
+        GroupSubmissionDocument document,
+        string? documentUrl,
+        string? documentName,
+        string targetDateText,
+        string[]? businessIds,
+        string triggerReason,
+        DateOnly scheduledDate,
+        CancellationToken cancellationToken)
+    {
+        var startedAt = _timeProvider.GetUtcNow();
+        var startedIso = startedAt.ToString("O", CultureInfo.InvariantCulture);
+        GroupSubmissionRunRecord record;
+
+        try
+        {
+            record = await _exclusiveExecuteGate(async ct =>
+            {
+                var plan = await _prepareRunAsync(
+                    new GroupSubmissionPrepareRunRequest(
+                        TargetDate: targetDateText,
+                        BusinessIds: businessIds,
+                        Trigger: "scheduled",
+                        DocumentId: document.Id),
+                    configuration,
+                    document,
+                    documentUrl,
+                    ct);
+
+                if (string.IsNullOrWhiteSpace(plan.PlanToken))
+                {
+                    var finishedAt = _timeProvider.GetUtcNow();
+                    return BuildRecordFromPlan(
+                        plan,
+                        configuration.Revision,
+                        document,
+                        documentUrl,
+                        documentName,
+                        startedAt,
+                        finishedAt);
+                }
+
+                // Scheduled runs never auto-overwrite conflicts; conflict_ask items become conflict_pending.
+                return await _executeRunAsync(
+                    new GroupSubmissionExecuteRunRequest(plan.PlanToken, ConflictDecisions: null),
+                    ct);
+            }, cancellationToken);
+        }
+        catch (Exception ex) when (IsBusyException(ex))
+        {
+            var finishedAt = _timeProvider.GetUtcNow();
+            var finishedIso = finishedAt.ToString("O", CultureInfo.InvariantCulture);
+            var blocking = new GroupSubmissionBlockingError("OperationBusy", ex.Message);
+            record = new GroupSubmissionRunRecord(
+                RunId: $"run-{startedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..31],
+                PlanToken: string.Empty,
+                ConfigurationRevision: configuration.Revision,
+                DocumentId: document.Id,
+                DocumentRevision: document.Revision,
+                DocumentUrl: documentUrl,
+                DocumentName: documentName,
+                TargetDate: targetDateText,
+                BusinessDateMode: configuration.Rules.BusinessDateMode,
+                ConflictPolicy: configuration.Rules.ConflictPolicy,
+                Trigger: "scheduled",
+                Status: "failed",
+                StartedAt: startedIso,
+                FinishedAt: finishedIso,
+                BlockingError: blocking,
+                Summary: new GroupSubmissionRunSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                Diagnostics: new GroupSubmissionRunDiagnostics(false),
+                Items: [],
+                UpdatedAt: finishedIso);
+        }
+
+        var nowUtc = _timeProvider.GetUtcNow();
+        var nextRetryAt = ComputeNextRetryAt(record, configuration.Rules, scheduledDate, nowUtc);
+        var attempt = BuildAttempt(record, startedIso, triggerReason);
+
+        return _runsStore.UpsertScheduledRun(record, attempt, nextRetryAt);
+    }
+
+    private string? ComputeNextRetryAt(
+        GroupSubmissionRunRecord latestAttemptRecord,
+        GroupSubmissionRules rules,
+        DateOnly scheduledDate,
+        DateTimeOffset nowUtc)
+    {
+        // Merge check: check if this attempt has any retryable items or retryable global error.
+        // Note: if UpsertScheduledRun merges with an existing run, we check what remains retryable
+        // on the combined run as well, or rely on the fact that only retryable items were retried.
+        var existingSameDay = _runsStore.ReadAll().FirstOrDefault(r =>
+            string.Equals(r.DocumentId?.Trim(), latestAttemptRecord.DocumentId?.Trim(), StringComparison.Ordinal) &&
+            string.Equals(r.TargetDate?.Trim(), latestAttemptRecord.TargetDate?.Trim(), StringComparison.Ordinal) &&
+            string.Equals(r.Trigger, "scheduled", StringComparison.OrdinalIgnoreCase));
+
+        var hasRetryable = GetRetryableBusinessIds(latestAttemptRecord).Length > 0 ||
+                           (latestAttemptRecord.Items.Length == 0 && IsBlockingErrorRetryable(latestAttemptRecord.BlockingError));
+
+        if (!hasRetryable && existingSameDay is not null && latestAttemptRecord.Items.Length > 0)
+        {
+            // Check if any OTHER item from earlier attempts is still retryable and wasn't part of this subset.
+            var latestIds = latestAttemptRecord.Items.Select(i => i.BusinessId).ToHashSet(StringComparer.Ordinal);
+            hasRetryable = existingSameDay.Items.Any(i => !latestIds.Contains(i.BusinessId) && IsItemRetryable(i));
+        }
+
+        if (!hasRetryable)
+            return null;
+
+        var cutoffUtc = ResolveLocalTimeOnDate(scheduledDate, rules.RetryUntil);
+        if (cutoffUtc is null)
+            return null;
+
+        var candidate = nowUtc.AddMinutes(Math.Max(1, rules.RetryMinutes));
+        if (candidate > cutoffUtc.Value)
+            return null;
+
+        return candidate.ToString("O", CultureInfo.InvariantCulture);
+    }
+
+    private static GroupSubmissionRunAttempt BuildAttempt(
+        GroupSubmissionRunRecord record,
+        string startedIso,
+        string triggerReason)
+    {
+        var written = record.Items
+            .Where(item => string.Equals(item.Status, "completed", StringComparison.Ordinal))
+            .Select(item => item.BusinessName)
+            .ToArray();
+
+        var pending = record.Items
+            .Where(item => item.Status is "missing_data" or "conflict_pending" or "failed" or "blocked" or "uncertain")
+            .Select(item => item.BusinessName)
+            .ToArray();
+
+        return new GroupSubmissionRunAttempt(
+            AttemptIndex: 1,
+            StartedAt: startedIso,
+            FinishedAt: record.FinishedAt,
+            TriggerReason: triggerReason,
+            WrittenItems: written,
+            PendingItems: pending,
+            BlockingError: record.BlockingError);
+    }
+
+    private static GroupSubmissionRunRecord BuildRecordFromPlan(
+        GroupSubmissionPrepareRunResult plan,
+        long configurationRevision,
+        GroupSubmissionDocument document,
+        string? documentUrl,
+        string? documentName,
+        DateTimeOffset startedAt,
+        DateTimeOffset finishedAt)
+    {
+        var startedIso = startedAt.ToString("O", CultureInfo.InvariantCulture);
+        var finishedIso = finishedAt.ToString("O", CultureInfo.InvariantCulture);
+
+        var items = plan.Items.Select(item =>
+        {
+            var status = item.Status switch
+            {
+                "already_same" => "already_same",
+                "missing_data" => "missing_data",
+                "conflict" => string.Equals(item.Action, "ask_overwrite", StringComparison.Ordinal)
+                    ? "conflict_pending"
+                    : "skipped",
+                _ => "blocked",
+            };
+
+            return new GroupSubmissionRunItem(
+                BusinessId: item.BusinessId,
+                BusinessName: item.BusinessName,
+                Status: status,
+                ConflictDecision: null,
+                AuthorizedAt: null,
+                ValueText: item.SourceValue?.Text,
+                NumericValue: item.SourceValue?.RawNumber,
+                Target: item.Target,
+                ExistingBefore: item.Existing,
+                VerifiedAfter: null,
+                OriginalFingerprint: item.OriginalFingerprint,
+                WriteStage: null,
+                ErrorCode: item.Reason?.Code,
+                ErrorMessage: item.Reason?.Message);
+        }).ToArray();
+
+        var summary = GroupSubmissionExecutionService.Summarize(items);
+        var overallStatus = GroupSubmissionExecutionService.DeriveOverallStatus(summary, plan.BlockingError);
+
+        return new GroupSubmissionRunRecord(
+            RunId: $"run-{startedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..31],
+            PlanToken: plan.PlanToken ?? string.Empty,
+            ConfigurationRevision: configurationRevision,
+            DocumentId: document.Id,
+            DocumentRevision: document.Revision,
+            DocumentUrl: plan.Document?.DocumentUrl ?? documentUrl,
+            DocumentName: plan.Document?.DocumentName ?? documentName,
+            TargetDate: plan.TargetDate,
+            BusinessDateMode: plan.BusinessDateMode,
+            ConflictPolicy: plan.ConflictPolicy,
+            Trigger: "scheduled",
+            Status: overallStatus,
+            StartedAt: startedIso,
+            FinishedAt: finishedIso,
+            BlockingError: plan.BlockingError,
+            Summary: summary,
+            Diagnostics: new GroupSubmissionRunDiagnostics(false),
+            Items: items,
+            UpdatedAt: finishedIso);
+    }
+
+    private static bool IsBusyException(Exception ex) =>
+        ex is TencentOperationBusyException ||
+        (ex is GroupSubmissionExecutionException gex && gex.Code is "OperationBusy" or "ProfileBusy" or "PlanExecuting" or "RecorderBusy") ||
+        (ex is InvalidOperationException && string.Equals(ex.Message, "该操作正在进行中，请等待完成。", StringComparison.Ordinal));
+
+    private DateOnly ResolveRunScheduledDate(GroupSubmissionRunRecord run, DateOnly fallback)
+    {
+        if (DateTimeOffset.TryParse(run.StartedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var started))
+            return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(started, _timeZone).DateTime);
+        return fallback;
+    }
+
+    private DateTimeOffset? ResolveLocalTimeOnDate(DateOnly date, string timeText)
+    {
+        if (!TimeOnly.TryParseExact(timeText, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+            return null;
+
+        var local = date.ToDateTime(time);
+        if (_timeZone.IsInvalidTime(local))
+            return null;
+
+        var offset = _timeZone.IsAmbiguousTime(local)
+            ? _timeZone.GetAmbiguousTimeOffsets(local).Max()
+            : _timeZone.GetUtcOffset(local);
+        return new DateTimeOffset(local, offset);
+    }
+
+    private static DateOnly ResolveTargetDate(DateOnly localDate, string businessDateMode) =>
+        string.Equals(businessDateMode, "today", StringComparison.OrdinalIgnoreCase)
+            ? localDate
+            : localDate.AddDays(-1);
+}

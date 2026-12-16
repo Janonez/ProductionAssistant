@@ -4,6 +4,7 @@ import { useLocalData } from '../../app/LocalData'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../../components/ui/sheet'
+import { sortRunsByUpdatedAt } from './state'
 import type { GroupSubmissionRunItem, GroupSubmissionRunRecord } from './types'
 
 const triggerLabels: Record<string, string> = {
@@ -78,7 +79,7 @@ export function SubmissionHistory({
 }) {
   const local = useLocalData()
   const [runs, setRuns] = useState<GroupSubmissionRunRecord[]>(
-    () => local.peek<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: id })?.runs ?? [],
+    () => sortRunsByUpdatedAt(local.peek<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: id })?.runs ?? []),
   )
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(() => !!id && !local.peek('groupSubmission.getRuns', { documentId: id }))
@@ -100,7 +101,7 @@ export function SubmissionHistory({
     try {
       const result = await local.read<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: id }, refresh)
       if (!Array.isArray(result.runs)) throw new Error('历史记录响应无效，请重新读取。')
-      if (current === generation.current) setRuns(result.runs)
+      if (current === generation.current) setRuns(sortRunsByUpdatedAt(result.runs))
     } catch (failure) {
       if (current === generation.current) setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -113,7 +114,7 @@ export function SubmissionHistory({
 
   useEffect(() => {
     inFlight.current = false
-    setRuns(local.peek<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: id })?.runs ?? [])
+    setRuns(sortRunsByUpdatedAt(local.peek<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: id })?.runs ?? []))
     void load()
     return () => {
       generation.current++
@@ -148,7 +149,7 @@ export function SubmissionHistory({
           <ul className="m-0 list-none p-0">
             {runs.map((run, index) => {
               const meta = getRunMeta(run.status)
-              const timeText = formatDateTime(run.startedAt || run.finishedAt)
+              const timeText = formatDateTime(run.updatedAt ?? run.finishedAt ?? run.startedAt)
               const triggerText = triggerLabels[run.trigger] ?? run.trigger ?? '未记录'
               return (
                 <li key={run.runId} className="relative">
@@ -191,7 +192,7 @@ export function SubmissionHistory({
               <SheetHeader className="border-b border-border pb-4">
                 <SheetTitle>填报详情</SheetTitle>
                 <SheetDescription className="tabular-nums">
-                  {selectedRun.targetDate || '日期未记录'} · {formatDateTime(selectedRun.startedAt || selectedRun.finishedAt)}
+                  {selectedRun.targetDate || '日期未记录'} · {formatDateTime(selectedRun.updatedAt ?? selectedRun.finishedAt ?? selectedRun.startedAt)}
                 </SheetDescription>
               </SheetHeader>
               <div className="space-y-5 px-4 pb-6">
@@ -204,7 +205,7 @@ export function SubmissionHistory({
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                     <span className="pa-settings-row-desc text-muted-foreground">执行时间</span>
                     <span className="pa-settings-row-title text-foreground tabular-nums">
-                      {formatDateTime(selectedRun.startedAt || selectedRun.finishedAt)}
+                      {formatDateTime(selectedRun.updatedAt ?? selectedRun.finishedAt ?? selectedRun.startedAt)}
                     </span>
                   </div>
                   <div aria-hidden="true" className="mx-4 h-px bg-border" />
@@ -264,6 +265,38 @@ export function SubmissionHistory({
                     </p>
                   )}
                 </div>
+
+                {selectedRun.attempts && selectedRun.attempts.length > 1 && (
+                  <div className="space-y-2">
+                    <h3 className="pa-settings-group-title mb-0 text-foreground">重试记录</h3>
+                    <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+                      {[...selectedRun.attempts]
+                        .sort((a, b) => a.attemptIndex - b.attemptIndex)
+                        .map((attempt, index) => {
+                          const writtenCount = attempt.writtenItems?.length ?? 0
+                          const pendingCount = attempt.pendingItems?.length ?? 0
+                          const summaryParts: string[] = []
+                          if (writtenCount > 0) summaryParts.push(`写入 ${writtenCount} 项`)
+                          if (pendingCount > 0) summaryParts.push(`待处理 ${pendingCount} 项`)
+                          if (attempt.blockingError?.message) summaryParts.push(attempt.blockingError.message)
+                          const summaryText = summaryParts.join(' · ') || '已核对，无变更'
+                          return (
+                            <div key={`${attempt.attemptIndex}-${attempt.startedAt}`}>
+                              {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
+                              <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+                                <span className="pa-settings-row-title shrink-0 text-foreground tabular-nums">
+                                  {formatDateTime(attempt.startedAt)}
+                                </span>
+                                <span className="pa-settings-row-desc min-w-0 truncate text-right text-muted-foreground">
+                                  {summaryText}
+                                </span>
+                              </div>
+                            </div>
+                          )
+                        })}
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}

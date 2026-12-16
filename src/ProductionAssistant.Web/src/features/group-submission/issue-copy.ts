@@ -780,7 +780,10 @@ export function buildWorkbenchIssues(
   }
 }
 
-export function buildRunIssueItems(run: GroupSubmissionRunRecord): WorkbenchIssueItem[] {
+export function buildRunIssueItems(
+  run: GroupSubmissionRunRecord,
+  options?: { includeMissingData?: boolean; allowConflictDecision?: boolean },
+): WorkbenchIssueItem[] {
   const issues: WorkbenchIssueItem[] = []
   for (const item of run.items ?? []) {
     if (item.status === 'uncertain') {
@@ -793,6 +796,36 @@ export function buildRunIssueItems(run: GroupSubmissionRunRecord): WorkbenchIssu
         category: 'busy',
         action: { kind: 'open-document', label: '打开文档核对' },
         technicalDetail: buildTechnicalDetail(item.errorCode || 'WriteStateUncertain', item.errorMessage, item.writeStage ? `阶段：${item.writeStage}` : undefined),
+      })
+      continue
+    }
+
+    if (item.status === 'conflict_pending' && options?.allowConflictDecision) {
+      const existingText = item.existingBefore?.displayText?.trim() || item.existingBefore?.rawValue?.trim() || '已有内容'
+      const nextText = item.valueText?.trim() || (item.numericValue != null ? String(item.numericValue) : '新值')
+      issues.push({
+        key: `run-conflict:${item.businessId}`,
+        businessId: item.businessId,
+        title: item.businessName,
+        reason: `表格里已有 ${existingText}，本次数据为 ${nextText}`,
+        severity: 'decision',
+        category: 'conflict',
+        action: { kind: 'conflict-decision', businessId: item.businessId },
+        technicalDetail: buildTechnicalDetail(item.errorCode || 'ValueConflict', item.errorMessage),
+      })
+      continue
+    }
+
+    if (item.status === 'missing_data' && options?.includeMissingData) {
+      issues.push({
+        key: `run-missing:${item.businessId}`,
+        businessId: item.businessId,
+        title: item.businessName,
+        reason: item.errorMessage?.trim() || '数据来源暂未录完，补齐后会自动重试',
+        severity: 'blocking',
+        category: 'missing_data',
+        action: { kind: 'configure', label: '查看配置' },
+        technicalDetail: buildTechnicalDetail(item.errorCode || 'MissingData', item.errorMessage),
       })
       continue
     }
@@ -810,5 +843,6 @@ export function buildRunIssueItems(run: GroupSubmissionRunRecord): WorkbenchIssu
       })
     }
   }
+  issues.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
   return issues
 }

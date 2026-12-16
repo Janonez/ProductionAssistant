@@ -22,6 +22,9 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         Assert.Equal("09:00", initial.Rules.Time);
         Assert.Equal("yesterday", initial.Rules.BusinessDateMode);
         Assert.Equal("ask", initial.Rules.ConflictPolicy);
+        Assert.Equal(30, initial.Rules.RetryMinutes);
+        Assert.Equal("14:00", initial.Rules.RetryUntil);
+        Assert.Equal(30, initial.Rules.MissedRunAlertDelayMinutes);
         Assert.Empty(initial.Businesses);
         Assert.False(File.Exists(FilePath));
         var saved = Store.Save(Json(new { revision = 0, rules = initial.Rules with { Automatic = true } }), Document, [Source]);
@@ -38,13 +41,15 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         var invalid = Store.Save(Json(new
         {
             revision = 0,
-            rules = rules with { Time = "24:00", Weekdays = [], RetryMinutes = 0, RetryUntil = "9:00", BusinessDateMode = "tomorrow", ConflictPolicy = "overwrite" }
+            rules = rules with { Time = "24:00", Weekdays = [], RetryMinutes = 0, RetryUntil = "9:00", BusinessDateMode = "tomorrow", ConflictPolicy = "overwrite", MissedRunAlertDelayMinutes = -1 }
         }), Document, [Source]);
         Assert.Null(invalid.Configuration);
         Assert.Equal(
-            new[] { "rules.businessDateMode", "rules.conflictPolicy", "rules.retryMinutes", "rules.retryUntil", "rules.time", "rules.weekdays" },
+            new[] { "rules.businessDateMode", "rules.conflictPolicy", "rules.missedRunAlertDelayMinutes", "rules.retryMinutes", "rules.retryUntil", "rules.time", "rules.weekdays" },
             invalid.FieldErrors!.Keys.Order());
-        var invalidDeadline = Store.Save(Json(new { revision = 0, rules = rules with { Weekdays = [1, 1], RetryUntil = rules.Time } }), Document, [Source]);
+        var overMaxRetry = Store.Save(Json(new { revision = 0, rules = rules with { RetryMinutes = 181 } }), Document, [Source]);
+        Assert.Contains("rules.retryMinutes", overMaxRetry.FieldErrors!.Keys);
+        var invalidDeadline = Store.Save(Json(new { revision = 0, rules = rules with { Weekdays = [1, 1], MissingData = "skip", RetryUntil = rules.Time } }), Document, [Source]);
         Assert.Contains("rules.retryUntil", invalidDeadline.FieldErrors!.Keys);
         Assert.Contains("rules.weekdays", invalidDeadline.FieldErrors.Keys);
         Assert.Equal(0, Store.Read(Document, [Source]).Revision);
@@ -78,15 +83,17 @@ public sealed class GroupSubmissionConfigurationTests : IDisposable
         Assert.Equal(2, view.Revision);
         Assert.Equal("yesterday", view.Rules.BusinessDateMode);
         Assert.Equal("ask", view.Rules.ConflictPolicy);
+        Assert.Equal(30, view.Rules.MissedRunAlertDelayMinutes);
 
         var updated = store.Save(Json(new
         {
             revision = 2,
-            rules = view.Rules with { BusinessDateMode = "today", ConflictPolicy = "skip" }
+            rules = view.Rules with { BusinessDateMode = "today", ConflictPolicy = "skip", MissedRunAlertDelayMinutes = 45 }
         }), Document, [Source]);
         Assert.NotNull(updated.Configuration);
         Assert.Equal("today", updated.Configuration.Rules.BusinessDateMode);
         Assert.Equal("skip", updated.Configuration.Rules.ConflictPolicy);
+        Assert.Equal(45, updated.Configuration.Rules.MissedRunAlertDelayMinutes);
 
         var reloaded = store.Read(Document, [Source]);
         Assert.Equal(3, reloaded.Revision);

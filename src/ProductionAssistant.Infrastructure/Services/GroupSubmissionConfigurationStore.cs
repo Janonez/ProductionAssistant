@@ -11,23 +11,28 @@ public sealed record GroupSubmissionRules(
     string Time,
     int[] Weekdays,
     string MissingData,
-    int RetryMinutes,
-    string RetryUntil,
+    int RetryMinutes = GroupSubmissionRules.DefaultRetryMinutes,
+    string RetryUntil = GroupSubmissionRules.DefaultRetryUntil,
     string BusinessDateMode = GroupSubmissionRules.DefaultBusinessDateMode,
-    string ConflictPolicy = GroupSubmissionRules.DefaultConflictPolicy)
+    string ConflictPolicy = GroupSubmissionRules.DefaultConflictPolicy,
+    int MissedRunAlertDelayMinutes = GroupSubmissionRules.DefaultMissedRunAlertDelayMinutes)
 {
+    public const int DefaultRetryMinutes = 30;
+    public const string DefaultRetryUntil = "14:00";
     public const string DefaultBusinessDateMode = "yesterday";
     public const string DefaultConflictPolicy = "ask";
+    public const int DefaultMissedRunAlertDelayMinutes = 30;
 
     public static GroupSubmissionRules Defaults() => new(
         false,
         "09:00",
         [1, 2, 3, 4, 5, 6, 0],
         "wait",
-        10,
-        "18:00",
+        DefaultRetryMinutes,
+        DefaultRetryUntil,
         DefaultBusinessDateMode,
-        DefaultConflictPolicy);
+        DefaultConflictPolicy,
+        DefaultMissedRunAlertDelayMinutes);
 }
 
 public sealed record GroupSubmissionSource(
@@ -787,10 +792,13 @@ public sealed class GroupSubmissionConfigurationStore(string path, Action<string
         var missingLabel = value.BusinessDateMode == "today" ? "当日" : "昨日";
         if (value.MissingData is not ("wait" or "skip")) errors["rules.missingData"] = $"请选择{missingLabel}数据没录完时的处理方式。";
         if (value.RetryMinutes <= 0) errors["rules.retryMinutes"] = "重试间隔必须为正整数。";
+        else if (value.RetryMinutes > 180) errors["rules.retryMinutes"] = "重试间隔不能超过 180 分钟。";
         if (!validUntil) errors["rules.retryUntil"] = "请输入有效时间，格式为 HH:mm。";
-        else if (value.MissingData == "wait" && validTime && until <= time) errors["rules.retryUntil"] = "最晚时间必须晚于执行时间。";
+        else if (validTime && until <= time) errors["rules.retryUntil"] = "重试截止时间必须晚于执行时间。";
         if (value.ConflictPolicy is not ("ask" or "skip"))
             errors["rules.conflictPolicy"] = "请选择目标格已有不同内容时的处理方式。";
+        if (value.MissedRunAlertDelayMinutes < 0)
+            errors["rules.missedRunAlertDelayMinutes"] = "未运行告警延迟不能为负数。";
     }
 
     private static GroupSubmissionPosition? NormalizeSavePosition(GroupSubmissionPosition? position, bool allowUnconfigured, bool allowInvalid)

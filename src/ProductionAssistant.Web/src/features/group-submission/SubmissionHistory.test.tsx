@@ -139,4 +139,80 @@ describe('SubmissionHistory', () => {
     })
     expect(invoke).toHaveBeenCalledTimes(2)
   })
+
+  it('sorts runs by updatedAt descending and renders retry attempts section only when attempts > 1', async () => {
+    const scheduledMerged = makeRun({
+      runId: 'run-sched',
+      trigger: 'scheduled',
+      status: 'completed',
+      startedAt: '2026-12-15T08:40:00+08:00',
+      finishedAt: '2026-12-15T11:00:00+08:00',
+      updatedAt: '2026-12-15T11:00:00+08:00',
+      attempts: [
+        {
+          attemptIndex: 1,
+          startedAt: '2026-12-15T08:40:00+08:00',
+          finishedAt: '2026-12-15T08:40:10+08:00',
+          triggerReason: 'scheduled',
+          writtenItems: ['下料量'],
+          pendingItems: ['焊接量'],
+        },
+        {
+          attemptIndex: 2,
+          startedAt: '2026-12-15T11:00:00+08:00',
+          finishedAt: '2026-12-15T11:00:08+08:00',
+          triggerReason: 'retry',
+          writtenItems: ['焊接量'],
+          pendingItems: [],
+        },
+      ],
+    })
+    const manualRun = makeRun({
+      runId: 'run-manual',
+      trigger: 'manual',
+      status: 'completed',
+      startedAt: '2026-12-15T09:30:00+08:00',
+      finishedAt: '2026-12-15T09:30:05+08:00',
+      updatedAt: '2026-12-15T09:30:05+08:00',
+      attempts: [
+        {
+          attemptIndex: 1,
+          startedAt: '2026-12-15T09:30:00+08:00',
+          finishedAt: '2026-12-15T09:30:05+08:00',
+          triggerReason: 'manual',
+          writtenItems: ['下料量'],
+          pendingItems: [],
+        },
+      ],
+    })
+    invoke.mockResolvedValue({ runs: [manualRun, scheduledMerged] })
+
+    await act(async () => {
+      root.render(<SubmissionHistory id="doc-1" />)
+    })
+
+    const region = container.querySelector('[aria-label="集团填报历史"]')!
+    const rowButtons = [...region.querySelectorAll<HTMLButtonElement>('button')]
+    expect(rowButtons).toHaveLength(2)
+    expect(rowButtons[0].textContent).toContain('自动填报')
+    expect(rowButtons[1].textContent).toContain('手动填报')
+
+    await act(async () => {
+      rowButtons[0].click()
+    })
+    let sheet = document.querySelector('[data-slot="sheet-content"]')!
+    expect(sheet.textContent).toContain('重试记录')
+    expect(sheet.textContent).toContain('写入 1 项 · 待处理 1 项')
+
+    const closeBtn = [...sheet.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('关闭'))!
+    await act(async () => {
+      closeBtn.click()
+    })
+
+    await act(async () => {
+      rowButtons[1].click()
+    })
+    sheet = document.querySelector('[data-slot="sheet-content"]')!
+    expect(sheet.textContent).not.toContain('重试记录')
+  })
 })

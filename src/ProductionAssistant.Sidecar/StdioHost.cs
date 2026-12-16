@@ -34,6 +34,8 @@ internal sealed class StdioHost : IBridgeHost
     {
         StartupTrace.WriteLifecycle(_output, _startupId, "Ready");
         var tasks = new List<Task>();
+        using var schedulerCts = new CancellationTokenSource();
+        var schedulerTask = RunGroupSubmissionSchedulerLoopAsync(schedulerCts.Token);
         try
         {
             while (await _input.ReadLineAsync() is { } line)
@@ -50,13 +52,34 @@ internal sealed class StdioHost : IBridgeHost
         }
         finally
         {
+            schedulerCts.Cancel();
             _dispatcher.CancelAll();
+            tasks.Add(schedulerTask);
             var completion = Task.WhenAll(tasks);
             if (await Task.WhenAny(completion, Task.Delay(TimeSpan.FromSeconds(10))) != completion)
                 Mark("等待在途请求超过 10 秒，宿主结束。");
             await AutomationLauncher.ShutdownAsync();
         }
         return 0;
+    }
+
+    private async Task RunGroupSubmissionSchedulerLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await _dispatcher.TickGroupSubmissionSchedulerAsync(cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Mark($"集团填报后台调度循环异常（{ex.GetType().Name}）。");
+        }
     }
 
     private async Task HandleLineAsync(string line)
