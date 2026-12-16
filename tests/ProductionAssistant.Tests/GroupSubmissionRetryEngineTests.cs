@@ -252,6 +252,99 @@ public sealed class GroupSubmissionRetryEngineTests : IDisposable
         Assert.Single(events);
     }
 
+    [Fact]
+    public void Module_level_scheduler_flag_enables_only_tencent_sheet_scheduler_in_development()
+    {
+        var baseDir = Path.Combine(_directory, "env-enabled");
+        Directory.CreateDirectory(baseDir);
+        File.WriteAllText(Path.Combine(baseDir, "appsettings.Development.json"), """
+        {
+          "Scheduler": {
+            "Enabled": false,
+            "GroupSubmissionSchedulerEnabled": true
+          }
+        }
+        """);
+
+        var resolved = RuntimeEnvironment.Resolve(["--environment", "Development"], null, baseDir, _directory);
+        Assert.False(resolved.SchedulerEnabled);
+        Assert.True(resolved.GroupSubmissionSchedulerEnabled);
+        Assert.True(TencentSheetTaskScheduler.IsAvailableFor(resolved));
+
+        var disabledDir = Path.Combine(_directory, "env-disabled");
+        Directory.CreateDirectory(disabledDir);
+        File.WriteAllText(Path.Combine(disabledDir, "appsettings.Development.json"), """
+        {
+          "Scheduler": {
+            "Enabled": false,
+            "GroupSubmissionSchedulerEnabled": false
+          }
+        }
+        """);
+
+        var disabled = RuntimeEnvironment.Resolve(["--environment", "Development"], null, disabledDir, _directory);
+        Assert.False(disabled.SchedulerEnabled);
+        Assert.False(disabled.GroupSubmissionSchedulerEnabled);
+        Assert.False(TencentSheetTaskScheduler.IsAvailableFor(disabled));
+
+        var docGuid = "0123456789abcdef0123456789abcdef";
+        var expectedTaskName = $"ProductionAssistant-{RuntimeEnvironment.Current.Name}-TencentSheet-{docGuid}";
+        Assert.Equal(expectedTaskName, TencentSheetTaskScheduler.TaskName(docGuid));
+
+        var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
+        var xml = TencentSheetTaskScheduler.CreateGroupSubmissionXml(docGuid, @"C:\app\ProductionAssistant.Sidecar.exe", "S-1-5-18", rules);
+        Assert.Contains($"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {TencentSheetTaskScheduler.GroupSubmissionTaskType} --task-id {docGuid}", xml);
+    }
+
+    [Fact]
+    public void Automation_launcher_parses_and_validates_target_date_arguments()
+    {
+        Assert.Null(AutomationLauncher.ParseTargetDateOverride(null));
+        Assert.Null(AutomationLauncher.ParseTargetDateOverride("   "));
+        Assert.Equal("2026-12-25", AutomationLauncher.ParseTargetDateOverride(" 2026-12-25 "));
+
+        Assert.Equal("2026-12-25", AutomationLauncher.ReadTargetDateArgument(["--run-automation-task", "--target-date", "2026-12-25"]));
+        Assert.Equal("2026-12-26", AutomationLauncher.ReadTargetDateArgument(["--target-date=2026-12-26"]));
+        Assert.Null(AutomationLauncher.ReadTargetDateArgument(["--run-automation-task", "--task-type", "group_submission"]));
+
+        Assert.Throws<ArgumentException>(() => AutomationLauncher.ParseTargetDateOverride("2026/12/25"));
+        Assert.Throws<ArgumentException>(() => AutomationLauncher.ParseTargetDateOverride("2026-02-30"));
+        Assert.Throws<ArgumentException>(() => AutomationLauncher.ParseTargetDateOverride("abc"));
+        Assert.Throws<ArgumentException>(() => AutomationLauncher.ReadTargetDateArgument(["--target-date"]));
+    }
+
+    [Fact]
+    public async Task Explicit_target_date_override_flows_through_scheduled_attempt()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 40, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        var runsStore = new GroupSubmissionRunsStore(RunsPath);
+        var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
+        var configView = CreateConfigView(rules);
+
+        string? observedTargetDate = null;
+        var engine = new GroupSubmissionRetryEngine(
+            contextLoader: _ => Task.FromResult((configView, (GroupSubmissionDocument?)Document, (string?)DocumentUrl, (string?)"集团月报")),
+            prepareRunAsync: (req, cfg, doc, url, ct) =>
+            {
+                observedTargetDate = req.TargetDate;
+                return Task.FromResult(MakePlan("plan-future", req.TargetDate!, [ReadyItem("b1", "下料")]));
+            },
+            executeRunAsync: (req, ct) =>
+            {
+                var iso = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+                return Task.FromResult(MakeRunRecord("run-future", "2026-12-25", "completed", iso, [RunItem("b1", "下料", "completed")]));
+            },
+            runsStore: runsStore,
+            timeProvider: clock,
+            timeZone: tz);
+
+        var run = await engine.RunScheduledAttemptAsync(targetDate: "2026-12-25");
+        Assert.Equal("2026-12-25", observedTargetDate);
+        Assert.Equal("2026-12-25", run.TargetDate);
+        Assert.Equal("completed", run.Status);
+    }
+
     private static GroupSubmissionConfigurationView CreateConfigView(GroupSubmissionRules rules) =>
         new(1, [], rules, true, null, [], new GroupSubmissionReadiness(1, 1, 0, 0, 0, []));
 

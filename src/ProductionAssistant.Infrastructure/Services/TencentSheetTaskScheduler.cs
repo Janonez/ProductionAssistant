@@ -40,22 +40,20 @@ public static class TencentSheetTaskScheduler
     public static DateTimeOffset? NextGroupSubmissionRun(GroupSubmissionRules rules, bool hasBusiness, DateTimeOffset now, TimeZoneInfo timeZone) =>
         rules.Automatic && hasBusiness ? WeeklySchedule.Create(rules.Weekdays, [rules.Time]).Next(now, timeZone) : null;
 
-    public static bool IsAvailable => RuntimeEnvironment.Current.SchedulerEnabled;
+    public static bool IsAvailableFor(RuntimeEnvironmentInfo env) =>
+        env.SchedulerEnabled || env.GroupSubmissionSchedulerEnabled;
+
+    public static bool IsAvailable => IsAvailableFor(RuntimeEnvironment.Current);
+
     public static string TaskName(string id)
     {
         if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidOperationException("任务标识无效。");
         return "ProductionAssistant-" + RuntimeEnvironment.Current.Name + "-TencentSheet-" + id;
     }
 
-    public static string GroupSubmissionTaskName(string documentId)
-    {
-        if (!Guid.TryParseExact(documentId, "N", out _)) throw new InvalidOperationException("文档标识无效。");
-        return "ProductionAssistant-" + RuntimeEnvironment.Current.Name + "-GroupSubmission-" + documentId;
-    }
-
     public static string CreateGroupSubmissionXml(string documentId, string executable, string userId, GroupSubmissionRules rules)
     {
-        _ = GroupSubmissionTaskName(documentId);
+        _ = TaskName(documentId);
         ArgumentNullException.ThrowIfNull(rules);
         var schedule = WeeklySchedule.Create(rules.Weekdays, [rules.Time]);
         XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
@@ -77,9 +75,10 @@ public static class TencentSheetTaskScheduler
         if (!IsAvailable || string.IsNullOrWhiteSpace(documentId) || !Guid.TryParseExact(documentId, "N", out _))
             return;
 
+        var taskName = TaskName(documentId);
         if (!rules.Automatic)
         {
-            try { await RunAsync(["/Delete", "/TN", GroupSubmissionTaskName(documentId), "/F"]); }
+            try { await RunAsync(["/Delete", "/TN", taskName, "/F"]); }
             catch (InvalidOperationException) { }
             return;
         }
@@ -92,7 +91,7 @@ public static class TencentSheetTaskScheduler
         try
         {
             await File.WriteAllTextAsync(path, CreateGroupSubmissionXml(documentId, executable, WindowsIdentity.GetCurrent().User!.Value, rules), Encoding.Unicode);
-            await RunAsync(["/Create", "/TN", GroupSubmissionTaskName(documentId), "/XML", path, "/F"]);
+            await RunAsync(["/Create", "/TN", taskName, "/XML", path, "/F"]);
         }
         finally { File.Delete(path); }
     }

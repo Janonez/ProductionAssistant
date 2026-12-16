@@ -100,18 +100,19 @@ internal static class AppServices
             resolvedDocResolver,
             utcNowProvider);
     }
-    internal static async Task<int> RunGroupSubmissionScheduledTaskAsync(string documentId, CancellationToken cancellationToken = default)
+    internal static async Task<int> RunGroupSubmissionScheduledTaskAsync(
+        string documentId,
+        string? targetDate = null,
+        CancellationToken cancellationToken = default)
     {
         var jobs = TencentSheetTaskHandler.Load().OfType<System.Text.Json.Nodes.JsonObject>().ToArray();
         var job = jobs.FirstOrDefault(item => string.Equals((string?)item["id"], documentId, StringComparison.Ordinal));
         if (job is null)
             return (int)Models.DailyReportExitCode.JobNotFound;
 
-        var docUrl = (string?)job["config"]?["documentUrl"];
-        var document = new GroupSubmissionDocument(documentId, (int?)job["configRevision"] ?? 0);
         var dispatcher = new OperationDispatcher(new HeadlessDiagnosticHost());
         var engine = dispatcher.CreateGroupSubmissionRetryEngine();
-        var run = await engine.RunScheduledAttemptAsync(cancellationToken: cancellationToken);
+        var run = await engine.RunScheduledAttemptAsync(targetDate: targetDate, cancellationToken: cancellationToken);
         return run.Status is "completed" or "succeeded" or "partial" ? 0 : 1;
     }
 

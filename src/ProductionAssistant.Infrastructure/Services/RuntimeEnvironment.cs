@@ -6,7 +6,8 @@ public sealed record RuntimeEnvironmentInfo(
     string Name,
     string Source,
     string DefaultDataDirectory,
-    bool SchedulerEnabled)
+    bool SchedulerEnabled,
+    bool GroupSubmissionSchedulerEnabled = false)
 {
     public bool IsDevelopment => Name == RuntimeEnvironment.Development;
 }
@@ -81,7 +82,12 @@ public static class RuntimeEnvironment
         var dataDirectory = name == Development
             ? Path.Combine(productionDirectory, Development)
             : productionDirectory;
-        return new(name, source, dataDirectory, ReadSchedulerEnabled(baseDirectory, name));
+        return new(
+            name,
+            source,
+            dataDirectory,
+            ReadSchedulerEnabled(baseDirectory, name),
+            ReadGroupSubmissionSchedulerEnabled(baseDirectory, name));
     }
 
     public static void WriteStartupSummary()
@@ -92,6 +98,7 @@ public static class RuntimeEnvironment
             File.AppendAllText(Path.Combine(LogDirectory, "startup.log"),
                 $"[{DateTimeOffset.Now:O}] Environment: {Current.Name}; " +
                 $"Scheduler: {(Current.SchedulerEnabled ? "Enabled" : "Disabled")}; " +
+                $"GroupSubmissionScheduler: {(Current.GroupSubmissionSchedulerEnabled ? "Enabled" : "Disabled")}; " +
                 $"Storage: {DataDirectory}{Environment.NewLine}");
         }
         catch
@@ -133,6 +140,23 @@ public static class RuntimeEnvironment
                scheduler.TryGetProperty("Enabled", out var enabled)
             ? enabled.GetBoolean()
             : name == Production;
+    }
+
+    private static bool ReadGroupSubmissionSchedulerEnabled(string baseDirectory, string name)
+    {
+        var path = Path.Combine(baseDirectory, $"appsettings.{name}.json");
+        if (!File.Exists(path)) return false;
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        if (document.RootElement.TryGetProperty("Scheduler", out var scheduler) &&
+            scheduler.TryGetProperty("GroupSubmissionSchedulerEnabled", out var nested))
+        {
+            return nested.ValueKind is JsonValueKind.True or JsonValueKind.False && nested.GetBoolean();
+        }
+        if (document.RootElement.TryGetProperty("GroupSubmissionSchedulerEnabled", out var topLevel))
+        {
+            return topLevel.ValueKind is JsonValueKind.True or JsonValueKind.False && topLevel.GetBoolean();
+        }
+        return false;
     }
 
     private static string Normalize(string name) => name.Trim() switch
