@@ -552,10 +552,10 @@ describe('SubmissionWorkbench', () => {
       trigger: 'scheduled',
       status: 'partial',
       targetDate: '2026-12-14',
-      startedAt: '2026-12-15T08:40:00+08:00',
-      finishedAt: '2026-12-15T08:40:20+08:00',
-      updatedAt: '2026-12-15T08:40:20+08:00',
-      nextRetryAt: '2026-12-15T09:10:00+08:00',
+      startedAt: new Date(2026, 11, 15, 8, 40, 0, 0).toISOString(),
+      finishedAt: new Date(2026, 11, 15, 8, 40, 20, 0).toISOString(),
+      updatedAt: new Date(2026, 11, 15, 8, 40, 20, 0).toISOString(),
+      nextRetryAt: new Date(2026, 11, 15, 9, 10, 0, 0).toISOString(),
       summary: {
         total: 3,
         attempted: 1,
@@ -597,7 +597,7 @@ describe('SubmissionWorkbench', () => {
       ],
     }
 
-    const nowMs = Date.parse('2026-12-15T08:45:00+08:00')
+    const nowMs = new Date(2026, 11, 15, 8, 45, 0, 0).getTime()
     await renderWorkbench({
       runs: [scheduledPartialRun],
       businessDate: '2026-12-14',
