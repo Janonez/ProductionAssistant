@@ -56,22 +56,20 @@ shadcn-admin 部分组件已在 shadcn/ui 基础上定制，不能仅因官方�
 
 ## 4. 统一视觉语言与字体
 
-后续业务页面遵守 shadcn-admin 的设计体系，统一颜色和主题变量、字号层级、按钮和输入框、表格和弹窗及菜单、间距和圆角及边框、交互反馈、图标来源和暗色模式适配。图标沿用项目已使用的 Lucide 体系。
+后续业务页面遵守统一的纯 Apple HIG（实心表面分层、苹果系统蓝 `#007AFF`/`#0A84FF`、弱发丝线边框、`tabular-nums`、设置与配置页采用 Inset Grouped Form）与 shadcn/ui 设计体系，统一颜色和主题变量、字号层级、按钮和输入框、表格和弹窗及菜单、间距和圆角及边框、交互反馈、图标来源和暗色模式适配。图标沿用项目已使用的 Lucide 体系。
 
-不允许每个业务页面形成独立视觉风格。没有明确需求时，不自行增加渐变、装饰性卡片、复杂动画或其他上游不存在的元素。
+不允许每个业务页面形成独立视觉风格，禁止“盒子套盒子”和硬编码色值。没有明确需求时，不自行增加渐变、装饰性卡片、复杂动画或其他上游不存在的元素。
 
-**当前试验字体：Inter Variable + Noto Sans SC Variable，最终选择待用户在 Electron 中验收确认。**
+**标准字体栈：`"Inter Variable", "Noto Sans SC Variable", sans-serif`。**
 
-- 当前试验顺序为 `"Inter Variable", "Noto Sans SC Variable", sans-serif`：英文、数字优先 Inter，中文回退到 Noto Sans SC；使用已本地安装的可变字体。
-- 字体试验保留 shadcn-admin 的配色、字号层级、字重、组件尺寸及间距，不使用额外字重、阴影或缩放掩盖问题，不添加永久字体切换功能。
+- 英文、数字优先 Inter，中文回退到 Noto Sans SC；使用已本地安装的可变字体，仅允许 `400`、`500`、`600`、`700` 标准字重。
 - 字体核查需同时检查 computed 样式、实际资源加载和渲染字形来源；仅有 CSS 声明或 `document.fonts.check` 不能证明实际中文字体正确。
-- 用户确认后再将字体选择更新为正式规范，不能提前认定试验方案已获验收。
 
 迁移按授权阶段推进。尚未迁移的旧页面、iframe 和旧 portal 可暂时保留现有样式边界；不能通过全局 reset 或覆盖旧 token 强行统一。完整主题适配按对应阶段验收，不将过渡状态作为新增独立风格的依据。
 
 ## 5. 保留业务架构与调用链
 
-保持现有 `React → Bridge → Electron IPC → Sidecar → .NET` 架构，并兼容共享前端的 WinUI 宿主。
+保持现有 `React → Bridge → Electron IPC → Sidecar → .NET` 架构（历史 WinUI 3 / WebView2 过渡宿主已于 PR #113 彻底剔除）。
 
 - 保留业务 query 路由、`loadId` 语义、业务状态与数据逻辑、统一 Bridge、Sidecar 操作权限、数据和配置格式以及自动化任务运行逻辑。
 - 保留现有懒加载、Suspense、LoadBoundary、RouteReady、设置与错误反馈；UI 移植不能变成业务逻辑重写。
@@ -95,10 +93,10 @@ shadcn-admin 部分组件已在 shadcn/ui 基础上定制，不能仅因官方�
 
 1. 构建和自动测试是否通过，包括适用的前端测试、完整 `verify.ps1` 及共享 dist 检查。
 2. 组件与布局是否符合 shadcn-admin 和实际采用的 shadcn/ui 源码设计。
-3. Electron Development 实际窗口是否正常，包括窗口尺寸、内容滚动、路由刷新及字体加载；共享前端还需关注 WinUI 兼容性。
+3. Electron Development 实际窗口是否正常，包括窗口尺寸、内容滚动、路由刷新及字体加载。
 4. 原有业务是否正常；浏览器无宿主检查或 mock 不能代替真实 Bridge / Sidecar 业务验收。
 5. 是否通过用户人工视觉验收。未做的项目明确标为待验收，不能因为构建通过就宣布 UI 完成。
 
 不再为每一批 UI 迁移自行生成第二套独立 HTML Demo。优先在真实 React 应用中开发，由用户在 Electron 中验收；如仓库现行有效规则明确要求其他前置流程，先报告冲突。
 
-本规范不扩大运行、数据写入、部署、提交或发布授权；具体流程仍遵守项目 AGENTS.md 和当前任务范围。未经授权不启动 Electron / WinUI 或操作正式数据。
+本规范不扩大运行、数据写入、部署、提交或发布授权；具体流程仍遵守项目 AGENTS.md 和当前任务范围。未经授权不启动 Electron 或操作正式数据。
