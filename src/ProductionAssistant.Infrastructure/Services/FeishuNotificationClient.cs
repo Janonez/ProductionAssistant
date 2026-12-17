@@ -18,7 +18,7 @@ public sealed class FeishuNotificationClient
 {
     private const string TokenEndpoint = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal";
     private const string MessageEndpoint = "https://open.feishu.cn/open-apis/im/v1/messages";
-    public const string RetryCardHint = "软件未打开时，点击重试无响应";
+    public const string RetryCardHint = "软件未在后台运行时，点击重试无响应";
 
     private static readonly ConcurrentDictionary<string, (string Token, DateTimeOffset ExpiresAt)> TokenCache = new(StringComparer.Ordinal);
     private readonly HttpClient _http;

@@ -201,6 +201,7 @@ public sealed class NotificationServiceTests
                 service);
             Assert.True(sentWeld);
 
+            Assert.Equal("软件未在后台运行时，点击重试无响应", FeishuNotificationClient.RetryCardHint);
             Assert.Equal(8, handler.MessagePayloads.Count);
 
             // Retryable cards (indices 0, 1, 3) MUST contain retry button & RetryCardHint

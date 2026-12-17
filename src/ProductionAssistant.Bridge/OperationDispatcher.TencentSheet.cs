@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ProductionAssistant.Automation;
 using ProductionAssistant.Data;
+using ProductionAssistant.Models;
 using ProductionAssistant.Services;
 
 namespace ProductionAssistant;
@@ -875,9 +877,55 @@ public sealed partial class OperationDispatcher
         throw new InvalidOperationException("不支持的位置录制操作。");
     }
 
+    private readonly ConcurrentDictionary<int, Task> _pendingNotifications = new();
+    private int _pendingNotificationSeq;
+
+    private void TrackNotification(Func<Task> sendAsync, string label)
+    {
+        var id = Interlocked.Increment(ref _pendingNotificationSeq);
+        var task = Task.Run(async () =>
+        {
+            try
+            {
+                await sendAsync();
+            }
+            catch (Exception ex)
+            {
+                _host.Mark($"group-submission-notification-failed:{label}:{ex.GetType().Name}");
+            }
+        });
+        _pendingNotifications[id] = task;
+        _ = task.ContinueWith(
+            _ => _pendingNotifications.TryRemove(id, out _),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    internal async Task DrainPendingNotificationsAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        var pending = _pendingNotifications.Values.ToArray();
+        if (pending.Length == 0)
+            return;
+
+        try
+        {
+            var allTask = Task.WhenAll(pending);
+            var completed = await Task.WhenAny(allTask, Task.Delay(timeout, cancellationToken));
+            if (completed != allTask)
+                _host.Mark($"group-submission-notification-drain-timeout:{timeout.TotalSeconds:0.#}s");
+        }
+        catch (OperationCanceledException)
+        {
+            _host.Mark("group-submission-notification-drain-cancelled");
+        }
+    }
+
     internal GroupSubmissionRetryEngine CreateGroupSubmissionRetryEngine(
         TimeProvider? timeProvider = null,
-        TimeZoneInfo? timeZone = null)
+        TimeZoneInfo? timeZone = null,
+        Func<GroupSubmissionMissedRunDetected, Task>? notifyMissedRunAsync = null,
+        Func<GroupSubmissionRunRecord, Task>? notifyScheduledRunAsync = null)
     {
         var runsStore = AppServices.CreateGroupSubmissionRunsStore(diagnostic: _host.Mark);
         DataCatalog? lastLiveCatalog = null;
@@ -934,20 +982,16 @@ public sealed partial class OperationDispatcher
 
         engine.MissedRunDetected += missed =>
         {
-            _ = Task.Run(async () =>
-            {
-                try { await GroupSubmissionNotificationDispatcher.NotifyMissedRunAsync(_groupSubmissionNotifications, missed); }
-                catch { /* 通知失败不得影响调度器 */ }
-            });
+            TrackNotification(
+                () => (notifyMissedRunAsync ?? (m => GroupSubmissionNotificationDispatcher.NotifyMissedRunAsync(_groupSubmissionNotifications, m)))(missed),
+                "missed-run");
         };
 
         engine.ScheduledRunCompleted += run =>
         {
-            _ = Task.Run(async () =>
-            {
-                try { await GroupSubmissionNotificationDispatcher.NotifyScheduledRunAsync(_groupSubmissionNotifications, run); }
-                catch { /* 通知失败不得影响调度器 */ }
-            });
+            TrackNotification(
+                () => (notifyScheduledRunAsync ?? (r => GroupSubmissionNotificationDispatcher.NotifyScheduledRunAsync(_groupSubmissionNotifications, r)))(run),
+                "scheduled-run");
         };
 
         return engine;
