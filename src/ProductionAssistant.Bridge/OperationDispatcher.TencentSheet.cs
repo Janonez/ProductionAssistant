@@ -896,7 +896,7 @@ public sealed partial class OperationDispatcher
         });
         _pendingNotifications[id] = task;
         _ = task.ContinueWith(
-            _ => _pendingNotifications.TryRemove(id, out _),
+            _ => _pendingNotifications.TryRemove(id, out Task? _),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
