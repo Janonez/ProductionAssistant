@@ -8,7 +8,13 @@ public static class NotionFillTaskScheduler
 {
     private const string TaskPrefix = "ProductionAssistant-NotionFill-";
     public static bool IsSchedulingAvailable => RuntimeEnvironment.Current.SchedulerEnabled;
-    public static string TaskName(string jobId) => TaskPrefix + jobId;
+    public static string TaskName(string jobId, string? environmentName = null)
+    {
+        var env = string.IsNullOrWhiteSpace(environmentName) ? RuntimeEnvironment.Current.Name : environmentName.Trim();
+        return string.Equals(env, RuntimeEnvironment.Production, StringComparison.OrdinalIgnoreCase)
+            ? TaskPrefix + jobId
+            : $"ProductionAssistant-{env}-NotionFill-{jobId}";
+    }
 
     public static string NormalizeRunTime(string value) =>
         TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
@@ -23,31 +29,53 @@ public static class NotionFillTaskScheduler
             "/F", "/IT", "/RL", "LIMITED", "/RU", Environment.UserName];
     }
 
-    public static async Task<(bool Succeeded, string Message)> InstallAsync(string jobId, string runTime)
+    public static async Task<(bool Succeeded, string Message)> InstallAsync(
+        string jobId,
+        string runTime,
+        ISystemTaskSchedulerBackend? backend = null)
     {
         if (!IsSchedulingAvailable) return (false, "Development 环境默认不启用定时填报。");
         var executable = ScheduledTaskExecutable.Resolve();
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
             return (false, "无法确定生产助手程序路径。");
-        var result = await RunSchtasksAsync(CreateArguments(jobId, executable, runTime), $"定时任务已安装；每天 {runTime} 填报前一天数据。");
-        if (result.Succeeded) EnableWakeAndCatchUp(jobId, Path.GetDirectoryName(executable));
-        return result;
+        var normalizedTime = TimeOnly.ParseExact(NormalizeRunTime(runTime), "HH:mm", CultureInfo.InvariantCulture).ToTimeSpan();
+        var request = new SystemScheduledTaskCreateRequest(
+            TaskName: TaskName(jobId),
+            Command: executable,
+            Arguments: $"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {NotionFillTaskHandler.Type} --task-id {jobId}",
+            WorkingDirectory: Path.GetDirectoryName(executable),
+            DailyTime: normalizedTime,
+            UserName: Environment.UserName,
+            WakeToRun: true,
+            StartWhenAvailable: true);
+        var result = await (backend ?? SystemTaskScheduler.Default).CreateOrUpdateDailyTaskAsync(
+            request,
+            $"定时任务已安装；每天 {runTime} 填报前一天数据。请避免与稳定版或同类任务设在同一时间（建议错开 15 分钟以上）。");
+        return (result.Succeeded, result.Message);
     }
 
-    public static Task<(bool Succeeded, string Message)> RemoveAsync(string jobId) =>
-        IsSchedulingAvailable
-            ? RunSchtasksAsync(["/Delete", "/TN", TaskName(jobId), "/F"], "定时任务已停用。")
-            : Task.FromResult((false, "Development 环境默认不启用定时填报。"));
+    public static async Task<(bool Succeeded, string Message)> RemoveAsync(
+        string jobId,
+        ISystemTaskSchedulerBackend? backend = null)
+    {
+        if (!IsSchedulingAvailable)
+            return (false, "Development 环境默认不启用定时填报。");
+        var result = await (backend ?? SystemTaskScheduler.Default).DeleteAsync(TaskName(jobId), "定时任务已停用。");
+        return (result.Succeeded, result.Message);
+    }
 
-    public static async Task<(bool Installed, string Message)> GetStatusAsync(string jobId, string runTime)
+    public static async Task<(bool Installed, string Message)> GetStatusAsync(
+        string jobId,
+        string runTime,
+        ISystemTaskSchedulerBackend? backend = null)
     {
         if (!IsSchedulingAvailable) return (false, "Development 环境不启用定时填报");
-        var result = await RunSchtasksAsync(["/Query", "/TN", TaskName(jobId), "/XML"], string.Empty);
-        if (!result.Succeeded) return (false, "未安装");
-        var executable = ExecutableFromTaskXml(result.Message);
+        var result = await (backend ?? SystemTaskScheduler.Default).QueryTaskXmlAsync(TaskName(jobId));
+        if (!result.Exists) return (false, "未安装");
+        var executable = ExecutableFromTaskXml(result.Xml);
         return string.IsNullOrWhiteSpace(executable) || !File.Exists(executable)
             ? (true, "已安装，但原程序路径已失效，请更新任务")
-            : !result.Message.Contains($"T{NormalizeRunTime(runTime)}:00", StringComparison.Ordinal)
+            : !result.Xml.Contains($"T{NormalizeRunTime(runTime)}:00", StringComparison.Ordinal)
                 ? (true, $"已安装，但执行时间不是 {runTime}，请更新任务")
                 : (true, $"已安装 · 每天 {runTime} 填报前一天");
     }
@@ -62,60 +90,6 @@ public static class NotionFillTaskScheduler
         catch
         {
             return string.Empty;
-        }
-    }
-
-    private static async Task<(bool Succeeded, string Message)> RunSchtasksAsync(
-        IReadOnlyList<string> arguments,
-        string successMessage)
-    {
-        try
-        {
-            using var process = new Process { StartInfo = new ProcessStartInfo
-            {
-                FileName = Path.Combine(Environment.SystemDirectory, "schtasks.exe"),
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            } };
-            foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
-            if (!process.Start()) return (false, "无法启动 Windows 任务计划工具。");
-            var output = await process.StandardOutput.ReadToEndAsync();
-            var error = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-            return process.ExitCode == 0
-                ? (true, string.IsNullOrWhiteSpace(successMessage) ? output.Trim() : successMessage)
-                : (false, string.IsNullOrWhiteSpace(error) ? output.Trim() : error.Trim());
-        }
-        catch (Exception ex)
-        {
-            return (false, $"任务计划操作失败：{ex.Message}");
-        }
-    }
-
-    private static void EnableWakeAndCatchUp(string jobId, string? workingDirectory)
-    {
-        try
-        {
-            var serviceType = Type.GetTypeFromProgID("Schedule.Service");
-            if (serviceType is null) return;
-            dynamic service = Activator.CreateInstance(serviceType)!;
-            service.Connect();
-            dynamic folder = service.GetFolder("\\");
-            dynamic task = folder.GetTask(TaskName(jobId));
-            dynamic definition = task.Definition;
-            definition.Settings.WakeToRun = true;
-            definition.Settings.StartWhenAvailable = true;
-            if (!string.IsNullOrWhiteSpace(workingDirectory))
-            {
-                foreach (dynamic action in definition.Actions)
-                    if (action.Type == 0) action.WorkingDirectory = workingDirectory;
-            }
-            folder.RegisterTaskDefinition(TaskName(jobId), definition, 6, null, null, 3, null);
-        }
-        catch
-        {
         }
     }
 }

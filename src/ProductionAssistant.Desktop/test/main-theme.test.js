@@ -16,6 +16,7 @@ async function fixture(environment = 'Development', { emitOnThemeSource = true }
   const app = Object.assign(new EventEmitter(), {
     setPath() {}, requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
     getGPUFeatureStatus: () => ({}), quit() {}, exit() {},
+    getLoginItemSettings: () => ({ openAtLogin: false }), setLoginItemSettings() {},
   });
   const contents = Object.assign(new EventEmitter(), {
     destroyed: false, isDestroyed() { return this.destroyed; },
@@ -24,7 +25,7 @@ async function fixture(environment = 'Development', { emitOnThemeSource = true }
     send() {}, setWindowOpenHandler() {}, getURL: () => loaded.at(-1),
   });
   const window = Object.assign(new EventEmitter(), {
-    isVisible: () => true,
+    isVisible: () => true, isMinimized: () => false, restore() {}, show() {}, focus() {},
     webContents: contents, destroyed: false, isDestroyed() { return this.destroyed; },
     loadURL: url => { loaded.push(url); return Promise.resolve(); },
     setTitleBarOverlay: value => overlays.push(JSON.parse(JSON.stringify(value))),
@@ -45,6 +46,14 @@ async function fixture(environment = 'Development', { emitOnThemeSource = true }
   const electron = {
     app, ipcMain, nativeTheme,
     BrowserWindow: function (value) { options = value; return window; },
+    Tray: class extends EventEmitter {
+      destroyed = false;
+      isDestroyed() { return this.destroyed; }
+      setToolTip() {}
+      setContextMenu() {}
+      destroy() { this.destroyed = true; }
+    },
+    nativeImage: { createFromPath: () => ({}), createEmpty: () => ({}) },
     dialog: { showErrorBox: (...args) => errors.push(args) },
     Menu: { buildFromTemplate: value => value, setApplicationMenu(value) { menu = value; } },
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },

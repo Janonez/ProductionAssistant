@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, Tray } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
@@ -15,6 +15,48 @@ const { isBlockedRendererOperation } = require('./lib/preload-guard');
 const PROTOCOL_HOST = 'app';
 const INDEX_PATH = '/index.html';
 const documentUrl = `pa://${PROTOCOL_HOST}${INDEX_PATH}`;
+
+function hasBackgroundFlag(argv) {
+  return Array.isArray(argv) && argv.some(arg => {
+    if (typeof arg !== 'string') return false;
+    const normalized = arg.trim().toLowerCase();
+    return normalized === '--background' || normalized === '--hidden';
+  });
+}
+
+function resolveTrayIcon(executable) {
+  const candidates = [
+    executable ? path.resolve(path.dirname(executable), 'Assets', 'production-assistant-logo.ico') : '',
+    path.resolve(__dirname, '..', 'ProductionAssistant.Assets', 'production-assistant-logo.ico'),
+    path.resolve(__dirname, '..', 'ProductionAssistant.Assets', 'production-assistant-logo.png'),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return nativeImage.createFromPath(candidate);
+    }
+  }
+  return nativeImage.createEmpty();
+}
+
+function formatFeishuWsStatus(state) {
+  switch (state?.status) {
+    case 'connected':
+      return '已连接';
+    case 'connecting':
+      return '连接中';
+    case 'disconnected':
+      return '未连接';
+    default:
+      return '未配置';
+  }
+}
+
+function resolveLoginItemArgs() {
+  return process.defaultApp
+    ? [path.resolve(__dirname), '--environment', 'Production', '--background']
+    : ['--environment', 'Production', '--background'];
+}
 
 function start() {
   const startupId = randomUUID();
@@ -35,17 +77,6 @@ function start() {
   app.setPath('sessionData', userData);
   const identityFile = path.join(userData, 'instance-identity.json');
   if (!app.requestSingleInstanceLock({ buildId: renderer.buildId, startupId, pid: process.pid })) {
-    // Pre-migration main processes cannot understand second-instance Build IDs.
-    // A missing/invalid identity must not silently focus a window and imply it is current.
-    let versionAware = false;
-    try {
-      const identity = JSON.parse(fs.readFileSync(identityFile, 'utf8'));
-      if (identity.identityVersion === 1 && Number.isInteger(identity.pid)) {
-        process.kill(identity.pid, 0);
-        versionAware = true;
-      }
-    } catch {}
-    if (!versionAware) dialog.showErrorBox('已有应用窗口正在运行', '已有窗口无法确认构建版本。请保存工作并正常关闭旧窗口，再次运行启动命令；本次没有加载新构建。');
     app.quit();
     return;
   }
@@ -83,11 +114,13 @@ function start() {
   }, 200);
   lagTimer.unref();
 
-  let window;
+  let mainWindow = null;
+  let tray = null;
   let client;
   let currentLoadId;
   let loadStartT = 0;
   let resourceStats = { count: 0, totalMs: 0, maxMs: 0 };
+  let isQuitting = false;
   let quitting = false;
   let rendererVerified = false;
   let feishuWsManager = null;
@@ -96,9 +129,13 @@ function start() {
   const internalRequests = new Map();
   const openDialogs = new Set();
   const forwarded = new Map();
+  const sendToRenderer = (channel, ...args) => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send(channel, ...args);
+    }
+  };
   const emitToRenderer = message => {
-    if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
-      window.webContents.send('bridge:response', message);
+    sendToRenderer('bridge:response', message);
   };
   const reply = message => {
     if (message && typeof message.id === 'string' && internalRequests.has(message.id)) {
@@ -152,6 +189,7 @@ function start() {
       onStateChange: nextState => {
         feishuWsState = nextState;
         emitToRenderer({ type: 'feishu.wsState', data: nextState });
+        updateTrayMenu();
       },
       onCaptureEvent: evt => {
         emitToRenderer({ type: 'feishu.captureEvent', data: evt });
@@ -176,14 +214,14 @@ function start() {
     catch { return path.basename(String(source).split(/[?#]/, 1)[0]); }
   }
   function loadDocument(reason) {
-    if (!window || window.isDestroyed()) return;
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
     currentLoadId = newLoadId();
     rendererVerified = false;
-    const target = buildDocumentUrl(reason === 'initial' ? '' : window.webContents.getURL(), currentLoadId);
+    const target = buildDocumentUrl(reason === 'initial' ? '' : mainWindow.webContents.getURL(), currentLoadId);
     loadStartT = now();
     resourceStats = { count: 0, totalMs: 0, maxMs: 0 };
     log('load-start', { reason });
-    window.loadURL(target).catch(error => log('load-error', { error: error.name }));
+    mainWindow.loadURL(target).catch(error => log('load-error', { error: error.name }));
   }
   function reload() {
     log('reload-requested');
@@ -202,6 +240,10 @@ function start() {
   }
   async function pick(request) {
     const { id, operation } = request;
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      reply({ id, ok: false, error: '当前主窗口未打开。' });
+      return;
+    }
     if (openDialogs.has(operation)) {
       reply({ id, ok: false, error: '选择对话框已打开，请先完成。' });
       return;
@@ -213,7 +255,7 @@ function start() {
         ? { title: '选择挂网计划目录', properties: ['openDirectory'] }
         : { title: '选择生产会资料 Excel', properties: ['openFile'], filters: [{ name: 'Excel 工作簿', extensions: ['xlsx', 'xlsm', 'xls'] }] };
       log('dialog-open', { operation });
-      const result = await dialog.showOpenDialog(window, options);
+      const result = await dialog.showOpenDialog(mainWindow, options);
       reply({ id, ok: true, data: { path: result.canceled ? null : result.filePaths[0] ?? null } });
       log('dialog-finished', { operation, elapsedMs: now() - started, canceled: result.canceled });
     } catch (error) {
@@ -225,28 +267,228 @@ function start() {
   }
 
   let versionPromptOpen = false;
-  app.on('second-instance', (_event, _argv, _cwd, candidate) => {
-    if (!window || window.isDestroyed()) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
+  function updateTrayMenu() {
+    if (!tray || tray.isDestroyed()) return;
+    const envLabel = environment === 'Production' ? '生产版' : '测试版';
+    const wsLabel = `${envLabel} · 飞书长连接：${formatFeishuWsStatus(feishuWsState)}`;
+    const loginItemArgs = resolveLoginItemArgs();
+    const openAtLogin = environment === 'Production'
+      ? Boolean(app.getLoginItemSettings?.({ args: loginItemArgs })?.openAtLogin)
+      : false;
+    const autoStartItem = environment === 'Production'
+      ? {
+          label: '开机后台静默启动',
+          type: 'checkbox',
+          checked: openAtLogin,
+          click: item => {
+            app.setLoginItemSettings?.({ openAtLogin: Boolean(item.checked), args: loginItemArgs });
+            updateTrayMenu();
+          },
+        }
+      : {
+          label: '开机后台静默启动（仅生产版可用）',
+          type: 'checkbox',
+          checked: false,
+          enabled: false,
+        };
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: '打开主界面', click: () => showOrCreateMainWindow() },
+      { label: wsLabel, enabled: false },
+      { type: 'separator' },
+      autoStartItem,
+      { type: 'separator' },
+      {
+        label: '彻底退出',
+        click: () => {
+          isQuitting = true;
+          if (tray && !tray.isDestroyed()) {
+            tray.destroy();
+            tray = null;
+          }
+          app.quit();
+        },
+      },
+    ]));
+  }
+  function createTray(executable) {
+    if (tray && !tray.isDestroyed()) return;
+    tray = new Tray(resolveTrayIcon(executable));
+    tray.setToolTip(environment === 'Production' ? 'ProductionAssistant' : 'ProductionAssistant (测试版)');
+    tray.on('click', () => showOrCreateMainWindow());
+    tray.on('double-click', () => showOrCreateMainWindow());
+    updateTrayMenu();
+  }
+  // Transparent overlay lets the HIG canvas and modal backdrops show through;
+  // only symbolColor tracks the active light/dark theme.
+  const titleBarOverlayColors = () => ({
+    color: '#00000000',
+    symbolColor: nativeTheme.shouldUseDarkColors ? '#F5F5F7' : '#1D1D1F',
+  });
+  const windowBackgroundColor = () => (nativeTheme.shouldUseDarkColors ? '#121215' : '#F4F5F8');
+  function createWindow() {
+    if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+    const win = new BrowserWindow({
+      width: 1400, height: 860, minWidth: 960, minHeight: 600, title: '生产助手',
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { ...titleBarOverlayColors(), height: 44 },
+      backgroundColor: windowBackgroundColor(),
+      autoHideMenuBar: true,
+      webPreferences: {
+        contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
+        preload: path.join(__dirname, 'preload.js'),
+      },
+    });
+    mainWindow = win;
+    log('window-created');
+    win.once('show', () => log('window-shown'));
+    if (win.isVisible()) log('window-shown');
+    win.on('unresponsive', () => log('window-unresponsive'));
+    win.on('responsive', () => log('window-responsive'));
+    const contents = win.webContents;
+    const updateTitleBar = () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(titleBarOverlayColors());
+    };
+    nativeTheme.on('updated', updateTitleBar);
+    contents.on('did-start-loading', () => log('did-start-loading'));
+    contents.on('dom-ready', () => log('dom-ready'));
+    contents.on('did-finish-load', () => {
+      log('did-finish-load', { sinceLoadMs: now() - loadStartT });
+      summarizeResources();
+    });
+    contents.on('unresponsive', () => log('webcontents-unresponsive'));
+    contents.on('responsive', () => log('webcontents-responsive'));
+    contents.on('console-message', details => {
+      if (![2, 3, 'warning', 'error'].includes(details.level)) return;
+      log('console-message', { level: details.level, message: '<已省略>',
+        sourceId: fileNameForLog(details.sourceId), lineNumber: details.lineNumber });
+    });
+    contents.on('will-navigate', guardNavigation);
+    contents.on('will-redirect', guardNavigation);
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-attach-webview', event => event.preventDefault());
+    contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    contents.session.setPermissionCheckHandler(() => false);
+    contents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => log('did-fail-load', { errorCode, isMainFrame }));
+    contents.on('render-process-gone', (_event, details) => log('render-process-gone', { reason: details.reason, exitCode: details.exitCode }));
+    const onBridgeMessage = (event, message) => {
+      if (!mainWindow || mainWindow.isDestroyed() || contents.isDestroyed()) return;
+      const sender = checkSender(event, { webContents: contents, url: documentUrl });
+      if (!sender.ok) { log('ipc-rejected', { reason: sender.reason }); return; }
+      const request = classify(message);
+      if (request.kind === 'invalid') {
+        log('request-invalid', { reason: request.reason });
+        if (request.id) reply({ id: request.id, ok: false, error: '无效的界面请求。' });
+      } else if (request.kind === 'theme') {
+        nativeTheme.themeSource = request.theme;
+        updateTitleBar();
+      } else if (request.kind === 'service-status') {
+        reply({ type: 'service.state', data: client.snapshot });
+      } else if (request.kind === 'feishu-ws-status') {
+        emitToRenderer({ type: 'feishu.wsState', data: feishuWsState });
+      } else if (request.kind === 'feishu-capture-start') {
+        if (!feishuWsManager) {
+          emitToRenderer({ type: 'feishu.captureEvent', data: { status: 'error', message: '请先保存 App ID 和 App Secret 并等待长连接在线。' } });
+        } else {
+          feishuWsManager.startReceiveIdCapture();
+        }
+      } else if (request.kind === 'feishu-capture-cancel') {
+        feishuWsManager?.cancelReceiveIdCapture();
+      } else if (request.kind === 'restart') {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        void dialog.showMessageBox(mainWindow, { type: 'question', title: '重新启动应用', message: '重新启动将关闭当前窗口，请先保存正在编辑的内容。',
+          buttons: ['取消', '重新启动'], defaultId: 0, cancelId: 0 }).then(result => {
+          if (result.response === 1) { isQuitting = true; app.relaunch(); app.quit(); }
+        });
+      } else if (request.kind === 'ready') {
+        if (isCurrentLoad(request.loadId, currentLoadId)) {
+          if (message.buildId !== renderer.buildId) {
+            rendererVerified = false;
+            log('renderer-build-mismatch');
+            dialog.showErrorBox('界面资源版本不匹配', '当前界面未获得业务访问权限。请运行完整 verify.ps1 后重新启动应用。');
+            return;
+          }
+          rendererVerified = true;
+          log('react-ready', { moduleEntryMs: request.moduleEntryMs, readyMs: request.readyMs, sinceLoadMs: now() - loadStartT });
+          summarizeResources();
+        }
+        else log('ready-ignored');
+      } else if (request.kind === 'local') {
+        void pick(request);
+      } else {
+        if (isBlockedRendererOperation(request.operation)) {
+          log('ipc-blocked-operation', { operation: request.operation });
+          reply({ id: request.id, ok: false, error: '受限操作禁止由渲染进程调用。', errorCode: 'OPERATION_FORBIDDEN' });
+          return;
+        }
+        if (!rendererVerified) {
+          reply({ id: request.id, ok: false, error: '界面资源版本尚未确认，请重新加载。', errorCode: 'RENDERER_NOT_VERIFIED', retryable: true });
+          return;
+        }
+        const operation = /^[A-Za-z0-9.]+$/.test(message.operation) ? message.operation : '<已省略>';
+        forwarded.set(request.id, { operation, startedT: now() });
+        log('request-forward', { requestId: request.id, operation });
+        if (!client.send(request) && forwarded.has(request.id)) reply({ id: request.id, ok: false, error: '本地服务不可用，请重新启动应用。', errorCode: 'SIDECAR_UNAVAILABLE', state: client.snapshot.state, retryable: false });
+      }
+    };
+    ipcMain.on('bridge:message', onBridgeMessage);
+    const viewMenu = [
+      { label: '重新加载', accelerator: 'F5', click: reload },
+      { label: '重新加载', accelerator: 'CmdOrCtrl+R', visible: false, acceleratorWorksWhenHidden: true, click: reload },
+    ];
+    if (environment !== 'Production') viewMenu.push({ label: '开发者工具', role: 'toggleDevTools', accelerator: 'CmdOrCtrl+Shift+I' });
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: '视图', submenu: viewMenu }]));
+    win.setMenuBarVisibility(false);
+    win.on('closed', () => {
+      feishuWsManager?.cancelReceiveIdCapture?.(true);
+      ipcMain.removeListener('bridge:message', onBridgeMessage);
+      nativeTheme.removeListener('updated', updateTitleBar);
+      if (mainWindow === win) {
+        mainWindow = null;
+        rendererVerified = false;
+      }
+    });
+    loadDocument('initial');
+    return win;
+  }
+  function showOrCreateMainWindow() {
+    if (isQuitting) return;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      return;
+    }
+    createWindow();
+  }
+  app.on('second-instance', (_event, commandLine, _cwd, candidate) => {
+    if (hasBackgroundFlag(commandLine)) {
+      log('second-instance-background-ignored');
+      return;
+    }
+    showOrCreateMainWindow();
     const comparison = compareInstanceBuild(renderer.buildId, candidate);
     log('second-instance', { comparison });
-    if (comparison === 'different' && !versionPromptOpen) {
+    if (comparison === 'different' && !versionPromptOpen && mainWindow && !mainWindow.isDestroyed()) {
       versionPromptOpen = true;
-      void dialog.showMessageBox(window, { type: 'info', title: '检测到新构建',
+      void dialog.showMessageBox(mainWindow, { type: 'info', title: '检测到新构建',
         message: '当前窗口仍运行旧构建。保存工作并关闭当前应用后，请重新执行启动命令以加载新构建。',
         detail: `当前构建：${renderer.buildId}`, buttons: ['继续使用当前窗口', '关闭当前应用'], defaultId: 0, cancelId: 0,
-      }).then(result => { if (result.response === 1) app.quit(); }).finally(() => { versionPromptOpen = false; });
+      }).then(result => { if (result.response === 1) { isQuitting = true; app.quit(); } }).finally(() => { versionPromptOpen = false; });
     }
   });
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => {});
   app.on('child-process-gone', (_event, details) => log('child-process-gone', {
     type: details.type, reason: details.reason, exitCode: details.exitCode,
   }));
   app.on('before-quit', event => {
     if (quitting) return;
     quitting = true;
+    isQuitting = true;
     event.preventDefault();
+    if (tray && !tray.isDestroyed()) {
+      tray.destroy();
+      tray = null;
+    }
     Promise.all([
       Promise.resolve(feishuWsManager?.stop?.()),
       Promise.resolve(client?.shutdown()),
@@ -326,129 +568,12 @@ function start() {
         if (ms > 200) log('resource-slow', { file, ms });
       }
     });
-    // Transparent overlay lets the HIG canvas and modal backdrops show through;
-    // only symbolColor tracks the active light/dark theme.
-    const titleBarOverlayColors = () => ({
-      color: '#00000000',
-      symbolColor: nativeTheme.shouldUseDarkColors ? '#F5F5F7' : '#1D1D1F',
-    });
-    const windowBackgroundColor = () => (nativeTheme.shouldUseDarkColors ? '#121215' : '#F4F5F8');
-    window = new BrowserWindow({
-      width: 1400, height: 860, minWidth: 960, minHeight: 600, title: '生产助手',
-      titleBarStyle: 'hidden',
-      titleBarOverlay: { ...titleBarOverlayColors(), height: 44 },
-      backgroundColor: windowBackgroundColor(),
-      autoHideMenuBar: true,
-      webPreferences: {
-        contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
-        preload: path.join(__dirname, 'preload.js'),
-      },
-    });
-    log('window-created');
-    window.once('show', () => log('window-shown'));
-    if (window.isVisible()) log('window-shown');
-    window.on('unresponsive', () => log('window-unresponsive'));
-    window.on('responsive', () => log('window-responsive'));
-    const contents = window.webContents;
-    const updateTitleBar = () => {
-      if (window && !window.isDestroyed()) window.setTitleBarOverlay(titleBarOverlayColors());
-    };
-    nativeTheme.on('updated', updateTitleBar);
-    contents.on('did-start-loading', () => log('did-start-loading'));
-    contents.on('dom-ready', () => log('dom-ready'));
-    contents.on('did-finish-load', () => {
-      log('did-finish-load', { sinceLoadMs: now() - loadStartT });
-      summarizeResources();
-    });
-    contents.on('unresponsive', () => log('webcontents-unresponsive'));
-    contents.on('responsive', () => log('webcontents-responsive'));
-    contents.on('console-message', details => {
-      if (![2, 3, 'warning', 'error'].includes(details.level)) return;
-      log('console-message', { level: details.level, message: '<已省略>',
-        sourceId: fileNameForLog(details.sourceId), lineNumber: details.lineNumber });
-    });
-    contents.on('will-navigate', guardNavigation);
-    contents.on('will-redirect', guardNavigation);
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    contents.on('will-attach-webview', event => event.preventDefault());
-    contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    contents.session.setPermissionCheckHandler(() => false);
-    contents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => log('did-fail-load', { errorCode, isMainFrame }));
-    contents.on('render-process-gone', (_event, details) => log('render-process-gone', { reason: details.reason, exitCode: details.exitCode }));
-    const onBridgeMessage = (event, message) => {
-      if (!window || window.isDestroyed() || contents.isDestroyed()) return;
-      const sender = checkSender(event, { webContents: contents, url: documentUrl });
-      if (!sender.ok) { log('ipc-rejected', { reason: sender.reason }); return; }
-      const request = classify(message);
-      if (request.kind === 'invalid') {
-        log('request-invalid', { reason: request.reason });
-        if (request.id) reply({ id: request.id, ok: false, error: '无效的界面请求。' });
-      } else if (request.kind === 'theme') {
-        nativeTheme.themeSource = request.theme;
-        updateTitleBar();
-      } else if (request.kind === 'service-status') {
-        reply({ type: 'service.state', data: client.snapshot });
-      } else if (request.kind === 'feishu-ws-status') {
-        emitToRenderer({ type: 'feishu.wsState', data: feishuWsState });
-      } else if (request.kind === 'feishu-capture-start') {
-        if (!feishuWsManager) {
-          emitToRenderer({ type: 'feishu.captureEvent', data: { status: 'error', message: '请先保存 App ID 和 App Secret 并等待长连接在线。' } });
-        } else {
-          feishuWsManager.startReceiveIdCapture();
-        }
-      } else if (request.kind === 'feishu-capture-cancel') {
-        feishuWsManager?.cancelReceiveIdCapture();
-      } else if (request.kind === 'restart') {
-        void dialog.showMessageBox(window, { type: 'question', title: '重新启动应用', message: '重新启动将关闭当前窗口，请先保存正在编辑的内容。',
-          buttons: ['取消', '重新启动'], defaultId: 0, cancelId: 0 }).then(result => {
-          if (result.response === 1) { app.relaunch(); app.quit(); }
-        });
-      } else if (request.kind === 'ready') {
-        if (isCurrentLoad(request.loadId, currentLoadId)) {
-          if (message.buildId !== renderer.buildId) {
-            rendererVerified = false;
-            log('renderer-build-mismatch');
-            dialog.showErrorBox('界面资源版本不匹配', '当前界面未获得业务访问权限。请运行完整 verify.ps1 后重新启动应用。');
-            return;
-          }
-          rendererVerified = true;
-          log('react-ready', { moduleEntryMs: request.moduleEntryMs, readyMs: request.readyMs, sinceLoadMs: now() - loadStartT });
-          summarizeResources();
-        }
-        else log('ready-ignored');
-      } else if (request.kind === 'local') {
-        void pick(request);
-      } else {
-        if (isBlockedRendererOperation(request.operation)) {
-          log('ipc-blocked-operation', { operation: request.operation });
-          reply({ id: request.id, ok: false, error: '受限操作禁止由渲染进程调用。', errorCode: 'OPERATION_FORBIDDEN' });
-          return;
-        }
-        if (!rendererVerified) {
-          reply({ id: request.id, ok: false, error: '界面资源版本尚未确认，请重新加载。', errorCode: 'RENDERER_NOT_VERIFIED', retryable: true });
-          return;
-        }
-        const operation = /^[A-Za-z0-9.]+$/.test(message.operation) ? message.operation : '<已省略>';
-        forwarded.set(request.id, { operation, startedT: now() });
-        log('request-forward', { requestId: request.id, operation });
-        if (!client.send(request) && forwarded.has(request.id)) reply({ id: request.id, ok: false, error: '本地服务不可用，请重新启动应用。', errorCode: 'SIDECAR_UNAVAILABLE', state: client.snapshot.state, retryable: false });
-      }
-    };
-    ipcMain.on('bridge:message', onBridgeMessage);
-    const viewMenu = [
-      { label: '重新加载', accelerator: 'F5', click: reload },
-      { label: '重新加载', accelerator: 'CmdOrCtrl+R', visible: false, acceleratorWorksWhenHidden: true, click: reload },
-    ];
-    if (environment !== 'Production') viewMenu.push({ label: '开发者工具', role: 'toggleDevTools', accelerator: 'CmdOrCtrl+Shift+I' });
-    Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: '视图', submenu: viewMenu }]));
-    window.setMenuBarVisibility(false);
-    window.on('closed', () => {
-      feishuWsManager?.cancelReceiveIdCapture?.(true);
-      ipcMain.removeListener('bridge:message', onBridgeMessage);
-      nativeTheme.removeListener('updated', updateTitleBar);
-      window = null;
-    });
-    loadDocument('initial');
+    createTray(executable);
+    if (hasBackgroundFlag(process.argv)) {
+      log('app-start-background');
+    } else {
+      createWindow();
+    }
   }).catch(error => {
     log('startup-failed', { error: error.name });
     dialog.showErrorBox('启动失败', '桌面外壳启动失败，请检查应用日志。');

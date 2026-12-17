@@ -18,7 +18,11 @@ public static class ScheduledTaskExecutable
         return !string.IsNullOrWhiteSpace(fallback) && File.Exists(fallback) ? fallback : null;
     }
 
-    public static bool ShouldMigrateTaskXml(string xml, string? targetExecutable, out string migratedXml)
+    public static bool ShouldMigrateTaskXml(
+        string xml,
+        string? targetExecutable,
+        out string migratedXml,
+        string? expectedEnvironment = null)
     {
         migratedXml = string.Empty;
         if (string.IsNullOrWhiteSpace(xml) || string.IsNullOrWhiteSpace(targetExecutable) || !File.Exists(targetExecutable))
@@ -30,8 +34,24 @@ public static class ScheduledTaskExecutable
 
         var changed = false;
         var workingDirectory = Path.GetDirectoryName(targetExecutable)!;
+        var expectedEnv = string.IsNullOrWhiteSpace(expectedEnvironment) ? null : expectedEnvironment.Trim();
         foreach (var exec in document.Descendants().Where(element => element.Name.LocalName == "Exec"))
         {
+            if (expectedEnv is not null)
+            {
+                var argsText = exec.Elements().FirstOrDefault(element => element.Name.LocalName == "Arguments")?.Value ?? string.Empty;
+                var taskEnv = TryExtractEnvironmentArgument(argsText);
+                if (taskEnv is not null)
+                {
+                    if (!string.Equals(taskEnv, expectedEnv, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+                else if (!string.Equals(expectedEnv, RuntimeEnvironment.Production, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
             var commandElement = exec.Elements().FirstOrDefault(element => element.Name.LocalName == "Command");
             if (commandElement is null) continue;
             var currentCommand = commandElement.Value.Trim().Trim('"');
@@ -55,61 +75,46 @@ public static class ScheduledTaskExecutable
         return true;
     }
 
-    public static void MigrateExistingTasksIfNeeded(Action<string>? log = null)
+    public static void MigrateExistingTasksIfNeeded(
+        Action<string>? log = null,
+        ISystemTaskSchedulerBackend? backend = null,
+        string? targetExecutableOverride = null,
+        IReadOnlyList<string>? candidateTaskNamesOverride = null,
+        string? environmentNameOverride = null)
     {
         if (!RuntimeEnvironment.Current.SchedulerEnabled) return;
 
-        var targetExecutable = Resolve();
+        var targetExecutable = string.IsNullOrWhiteSpace(targetExecutableOverride)
+            ? Resolve()
+            : targetExecutableOverride;
         if (string.IsNullOrWhiteSpace(targetExecutable) ||
             !string.Equals(Path.GetFileName(targetExecutable), SidecarExecutableName, StringComparison.OrdinalIgnoreCase))
             return;
 
         try
         {
-            var taskNames = CollectCandidateTaskNames();
+            var currentEnvironment = string.IsNullOrWhiteSpace(environmentNameOverride)
+                ? RuntimeEnvironment.Current.Name
+                : environmentNameOverride.Trim();
+            var taskNames = candidateTaskNamesOverride ?? CollectCandidateTaskNames(currentEnvironment);
             if (taskNames.Count == 0) return;
 
-            var serviceType = Type.GetTypeFromProgID("Schedule.Service");
-            if (serviceType is null) return;
-            dynamic service = Activator.CreateInstance(serviceType)!;
-            object? folderObj = null;
-            try
+            var resolvedBackend = backend ?? SystemTaskScheduler.Default;
+            foreach (var taskName in taskNames)
             {
-                service.Connect();
-                folderObj = service.GetFolder("\\");
-                dynamic folder = folderObj;
-                foreach (var taskName in taskNames)
+                try
                 {
-                    object? taskObj = null;
-                    try
-                    {
-                        try { taskObj = folder.GetTask(taskName); }
-                        catch (COMException ex) when (ex.HResult == unchecked((int)0x80070002)) { continue; }
+                    var query = resolvedBackend.GetTaskXml(taskName);
+                    if (!query.Exists) continue;
+                    if (!ShouldMigrateTaskXml(query.Xml, targetExecutable, out var migratedXml, currentEnvironment)) continue;
 
-                        var xml = (string)((dynamic)taskObj).Xml;
-                        if (!ShouldMigrateTaskXml(xml, targetExecutable, out var migratedXml)) continue;
-
-                        object registered = folder.RegisterTask(taskName, migratedXml, 6, null, null, 3, null);
-                        if (Marshal.IsComObject(registered)) Marshal.FinalReleaseComObject(registered);
-                        log?.Invoke($"scheduled-task-migrated:{taskName}");
-                    }
-                    catch (Exception ex)
-                    {
-                        log?.Invoke($"scheduled-task-migration-failed:{taskName}:{ex.GetType().Name}");
-                    }
-                    finally
-                    {
-                        if (taskObj is not null && Marshal.IsComObject(taskObj))
-                            Marshal.FinalReleaseComObject(taskObj);
-                    }
+                    resolvedBackend.RegisterTaskXml(taskName, migratedXml);
+                    log?.Invoke($"scheduled-task-migrated:{taskName}");
                 }
-            }
-            finally
-            {
-                if (folderObj is not null && Marshal.IsComObject(folderObj))
-                    Marshal.FinalReleaseComObject(folderObj);
-                if (Marshal.IsComObject(service))
-                    Marshal.FinalReleaseComObject(service);
+                catch (Exception ex)
+                {
+                    log?.Invoke($"scheduled-task-migration-failed:{taskName}:{ex.GetType().Name}");
+                }
             }
         }
         catch (Exception ex)
@@ -118,20 +123,43 @@ public static class ScheduledTaskExecutable
         }
     }
 
-    private static List<string> CollectCandidateTaskNames()
+    private static string? TryExtractEnvironmentArgument(string arguments)
+    {
+        if (string.IsNullOrWhiteSpace(arguments))
+            return null;
+
+        var tokens = arguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            const string prefix = "--environment=";
+            if (tokens[i].StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var value = tokens[i][prefix.Length..].Trim('"');
+                return string.IsNullOrWhiteSpace(value) ? null : value;
+            }
+            if (string.Equals(tokens[i], "--environment", StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Length)
+            {
+                var value = tokens[i + 1].Trim('"');
+                return string.IsNullOrWhiteSpace(value) ? null : value;
+            }
+        }
+        return null;
+    }
+
+    private static List<string> CollectCandidateTaskNames(string environmentName)
     {
         var names = new List<string>();
         foreach (var job in DailyReportSettingsStore.LoadCatalog().Jobs)
             if (!string.IsNullOrWhiteSpace(job.Id))
-                names.Add(DailyReportTaskScheduler.TaskName(job.Id));
+                names.Add(DailyReportTaskScheduler.TaskName(job.Id, environmentName));
         foreach (var job in NotionFillSettingsStore.LoadCatalog().Jobs)
             if (!string.IsNullOrWhiteSpace(job.Id))
-                names.Add(NotionFillTaskScheduler.TaskName(job.Id));
+                names.Add(NotionFillTaskScheduler.TaskName(job.Id, environmentName));
         foreach (var node in TencentSheetTaskHandler.Load())
         {
             var id = (string?)node?["id"];
             if (!string.IsNullOrWhiteSpace(id) && Guid.TryParseExact(id, "N", out _))
-                names.Add(TencentSheetTaskScheduler.TaskName(id));
+                names.Add(TencentSheetTaskScheduler.TaskName(id, environmentName));
         }
         return names;
     }

@@ -22,6 +22,10 @@ static class Program
                 Console.Error.WriteLine("必须通过 --environment 显式指定 Development 或 Production。");
                 return 2;
             }
+            var taskSchedulerStorePath = ReadOptionValue(args, "--task-scheduler-store");
+            if (!string.IsNullOrWhiteSpace(taskSchedulerStorePath))
+                SystemTaskScheduler.Configure(new LocalFileTaskSchedulerBackend(taskSchedulerStorePath, message => Console.Error.WriteLine(message)));
+
             var legacyDailyReport = HasArgument(args, "--send-daily-report");
             var automationTask = HasArgument(args, "--run-automation-task");
             if (!legacyDailyReport && !automationTask) trace.Lifecycle("Initializing");
@@ -97,5 +101,19 @@ static class Program
         var index = Array.FindIndex(arguments,
             argument => string.Equals(argument, name, StringComparison.OrdinalIgnoreCase));
         return index >= 0 && index + 1 < arguments.Length ? arguments[index + 1] : string.Empty;
+    }
+
+    private static string? ReadOptionValue(string[] arguments, string name)
+    {
+        var prefix = name + "=";
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            if (arguments[index].StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return arguments[index][prefix.Length..];
+            if (string.Equals(arguments[index], name, StringComparison.OrdinalIgnoreCase) &&
+                index + 1 < arguments.Length)
+                return arguments[index + 1];
+        }
+        return null;
     }
 }

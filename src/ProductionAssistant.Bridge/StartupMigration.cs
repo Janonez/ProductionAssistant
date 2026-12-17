@@ -7,17 +7,27 @@ namespace ProductionAssistant;
 
 public static class StartupMigration
 {
-    public static bool Run(Action<string>? log = null) => Run(log, TimeSpan.FromSeconds(10));
+    public static bool Run(Action<string>? log = null, ISystemTaskSchedulerBackend? taskSchedulerBackend = null) =>
+        Run(log, TimeSpan.FromSeconds(10), taskSchedulerBackend);
 
-    internal static bool Run(Action<string>? log, TimeSpan timeout) => RunCore(log, timeout, false, null);
+    internal static bool Run(Action<string>? log, TimeSpan timeout, ISystemTaskSchedulerBackend? taskSchedulerBackend = null) =>
+        RunCore(log, timeout, false, null, taskSchedulerBackend);
 
-    public static void RunRequired(Action<string>? log = null, Action<string, string, double>? observe = null)
+    public static void RunRequired(
+        Action<string>? log = null,
+        Action<string, string, double>? observe = null,
+        ISystemTaskSchedulerBackend? taskSchedulerBackend = null)
     {
-        if (!RunCore(log, TimeSpan.FromSeconds(10), true, observe))
+        if (!RunCore(log, TimeSpan.FromSeconds(10), true, observe, taskSchedulerBackend))
             throw new TimeoutException("启动迁移锁等待超时，尚未开放业务请求。");
     }
 
-    private static bool RunCore(Action<string>? log, TimeSpan timeout, bool required, Action<string, string, double>? observe)
+    private static bool RunCore(
+        Action<string>? log,
+        TimeSpan timeout,
+        bool required,
+        Action<string, string, double>? observe,
+        ISystemTaskSchedulerBackend? taskSchedulerBackend)
     {
         using var mutex = new Mutex(false, MutexName());
         var acquired = false;
@@ -37,7 +47,7 @@ public static class StartupMigration
             Step("daily-report", () => { DailyReportSettingsStore.LoadCatalog(); });
             Step("report-center", () => { ReportCenterConfigStore.Load(); });
             if (RuntimeEnvironment.Current.SchedulerEnabled)
-                Step("scheduled-tasks", () => { ScheduledTaskExecutable.MigrateExistingTasksIfNeeded(log); });
+                Step("scheduled-tasks", () => { ScheduledTaskExecutable.MigrateExistingTasksIfNeeded(log, taskSchedulerBackend); });
             Log(log, "startup-migration-ran");
             return true;
         }

@@ -12,6 +12,10 @@ public sealed record GroupSubmissionMissedRunDetected(
 
 public sealed class GroupSubmissionRetryEngine
 {
+    public static readonly TimeSpan DefaultScheduledStartGracePeriod = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan StaleRunningThreshold = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan CrossProcessMutexWaitTimeout = TimeSpan.FromMilliseconds(200);
+
     private static readonly HashSet<string> NonRetryableErrorCodes = new(StringComparer.Ordinal)
     {
         "DataSourceNeedsRebind",
@@ -57,6 +61,9 @@ public sealed class GroupSubmissionRetryEngine
     private readonly TimeProvider _timeProvider;
     private readonly TimeZoneInfo _timeZone;
     private readonly Action<string> _diagnostic;
+    private readonly Func<bool> _isWindowsTaskSchedulerAvailable;
+    private readonly TimeSpan _scheduledStartGracePeriod;
+    private readonly string _environmentName;
     private readonly object _missedRunGate = new();
     private readonly HashSet<string> _emittedMissedRuns = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _tickLock = new(1, 1);
@@ -72,7 +79,10 @@ public sealed class GroupSubmissionRetryEngine
         Func<Func<CancellationToken, Task<GroupSubmissionRunRecord>>, CancellationToken, Task<GroupSubmissionRunRecord>>? exclusiveExecuteGate = null,
         TimeProvider? timeProvider = null,
         TimeZoneInfo? timeZone = null,
-        Action<string>? diagnostic = null)
+        Action<string>? diagnostic = null,
+        Func<bool>? isWindowsTaskSchedulerAvailable = null,
+        TimeSpan? scheduledStartGracePeriod = null,
+        string? environmentName = null)
     {
         _contextLoader = contextLoader ?? throw new ArgumentNullException(nameof(contextLoader));
         _prepareRunAsync = prepareRunAsync ?? throw new ArgumentNullException(nameof(prepareRunAsync));
@@ -82,7 +92,13 @@ public sealed class GroupSubmissionRetryEngine
         _timeProvider = timeProvider ?? TimeProvider.System;
         _timeZone = timeZone ?? TimeZoneInfo.Local;
         _diagnostic = diagnostic ?? (_ => { });
+        _isWindowsTaskSchedulerAvailable = isWindowsTaskSchedulerAvailable ?? (() => TencentSheetTaskScheduler.IsAvailable);
+        _scheduledStartGracePeriod = scheduledStartGracePeriod ?? DefaultScheduledStartGracePeriod;
+        _environmentName = string.IsNullOrWhiteSpace(environmentName) ? RuntimeEnvironment.Current.Name : environmentName.Trim();
     }
+
+    public static string BuildCrossProcessMutexName(string environmentName, string documentId) =>
+        $"Local\\ProductionAssistant-{environmentName.Trim()}-GroupSubmission-{documentId.Trim()}";
 
     public static bool IsItemRetryable(GroupSubmissionRunItem item)
     {
@@ -209,10 +225,16 @@ public sealed class GroupSubmissionRetryEngine
                     string.Equals(r.Trigger, "scheduled", StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(r.TargetDate?.Trim(), targetDateText, StringComparison.Ordinal));
 
+                var effectiveScheduledAt = scheduledAt is null
+                    ? (DateTimeOffset?)null
+                    : _isWindowsTaskSchedulerAvailable()
+                        ? scheduledAt.Value.Add(_scheduledStartGracePeriod)
+                        : scheduledAt.Value;
+
                 if (!hasScheduledForToday &&
-                    scheduledAt is not null &&
+                    effectiveScheduledAt is not null &&
                     cutoffAt is not null &&
-                    nowUtc >= scheduledAt.Value &&
+                    nowUtc >= effectiveScheduledAt.Value &&
                     nowUtc <= cutoffAt.Value)
                 {
                     await RunScheduledAttemptInternalAsync(
@@ -340,67 +362,94 @@ public sealed class GroupSubmissionRetryEngine
     {
         var startedAt = _timeProvider.GetUtcNow();
         var startedIso = startedAt.ToString("O", CultureInfo.InvariantCulture);
-        GroupSubmissionRunRecord record;
 
+        var claim = TryClaimScheduledSlot(
+            configuration,
+            document,
+            documentUrl,
+            documentName,
+            targetDateText,
+            startedAt,
+            startedIso);
+        if (!claim.Claimed)
+        {
+            return claim.ExistingRecord ?? BuildSkippedRecord(
+                configuration,
+                document,
+                documentUrl,
+                documentName,
+                targetDateText,
+                startedAt);
+        }
+
+        GroupSubmissionRunRecord record;
         try
         {
-            record = await _exclusiveExecuteGate(async ct =>
+            try
             {
-                var plan = await _prepareRunAsync(
-                    new GroupSubmissionPrepareRunRequest(
-                        TargetDate: targetDateText,
-                        BusinessIds: businessIds,
-                        Trigger: "scheduled",
-                        DocumentId: document.Id),
-                    configuration,
-                    document,
-                    documentUrl,
-                    ct);
-
-                if (string.IsNullOrWhiteSpace(plan.PlanToken))
+                record = await _exclusiveExecuteGate(async ct =>
                 {
-                    var finishedAt = _timeProvider.GetUtcNow();
-                    return BuildRecordFromPlan(
-                        plan,
-                        configuration.Revision,
+                    var plan = await _prepareRunAsync(
+                        new GroupSubmissionPrepareRunRequest(
+                            TargetDate: targetDateText,
+                            BusinessIds: businessIds,
+                            Trigger: "scheduled",
+                            DocumentId: document.Id),
+                        configuration,
                         document,
                         documentUrl,
-                        documentName,
-                        startedAt,
-                        finishedAt);
-                }
+                        ct);
 
-                // Scheduled runs never auto-overwrite conflicts; conflict_ask items become conflict_pending.
-                return await _executeRunAsync(
-                    new GroupSubmissionExecuteRunRequest(plan.PlanToken, ConflictDecisions: null),
-                    ct);
-            }, cancellationToken);
+                    if (string.IsNullOrWhiteSpace(plan.PlanToken))
+                    {
+                        var finishedAt = _timeProvider.GetUtcNow();
+                        return BuildRecordFromPlan(
+                            plan,
+                            configuration.Revision,
+                            document,
+                            documentUrl,
+                            documentName,
+                            startedAt,
+                            finishedAt);
+                    }
+
+                    // Scheduled runs never auto-overwrite conflicts; conflict_ask items become conflict_pending.
+                    return await _executeRunAsync(
+                        new GroupSubmissionExecuteRunRequest(plan.PlanToken, ConflictDecisions: null),
+                        ct);
+                }, cancellationToken);
+            }
+            catch (Exception ex) when (IsBusyException(ex))
+            {
+                var finishedAt = _timeProvider.GetUtcNow();
+                var finishedIso = finishedAt.ToString("O", CultureInfo.InvariantCulture);
+                var blocking = new GroupSubmissionBlockingError("OperationBusy", ex.Message);
+                record = new GroupSubmissionRunRecord(
+                    RunId: $"run-{startedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..31],
+                    PlanToken: string.Empty,
+                    ConfigurationRevision: configuration.Revision,
+                    DocumentId: document.Id,
+                    DocumentRevision: document.Revision,
+                    DocumentUrl: documentUrl,
+                    DocumentName: documentName,
+                    TargetDate: targetDateText,
+                    BusinessDateMode: configuration.Rules.BusinessDateMode,
+                    ConflictPolicy: configuration.Rules.ConflictPolicy,
+                    Trigger: "scheduled",
+                    Status: "failed",
+                    StartedAt: startedIso,
+                    FinishedAt: finishedIso,
+                    BlockingError: blocking,
+                    Summary: new GroupSubmissionRunSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                    Diagnostics: new GroupSubmissionRunDiagnostics(false),
+                    Items: [],
+                    UpdatedAt: finishedIso);
+            }
         }
-        catch (Exception ex) when (IsBusyException(ex))
+        catch
         {
-            var finishedAt = _timeProvider.GetUtcNow();
-            var finishedIso = finishedAt.ToString("O", CultureInfo.InvariantCulture);
-            var blocking = new GroupSubmissionBlockingError("OperationBusy", ex.Message);
-            record = new GroupSubmissionRunRecord(
-                RunId: $"run-{startedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..31],
-                PlanToken: string.Empty,
-                ConfigurationRevision: configuration.Revision,
-                DocumentId: document.Id,
-                DocumentRevision: document.Revision,
-                DocumentUrl: documentUrl,
-                DocumentName: documentName,
-                TargetDate: targetDateText,
-                BusinessDateMode: configuration.Rules.BusinessDateMode,
-                ConflictPolicy: configuration.Rules.ConflictPolicy,
-                Trigger: "scheduled",
-                Status: "failed",
-                StartedAt: startedIso,
-                FinishedAt: finishedIso,
-                BlockingError: blocking,
-                Summary: new GroupSubmissionRunSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
-                Diagnostics: new GroupSubmissionRunDiagnostics(false),
-                Items: [],
-                UpdatedAt: finishedIso);
+            RestoreClaimedSlotOnUnhandledException(claim.ClaimedRunId, claim.PreviousStatus);
+            throw;
         }
 
         var nowUtc = _timeProvider.GetUtcNow();
@@ -410,6 +459,163 @@ public sealed class GroupSubmissionRetryEngine
         var persisted = _runsStore.UpsertScheduledRun(record, attempt, nextRetryAt);
         ScheduledRunCompleted?.Invoke(persisted);
         return persisted;
+    }
+
+    private sealed record ScheduledSlotClaimResult(
+        bool Claimed,
+        string? ClaimedRunId,
+        string? PreviousStatus,
+        GroupSubmissionRunRecord? ExistingRecord);
+
+    private ScheduledSlotClaimResult TryClaimScheduledSlot(
+        GroupSubmissionConfigurationView configuration,
+        GroupSubmissionDocument document,
+        string? documentUrl,
+        string? documentName,
+        string targetDateText,
+        DateTimeOffset startedAt,
+        string startedIso)
+    {
+        using var mutex = new Mutex(initiallyOwned: false, name: BuildCrossProcessMutexName(_environmentName, document.Id));
+        var acquired = false;
+        try
+        {
+            try
+            {
+                acquired = mutex.WaitOne(CrossProcessMutexWaitTimeout);
+            }
+            catch (AbandonedMutexException)
+            {
+                acquired = true;
+            }
+
+            if (!acquired)
+            {
+                _diagnostic("group-submission-scheduled-slot-mutex-busy");
+                return new ScheduledSlotClaimResult(false, null, null, null);
+            }
+
+            var existing = _runsStore.ReadAll().FirstOrDefault(r =>
+                string.Equals(r.DocumentId?.Trim(), document.Id, StringComparison.Ordinal) &&
+                string.Equals(r.TargetDate?.Trim(), targetDateText, StringComparison.Ordinal) &&
+                string.Equals(r.Trigger, "scheduled", StringComparison.OrdinalIgnoreCase));
+
+            if (existing is not null && (IsActiveRunning(existing, startedAt) || IsSucceededStatus(existing)))
+            {
+                _diagnostic($"group-submission-scheduled-slot-skipped:{existing.Status}");
+                return new ScheduledSlotClaimResult(false, null, existing.Status, existing);
+            }
+
+            if (existing is null)
+            {
+                var placeholderId = $"run-{startedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..31];
+                var placeholder = new GroupSubmissionRunRecord(
+                    RunId: placeholderId,
+                    PlanToken: string.Empty,
+                    ConfigurationRevision: configuration.Revision,
+                    DocumentId: document.Id,
+                    DocumentRevision: document.Revision,
+                    DocumentUrl: documentUrl,
+                    DocumentName: documentName,
+                    TargetDate: targetDateText,
+                    BusinessDateMode: configuration.Rules.BusinessDateMode,
+                    ConflictPolicy: configuration.Rules.ConflictPolicy,
+                    Trigger: "scheduled",
+                    Status: "running",
+                    StartedAt: startedIso,
+                    FinishedAt: string.Empty,
+                    BlockingError: null,
+                    Summary: new GroupSubmissionRunSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                    Diagnostics: new GroupSubmissionRunDiagnostics(false),
+                    Items: [],
+                    UpdatedAt: startedIso,
+                    Attempts: []);
+                _runsStore.Append(placeholder);
+                return new ScheduledSlotClaimResult(true, placeholderId, null, null);
+            }
+
+            var previousStatus = existing.Status;
+            _runsStore.Update(existing.RunId, current => current with
+            {
+                Status = "running",
+                UpdatedAt = startedIso,
+            });
+            return new ScheduledSlotClaimResult(true, existing.RunId, previousStatus, existing);
+        }
+        finally
+        {
+            if (acquired)
+            {
+                try { mutex.ReleaseMutex(); }
+                catch (ApplicationException) { }
+            }
+        }
+    }
+
+    private void RestoreClaimedSlotOnUnhandledException(string? claimedRunId, string? previousStatus)
+    {
+        if (string.IsNullOrWhiteSpace(claimedRunId))
+            return;
+
+        try
+        {
+            var fallbackStatus = string.IsNullOrWhiteSpace(previousStatus) ? "failed" : previousStatus;
+            var nowIso = _timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+            _runsStore.Update(claimedRunId, current =>
+                string.Equals(current.Status, "running", StringComparison.OrdinalIgnoreCase)
+                    ? current with { Status = fallbackStatus, UpdatedAt = nowIso }
+                    : current);
+        }
+        catch
+        {
+        }
+    }
+
+    private static bool IsActiveRunning(GroupSubmissionRunRecord record, DateTimeOffset nowUtc)
+    {
+        if (!string.Equals(record.Status, "running", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var rawTimestamp = string.IsNullOrWhiteSpace(record.UpdatedAt) ? record.StartedAt : record.UpdatedAt;
+        if (!DateTimeOffset.TryParse(rawTimestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ts))
+            return false;
+
+        return nowUtc - ts <= StaleRunningThreshold;
+    }
+
+    private static bool IsSucceededStatus(GroupSubmissionRunRecord record) =>
+        string.Equals(record.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(record.Status, "succeeded", StringComparison.OrdinalIgnoreCase);
+
+    private static GroupSubmissionRunRecord BuildSkippedRecord(
+        GroupSubmissionConfigurationView configuration,
+        GroupSubmissionDocument document,
+        string? documentUrl,
+        string? documentName,
+        string targetDateText,
+        DateTimeOffset nowUtc)
+    {
+        var iso = nowUtc.ToString("O", CultureInfo.InvariantCulture);
+        return new GroupSubmissionRunRecord(
+            RunId: $"run-{nowUtc:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..31],
+            PlanToken: string.Empty,
+            ConfigurationRevision: configuration.Revision,
+            DocumentId: document.Id,
+            DocumentRevision: document.Revision,
+            DocumentUrl: documentUrl,
+            DocumentName: documentName,
+            TargetDate: targetDateText,
+            BusinessDateMode: configuration.Rules.BusinessDateMode,
+            ConflictPolicy: configuration.Rules.ConflictPolicy,
+            Trigger: "scheduled",
+            Status: "skipped",
+            StartedAt: iso,
+            FinishedAt: iso,
+            BlockingError: null,
+            Summary: new GroupSubmissionRunSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            Diagnostics: new GroupSubmissionRunDiagnostics(false),
+            Items: [],
+            UpdatedAt: iso);
     }
 
     private string? ComputeNextRetryAt(

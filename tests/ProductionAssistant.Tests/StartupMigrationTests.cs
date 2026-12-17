@@ -10,6 +10,7 @@ public sealed class StartupMigrationTests : IDisposable
     private const string Placeholder = "legacy-template-placeholder";
     private readonly string? _original = Environment.GetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR");
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "StartupMigrationTests", Guid.NewGuid().ToString("N"));
+    private readonly IDisposable _taskSchedulerScope = SystemTaskScheduler.UseScoped(new InMemoryTaskSchedulerBackend());
     private string DataDirectory => RuntimeEnvironment.DataDirectory;
     private string JobsPath => Path.Combine(DataDirectory, "daily-report-jobs.json");
     private string LegacyPath => Path.Combine(DataDirectory, "daily-report-settings.json");
@@ -24,6 +25,7 @@ public sealed class StartupMigrationTests : IDisposable
 
     public void Dispose()
     {
+        _taskSchedulerScope.Dispose();
         Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", _original);
         if (Directory.Exists(_folder)) Directory.Delete(_folder, true);
     }

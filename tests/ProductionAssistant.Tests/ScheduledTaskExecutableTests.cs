@@ -82,11 +82,173 @@ public sealed class ScheduledTaskExecutableTests
     }
 
     [Fact]
-    public void MigrateExistingTasksIfNeeded_is_a_noop_when_scheduler_is_disabled()
+    public void ShouldMigrateTaskXml_blocks_cross_environment_migration()
     {
-        Assert.False(RuntimeEnvironment.Current.SchedulerEnabled);
-        var logs = new List<string>();
-        ScheduledTaskExecutable.MigrateExistingTasksIfNeeded(logs.Add);
-        Assert.Empty(logs);
+        var tempDir = Path.Combine(Path.GetTempPath(), "pa-sched-env-guard-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var sidecar = Path.Combine(tempDir, ScheduledTaskExecutable.SidecarExecutableName);
+            File.WriteAllText(sidecar, "stub");
+
+            static string BuildLegacyXml(string args) => $"""
+                <?xml version="1.0" encoding="UTF-16"?>
+                <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+                  <Actions Context="Author">
+                    <Exec>
+                      <Command>D:\Apps\ProductionAssistant.exe</Command>
+                      <Arguments>{args}</Arguments>
+                    </Exec>
+                  </Actions>
+                </Task>
+                """;
+
+            var prodXml = BuildLegacyXml("--environment Production --send-daily-report --job-id job123");
+            var devXml = BuildLegacyXml("--environment Development --send-daily-report --job-id job123");
+            var noEnvXml = BuildLegacyXml("--send-daily-report --job-id job123");
+
+            // Development must NEVER migrate Production or untagged tasks.
+            Assert.False(ScheduledTaskExecutable.ShouldMigrateTaskXml(prodXml, sidecar, out _, RuntimeEnvironment.Development));
+            Assert.False(ScheduledTaskExecutable.ShouldMigrateTaskXml(noEnvXml, sidecar, out _, RuntimeEnvironment.Development));
+
+            // Development migrates Development tasks.
+            Assert.True(ScheduledTaskExecutable.ShouldMigrateTaskXml(devXml, sidecar, out var migratedDev, RuntimeEnvironment.Development));
+            Assert.Contains(sidecar, migratedDev);
+
+            // Production must NEVER migrate Development tasks.
+            Assert.False(ScheduledTaskExecutable.ShouldMigrateTaskXml(devXml, sidecar, out _, RuntimeEnvironment.Production));
+            Assert.True(ScheduledTaskExecutable.ShouldMigrateTaskXml(prodXml, sidecar, out _, RuntimeEnvironment.Production));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public void Task_names_isolate_development_from_production_across_all_three_categories()
+    {
+        const string jobId = "0123456789abcdef0123456789abcdef";
+
+        var devDaily = DailyReportTaskScheduler.TaskName(jobId, RuntimeEnvironment.Development);
+        var prodDaily = DailyReportTaskScheduler.TaskName(jobId, RuntimeEnvironment.Production);
+        Assert.Equal($"ProductionAssistant-Development-DailyReport-{jobId}", devDaily);
+        Assert.Equal($"ProductionAssistant-DailyReport-{jobId}", prodDaily);
+        Assert.NotEqual(devDaily, prodDaily);
+
+        var devNotion = NotionFillTaskScheduler.TaskName(jobId, RuntimeEnvironment.Development);
+        var prodNotion = NotionFillTaskScheduler.TaskName(jobId, RuntimeEnvironment.Production);
+        Assert.Equal($"ProductionAssistant-Development-NotionFill-{jobId}", devNotion);
+        Assert.Equal($"ProductionAssistant-NotionFill-{jobId}", prodNotion);
+        Assert.NotEqual(devNotion, prodNotion);
+
+        var devGroup = TencentSheetTaskScheduler.TaskName(jobId, RuntimeEnvironment.Development);
+        var prodGroup = TencentSheetTaskScheduler.TaskName(jobId, RuntimeEnvironment.Production);
+        Assert.Equal($"ProductionAssistant-Development-TencentSheet-{jobId}", devGroup);
+        Assert.Equal($"ProductionAssistant-Production-TencentSheet-{jobId}", prodGroup);
+        Assert.NotEqual(devGroup, prodGroup);
+
+        var allNames = new[] { devDaily, prodDaily, devNotion, prodNotion, devGroup, prodGroup };
+        Assert.Equal(allNames.Length, allNames.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
+
+    [Fact]
+    public async Task SyncGroupSubmissionScheduleAsync_creates_and_deletes_task_in_in_memory_backend()
+    {
+        var backend = new InMemoryTaskSchedulerBackend();
+        const string docId = "0123456789abcdef0123456789abcdef";
+        var expectedTaskName = TencentSheetTaskScheduler.TaskName(docId, RuntimeEnvironment.Development);
+        var enabledRules = new GroupSubmissionRules(
+            true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
+
+        await TencentSheetTaskScheduler.SyncGroupSubmissionScheduleAsync(docId, enabledRules, backend);
+
+        Assert.True(backend.Tasks.TryGetValue(expectedTaskName, out var created));
+        Assert.Contains($"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {TencentSheetTaskScheduler.GroupSubmissionTaskType} --task-id {docId}", created.Arguments, StringComparison.Ordinal);
+        Assert.True(created.StartWhenAvailable);
+
+        var disabledRules = enabledRules with { Automatic = false };
+        await TencentSheetTaskScheduler.SyncGroupSubmissionScheduleAsync(docId, disabledRules, backend);
+
+        Assert.False(backend.Tasks.ContainsKey(expectedTaskName));
+    }
+
+    [Fact]
+    public async Task DailyReport_and_NotionFill_schedulers_install_and_remove_through_in_memory_backend()
+    {
+        var backend = new InMemoryTaskSchedulerBackend();
+        const string dailyId = "dailyjob000000000000000000000001";
+        const string notionId = "notionjob00000000000000000000002";
+
+        var dailyInstall = await DailyReportTaskScheduler.InstallAsync(dailyId, new TimeSpan(17, 30, 0), backend);
+        Assert.True(dailyInstall.Succeeded);
+        var dailyTaskName = DailyReportTaskScheduler.TaskName(dailyId);
+        Assert.True(backend.Tasks.TryGetValue(dailyTaskName, out var dailyStored));
+        Assert.Contains($"--environment {RuntimeEnvironment.Current.Name} --send-daily-report --job-id {dailyId}", dailyStored.Arguments, StringComparison.Ordinal);
+        Assert.True(dailyStored.WakeToRun);
+        Assert.True(dailyStored.StartWhenAvailable);
+
+        var notionInstall = await NotionFillTaskScheduler.InstallAsync(notionId, "07:15", backend);
+        Assert.True(notionInstall.Succeeded);
+        var notionTaskName = NotionFillTaskScheduler.TaskName(notionId);
+        Assert.True(backend.Tasks.TryGetValue(notionTaskName, out var notionStored));
+        Assert.Contains($"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {NotionFillTaskHandler.Type} --task-id {notionId}", notionStored.Arguments, StringComparison.Ordinal);
+        Assert.True(notionStored.WakeToRun);
+        Assert.True(notionStored.StartWhenAvailable);
+
+        var dailyRemove = await DailyReportTaskScheduler.RemoveAsync(dailyId, backend);
+        var notionRemove = await NotionFillTaskScheduler.RemoveAsync(notionId, backend);
+        Assert.True(dailyRemove.Succeeded);
+        Assert.True(notionRemove.Succeeded);
+        Assert.Empty(backend.Tasks);
+    }
+
+    [Fact]
+    public void MigrateExistingTasksIfNeeded_only_migrates_current_environment_in_in_memory_backend()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "pa-sched-inmem-migrate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var sidecar = Path.Combine(tempDir, ScheduledTaskExecutable.SidecarExecutableName);
+            File.WriteAllText(sidecar, "stub");
+
+            static string BuildLegacyXml(string env, string jobId) => $"""
+                <?xml version="1.0" encoding="UTF-16"?>
+                <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+                  <Actions Context="Author">
+                    <Exec>
+                      <Command>D:\Apps\ProductionAssistant.exe</Command>
+                      <Arguments>--environment {env} --send-daily-report --job-id {jobId}</Arguments>
+                    </Exec>
+                  </Actions>
+                </Task>
+                """;
+
+            var backend = new InMemoryTaskSchedulerBackend();
+            var devTaskName = DailyReportTaskScheduler.TaskName("job-dev", RuntimeEnvironment.Development);
+            var prodTaskName = DailyReportTaskScheduler.TaskName("job-prod", RuntimeEnvironment.Production);
+            var prodOriginalXml = BuildLegacyXml(RuntimeEnvironment.Production, "job-prod");
+
+            backend.Seed(devTaskName, BuildLegacyXml(RuntimeEnvironment.Development, "job-dev"));
+            backend.Seed(prodTaskName, prodOriginalXml);
+
+            var logs = new List<string>();
+            ScheduledTaskExecutable.MigrateExistingTasksIfNeeded(
+                log: logs.Add,
+                backend: backend,
+                targetExecutableOverride: sidecar,
+                candidateTaskNamesOverride: [devTaskName, prodTaskName],
+                environmentNameOverride: RuntimeEnvironment.Development);
+
+            Assert.Contains($"scheduled-task-migrated:{devTaskName}", logs);
+            Assert.DoesNotContain($"scheduled-task-migrated:{prodTaskName}", logs);
+            Assert.Contains(sidecar, backend.Tasks[devTaskName].Xml, StringComparison.Ordinal);
+            Assert.Equal(prodOriginalXml, backend.Tasks[prodTaskName].Xml);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
     }
 }

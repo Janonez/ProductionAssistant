@@ -887,6 +887,7 @@ function MessageTemplateWorkspace({ job: initialJob, back, changed, openSettings
           <div className="grid gap-2">
             <Label htmlFor={sendTimeId}>每天发送时间</Label>
             <Input id={sendTimeId} type="time" className="tabular-nums" value={sendTime} onChange={e => setSendTime(e.target.value)} />
+            <p className="text-xs text-muted-foreground">请与稳定版或同类定时任务错开 15 分钟以上，避免同时间重复推送。</p>
           </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between">

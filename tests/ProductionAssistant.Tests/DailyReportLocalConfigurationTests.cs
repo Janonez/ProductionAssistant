@@ -16,19 +16,21 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
 {
     private readonly string? _original = Environment.GetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR");
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "DailyReportLocalConfigurationTests", Guid.NewGuid().ToString("N"));
+    private readonly IDisposable _taskSchedulerScope = SystemTaskScheduler.UseScoped(new InMemoryTaskSchedulerBackend());
     private string JobsPath => Path.Combine(RuntimeEnvironment.DataDirectory, "daily-report-jobs.json");
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(20);
 
     public DailyReportLocalConfigurationTests()
     {
         Assert.True(RuntimeEnvironment.Current.IsDevelopment);
-        Assert.False(DailyReportTaskScheduler.IsSchedulingAvailable);
+        Assert.True(DailyReportTaskScheduler.IsSchedulingAvailable);
         Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", _folder);
         Directory.CreateDirectory(RuntimeEnvironment.DataDirectory);
     }
 
     public void Dispose()
     {
+        _taskSchedulerScope.Dispose();
         Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", _original);
         if (Directory.Exists(_folder)) Directory.Delete(_folder, true);
     }
@@ -793,8 +795,10 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
         Assert.False(saved.IsEnabled);
         var retired = await first.SendAsync("daily.setEnabled", new { id = leftId, enabled = true });
         Assert.False(retired.GetProperty("ok").GetBoolean());
-        var disabledByEnv = await first.SendAsync("automation.setEnabled", new { id = leftId, taskType = "daily_report", enabled = true });
-        Assert.False(disabledByEnv.GetProperty("ok").GetBoolean());
+        var missingNotification = await first.SendAsync("automation.setEnabled", new { id = leftId, taskType = "daily_report", enabled = true });
+        Assert.True(missingNotification.GetProperty("ok").GetBoolean());
+        Assert.False(Data(missingNotification).GetProperty("enabled").GetBoolean());
+        Assert.Equal("notification", Data(missingNotification).GetProperty("missingStep").GetString());
     }
 
     [Fact]
@@ -1103,7 +1107,8 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
             {
                 "exec", "--runtimeconfig", Path.ChangeExtension(assembly, ".runtimeconfig.json"),
                 "--depsfile", Path.ChangeExtension(assembly, ".deps.json"),
-                typeof(StdioHost).Assembly.Location, "--environment", "Development"
+                typeof(StdioHost).Assembly.Location, "--environment", "Development",
+                "--task-scheduler-store", Path.Combine(directory, "test-scheduled-tasks.json")
             }) info.ArgumentList.Add(argument);
             info.Environment["PRODUCTIONASSISTANT_DATA_DIR"] = directory;
             info.Environment["DOTNET_ENVIRONMENT"] = "Development";

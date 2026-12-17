@@ -112,8 +112,15 @@ internal static class AppServices
 
         var dispatcher = new OperationDispatcher(new HeadlessDiagnosticHost());
         var engine = dispatcher.CreateGroupSubmissionRetryEngine();
-        var run = await engine.RunScheduledAttemptAsync(targetDate: targetDate, cancellationToken: cancellationToken);
-        return run.Status is "completed" or "succeeded" or "partial" ? 0 : 1;
+        try
+        {
+            var run = await engine.RunScheduledAttemptAsync(targetDate: targetDate, cancellationToken: cancellationToken);
+            return run.Status is "completed" or "succeeded" or "partial" or "skipped" ? 0 : 1;
+        }
+        finally
+        {
+            await dispatcher.DrainPendingNotificationsAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
     }
 
     private sealed class HeadlessDiagnosticHost : IBridgeHost
