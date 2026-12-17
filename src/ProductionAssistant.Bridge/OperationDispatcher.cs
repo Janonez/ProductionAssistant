@@ -30,10 +30,12 @@ public sealed partial class OperationDispatcher
     };
     private readonly IBridgeHost _host;
     private readonly OperationRegistry _registry = new();
+    private readonly ISystemTaskSchedulerBackend _taskSchedulerBackend;
 
-    public OperationDispatcher(IBridgeHost host)
+    public OperationDispatcher(IBridgeHost host, ISystemTaskSchedulerBackend? taskSchedulerBackend = null)
     {
         _host = host;
+        _taskSchedulerBackend = taskSchedulerBackend ?? SystemTaskScheduler.Default;
     }
 
     public async Task HandleAsync(JsonElement root)

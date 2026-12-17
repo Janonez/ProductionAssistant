@@ -115,7 +115,7 @@ internal static class AppServices
         try
         {
             var run = await engine.RunScheduledAttemptAsync(targetDate: targetDate, cancellationToken: cancellationToken);
-            return run.Status is "completed" or "succeeded" or "partial" ? 0 : 1;
+            return run.Status is "completed" or "succeeded" or "partial" or "skipped" ? 0 : 1;
         }
         finally
         {

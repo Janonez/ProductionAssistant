@@ -44,7 +44,8 @@ public sealed class RuntimeEnvironmentTests
 
         Assert.Equal(RuntimeEnvironment.Development, resolved.Name);
         Assert.Equal("command line", resolved.Source);
-        Assert.False(resolved.SchedulerEnabled);
+        Assert.True(resolved.SchedulerEnabled);
+        Assert.True(resolved.GroupSubmissionSchedulerEnabled);
     }
 
     [Fact]

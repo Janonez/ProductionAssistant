@@ -36,6 +36,7 @@ public static class TencentSheetTaskScheduler
     }
 
     public const string GroupSubmissionTaskType = "group_submission";
+    public const string StaggeredScheduleHint = "请避免与稳定版或同类任务设在同一时间（建议错开 15 分钟以上），以防并发写表或重复推送。";
 
     public static DateTimeOffset? NextGroupSubmissionRun(GroupSubmissionRules rules, bool hasBusiness, DateTimeOffset now, TimeZoneInfo timeZone) =>
         rules.Automatic && hasBusiness ? WeeklySchedule.Create(rules.Weekdays, [rules.Time]).Next(now, timeZone) : null;
@@ -45,10 +46,11 @@ public static class TencentSheetTaskScheduler
 
     public static bool IsAvailable => IsAvailableFor(RuntimeEnvironment.Current);
 
-    public static string TaskName(string id)
+    public static string TaskName(string id, string? environmentName = null)
     {
         if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidOperationException("任务标识无效。");
-        return "ProductionAssistant-" + RuntimeEnvironment.Current.Name + "-TencentSheet-" + id;
+        var env = string.IsNullOrWhiteSpace(environmentName) ? RuntimeEnvironment.Current.Name : environmentName.Trim();
+        return "ProductionAssistant-" + env + "-TencentSheet-" + id;
     }
 
     public static string CreateGroupSubmissionXml(string documentId, string executable, string userId, GroupSubmissionRules rules)
@@ -64,22 +66,25 @@ public static class TencentSheetTaskScheduler
                 E("ScheduleByWeek", E("WeeksInterval", "1"), E("DaysOfWeek", schedule.Days.Select(day => E(day.ToString())).ToArray())))).ToArray()),
             E("Principals", E("Principal", new XAttribute("id", "Author"), E("UserId", userId), E("LogonType", "InteractiveToken"), E("RunLevel", "LeastPrivilege"))),
             E("Settings", E("MultipleInstancesPolicy", "IgnoreNew"), E("DisallowStartIfOnBatteries", "false"), E("StopIfGoingOnBatteries", "false"),
-                E("StartWhenAvailable", "false"), E("Enabled", "true"), E("ExecutionTimeLimit", "PT15M")),
+                E("StartWhenAvailable", "true"), E("Enabled", "true"), E("ExecutionTimeLimit", "PT15M")),
             E("Actions", new XAttribute("Context", "Author"), E("Exec", E("Command", executable),
                 E("Arguments", $"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {GroupSubmissionTaskType} --task-id {documentId}"),
                 E("WorkingDirectory", Path.GetDirectoryName(executable)!))))).ToString();
     }
 
-    public static async Task SyncGroupSubmissionScheduleAsync(string? documentId, GroupSubmissionRules rules)
+    public static async Task SyncGroupSubmissionScheduleAsync(
+        string? documentId,
+        GroupSubmissionRules rules,
+        ISystemTaskSchedulerBackend? backend = null)
     {
         if (!IsAvailable || string.IsNullOrWhiteSpace(documentId) || !Guid.TryParseExact(documentId, "N", out _))
             return;
 
+        var resolvedBackend = backend ?? SystemTaskScheduler.Default;
         var taskName = TaskName(documentId);
         if (!rules.Automatic)
         {
-            try { await RunAsync(["/Delete", "/TN", taskName, "/F"]); }
-            catch (InvalidOperationException) { }
+            await resolvedBackend.DeleteAsync(taskName);
             return;
         }
 
@@ -87,13 +92,10 @@ public static class TencentSheetTaskScheduler
         if (string.IsNullOrEmpty(executable) || !File.Exists(executable))
             throw new InvalidOperationException("程序路径无效。");
 
-        var path = Path.Combine(Path.GetTempPath(), "group-submission-schedule-" + Guid.NewGuid().ToString("N") + ".xml");
-        try
-        {
-            await File.WriteAllTextAsync(path, CreateGroupSubmissionXml(documentId, executable, WindowsIdentity.GetCurrent().User!.Value, rules), Encoding.Unicode);
-            await RunAsync(["/Create", "/TN", taskName, "/XML", path, "/F"]);
-        }
-        finally { File.Delete(path); }
+        var xml = CreateGroupSubmissionXml(documentId, executable, WindowsIdentity.GetCurrent().User!.Value, rules);
+        var result = await resolvedBackend.CreateOrUpdateFromXmlAsync(taskName, xml);
+        if (!result.Succeeded)
+            throw new InvalidOperationException("Windows 定时任务操作失败：" + result.Message);
     }
 
     public static string CreateXml(string id, string executable, string userId, JsonObject config)
@@ -117,34 +119,25 @@ public static class TencentSheetTaskScheduler
                 E("WorkingDirectory", Path.GetDirectoryName(executable)!))))).ToString();
     }
 
-    public static async Task InstallAsync(string id, JsonObject config)
+    public static async Task InstallAsync(
+        string id,
+        JsonObject config,
+        ISystemTaskSchedulerBackend? backend = null)
     {
         if (!IsAvailable) throw new InvalidOperationException("当前环境未开放 Windows 定时任务；仍可使用前台和后台自动测试。");
         var executable = ScheduledTaskExecutable.Resolve();
         if (string.IsNullOrEmpty(executable) || !File.Exists(executable)) throw new InvalidOperationException("程序路径无效。");
-        var path = Path.Combine(Path.GetTempPath(), "tencent-schedule-" + Guid.NewGuid().ToString("N") + ".xml");
-        try
-        {
-            // schtasks needs a BOM to preserve non-ASCII executable and working-directory paths.
-            await File.WriteAllTextAsync(path, CreateXml(id, executable, WindowsIdentity.GetCurrent().User!.Value, config), Encoding.Unicode);
-            await RunAsync(["/Create", "/TN", TaskName(id), "/XML", path, "/F"]);
-        }
-        finally { File.Delete(path); }
+        var xml = CreateXml(id, executable, WindowsIdentity.GetCurrent().User!.Value, config);
+        var result = await (backend ?? SystemTaskScheduler.Default).CreateOrUpdateFromXmlAsync(TaskName(id), xml);
+        if (!result.Succeeded)
+            throw new InvalidOperationException("Windows 定时任务操作失败：" + result.Message);
     }
 
     // Removal remains possible after the environment scheduling flag is turned off.
-    public static Task RemoveAsync(string id) => RunAsync(["/Delete", "/TN", TaskName(id), "/F"]);
-
-    private static async Task RunAsync(string[] arguments)
+    public static async Task RemoveAsync(string id, ISystemTaskSchedulerBackend? backend = null)
     {
-        using var process = new Process { StartInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"))
-        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } };
-        foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
-        process.Start();
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        if (process.ExitCode != 0) throw new InvalidOperationException("Windows 定时任务操作失败：" + await error + await output);
-        await Task.WhenAll(output, error);
+        var result = await (backend ?? SystemTaskScheduler.Default).DeleteAsync(TaskName(id));
+        if (!result.Succeeded)
+            throw new InvalidOperationException("Windows 定时任务操作失败：" + result.Message);
     }
 }

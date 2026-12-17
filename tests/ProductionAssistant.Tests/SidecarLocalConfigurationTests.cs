@@ -351,6 +351,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
                 config = new { executionSchedule = new { weekdays = new[] { 2 }, times = new[] { "11:00" } } } });
             Assert.False(staleOldJob.GetProperty("ok").GetBoolean());
         }
+        var taskStorePath = Path.Combine(_folder, "test-scheduled-tasks.json");
         await using var restarted = await SidecarSession.StartAsync(_folder);
         var restored = (await restarted.SendAsync("groupSubmission.getConfiguration", request)).GetProperty("data");
         Assert.Equal(2, restored.GetProperty("revision").GetInt32());
@@ -358,6 +359,11 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         Assert.Equal("today", restored.GetProperty("rules").GetProperty("businessDateMode").GetString());
         Assert.Equal("skip", restored.GetProperty("rules").GetProperty("conflictPolicy").GetString());
         Assert.Equal(12, restored.GetProperty("rules").GetProperty("retryMinutes").GetInt32());
+        Assert.True(File.Exists(taskStorePath));
+        var isolatedStore = new LocalFileTaskSchedulerBackend(taskStorePath);
+        var scheduledTask = isolatedStore.GetTaskXml(TencentSheetTaskScheduler.TaskName(id, RuntimeEnvironment.Development));
+        Assert.True(scheduledTask.Exists);
+        Assert.Contains("<StartWhenAvailable>true</StartWhenAvailable>", scheduledTask.Xml, StringComparison.Ordinal);
         Assert.Equal("运行时长", Assert.Single(restored.GetProperty("businesses").EnumerateArray()).GetProperty("name").GetString());
         var original = (await restarted.SendAsync("tencentSheet.get", new { id })).GetProperty("data");
         Assert.Equal(0, original.GetProperty("configRevision").GetInt32());
@@ -1036,7 +1042,8 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
             {
                 "exec", "--runtimeconfig", Path.ChangeExtension(assembly, ".runtimeconfig.json"),
                 "--depsfile", Path.ChangeExtension(assembly, ".deps.json"),
-                typeof(StdioHost).Assembly.Location, "--environment", "Development"
+                typeof(StdioHost).Assembly.Location, "--environment", "Development",
+                "--task-scheduler-store", Path.Combine(directory, "test-scheduled-tasks.json")
             }) info.ArgumentList.Add(argument);
             info.Environment["PRODUCTIONASSISTANT_DATA_DIR"] = directory;
             info.Environment["DOTNET_ENVIRONMENT"] = "Development";

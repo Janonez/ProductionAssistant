@@ -83,7 +83,8 @@ public sealed class GroupSubmissionRetryEngineTests : IDisposable
             },
             runsStore: runsStore,
             timeProvider: clock,
-            timeZone: tz);
+            timeZone: tz,
+            isWindowsTaskSchedulerAvailable: () => false);
 
         // 08:40 first scheduled tick
         await engine.TickAsync();
@@ -172,7 +173,8 @@ public sealed class GroupSubmissionRetryEngineTests : IDisposable
             },
             runsStore: runsStore,
             timeProvider: clock,
-            timeZone: tz);
+            timeZone: tz,
+            isWindowsTaskSchedulerAvailable: () => false);
 
         await engine.TickAsync(); // 08:40 scheduled attempt 1 (next retry 11:00)
 
@@ -210,7 +212,8 @@ public sealed class GroupSubmissionRetryEngineTests : IDisposable
             runsStore: runsStore,
             exclusiveExecuteGate: (_, _) => throw new InvalidOperationException("该操作正在进行中，请等待完成。"),
             timeProvider: clock,
-            timeZone: tz);
+            timeZone: tz,
+            isWindowsTaskSchedulerAvailable: () => false);
 
         await engine.TickAsync();
         var runs = runsStore.List("doc-1", 10);
@@ -294,6 +297,107 @@ public sealed class GroupSubmissionRetryEngineTests : IDisposable
         var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
         var xml = TencentSheetTaskScheduler.CreateGroupSubmissionXml(docGuid, @"C:\app\ProductionAssistant.Sidecar.exe", "S-1-5-18", rules);
         Assert.Contains($"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {TencentSheetTaskScheduler.GroupSubmissionTaskType} --task-id {docGuid}", xml);
+        Assert.Contains("<StartWhenAvailable>true</StartWhenAvailable>", xml);
+    }
+
+    [Fact]
+    public async Task Scheduled_start_respects_two_minute_grace_period_when_windows_scheduler_is_available()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 40, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        var runsStore = new GroupSubmissionRunsStore(RunsPath);
+        var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
+        var configView = CreateConfigView(rules);
+
+        var prepareCalls = 0;
+        var engine = new GroupSubmissionRetryEngine(
+            contextLoader: _ => Task.FromResult((configView, (GroupSubmissionDocument?)Document, (string?)DocumentUrl, (string?)"集团月报")),
+            prepareRunAsync: (req, cfg, doc, url, ct) =>
+            {
+                prepareCalls++;
+                return Task.FromResult(MakePlan("plan-1", req.TargetDate!, [ReadyItem("b1", "下料")]));
+            },
+            executeRunAsync: (req, ct) =>
+            {
+                var iso = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+                return Task.FromResult(MakeRunRecord("run-1", "2026-12-15", "completed", iso, [RunItem("b1", "下料", "completed")]));
+            },
+            runsStore: runsStore,
+            timeProvider: clock,
+            timeZone: tz,
+            isWindowsTaskSchedulerAvailable: () => true,
+            environmentName: "TestGrace-" + Guid.NewGuid().ToString("N"));
+
+        // 08:40:00 and 08:41:59 must NOT preempt Windows Task Scheduler.
+        await engine.TickAsync();
+        Assert.Equal(0, prepareCalls);
+
+        clock.SetUtcNow(new DateTimeOffset(2026, 12, 16, 8, 41, 59, TimeSpan.FromHours(8)).ToUniversalTime());
+        await engine.TickAsync();
+        Assert.Equal(0, prepareCalls);
+
+        // 08:42:00 (after 2-minute grace period) with no run record triggers fallback execution.
+        clock.SetUtcNow(new DateTimeOffset(2026, 12, 16, 8, 42, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        await engine.TickAsync();
+        Assert.Equal(1, prepareCalls);
+    }
+
+    [Fact]
+    public async Task Concurrent_scheduled_attempts_for_same_slot_run_once_and_silently_skip_duplicate()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 40, 0, TimeSpan.FromHours(8)).ToUniversalTime());
+        var runsStore = new GroupSubmissionRunsStore(RunsPath);
+        var rules = new GroupSubmissionRules(true, "08:40", [1, 2, 3, 4, 5], "wait", 30, "14:00", "yesterday", "ask", 30);
+        var configView = CreateConfigView(rules);
+        var isolatedEnv = "TestMutex-" + Guid.NewGuid().ToString("N");
+
+        var prepareCalls = 0;
+        var completedNotifications = 0;
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        GroupSubmissionRetryEngine CreateEngine(bool blockPrepare)
+        {
+            var e = new GroupSubmissionRetryEngine(
+                contextLoader: _ => Task.FromResult((configView, (GroupSubmissionDocument?)Document, (string?)DocumentUrl, (string?)"集团月报")),
+                prepareRunAsync: async (req, cfg, doc, url, ct) =>
+                {
+                    Interlocked.Increment(ref prepareCalls);
+                    if (blockPrepare)
+                    {
+                        firstEntered.TrySetResult();
+                        await releaseFirst.Task;
+                    }
+                    return MakePlan("plan-1", req.TargetDate!, [ReadyItem("b1", "下料")]);
+                },
+                executeRunAsync: (req, ct) =>
+                {
+                    var iso = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+                    return Task.FromResult(MakeRunRecord("run-1", "2026-12-15", "completed", iso, [RunItem("b1", "下料", "completed")]));
+                },
+                runsStore: runsStore,
+                timeProvider: clock,
+                timeZone: tz,
+                environmentName: isolatedEnv);
+            e.ScheduledRunCompleted += _ => Interlocked.Increment(ref completedNotifications);
+            return e;
+        }
+
+        var engine1 = CreateEngine(blockPrepare: true);
+        var engine2 = CreateEngine(blockPrepare: false);
+
+        var task1 = engine1.RunScheduledAttemptAsync(targetDate: "2026-12-15");
+        await firstEntered.Task;
+
+        var task2 = await engine2.RunScheduledAttemptAsync(targetDate: "2026-12-15");
+        releaseFirst.SetResult();
+        var run1 = await task1;
+
+        Assert.Equal("completed", run1.Status);
+        Assert.True(task2.Status is "running" or "skipped" or "completed");
+        Assert.Equal(1, prepareCalls);
+        Assert.Equal(1, completedNotifications);
     }
 
     [Fact]

@@ -218,6 +218,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                   onChange={time => change({ time })}
                 />
                 <FieldError id="submission-time-error" className="basis-full">{timeError}</FieldError>
+                <p className="basis-full text-xs text-muted-foreground">请与稳定版或同类定时任务错开 15 分钟以上，避免同时间并发写表或重复推送。</p>
               </Field>
             </Item>
             <div aria-hidden="true" className="mx-4 h-px bg-border" />

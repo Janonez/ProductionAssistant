@@ -584,6 +584,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
               <Input id={runTimeId} type="time" step="60" required disabled={busy} className="tabular-nums" value={draftRunTime} onChange={e => setDraftRunTime(e.target.value)} />
             </div>
             <p className="text-xs text-muted-foreground">{scheduleHint}</p>
+            <p className="text-xs text-muted-foreground">请与稳定版或同类定时任务错开 15 分钟以上，避免同时间并发写入。</p>
           </div>
           <Separator />
           <div className="space-y-1 text-xs text-muted-foreground">

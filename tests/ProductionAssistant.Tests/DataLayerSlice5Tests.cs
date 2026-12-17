@@ -19,6 +19,7 @@ public sealed class DataLayerSlice5Tests : IDisposable
 
     private readonly string? _originalDataDir = Environment.GetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR");
     private readonly string _tempRoot = Path.Combine(Path.GetTempPath(), "DataLayerSlice5Tests", Guid.NewGuid().ToString("N"));
+    private readonly IDisposable _taskSchedulerScope = SystemTaskScheduler.UseScoped(new InMemoryTaskSchedulerBackend());
 
     public DataLayerSlice5Tests()
     {
@@ -28,6 +29,7 @@ public sealed class DataLayerSlice5Tests : IDisposable
 
     public void Dispose()
     {
+        _taskSchedulerScope.Dispose();
         Environment.SetEnvironmentVariable("PRODUCTIONASSISTANT_DATA_DIR", _originalDataDir);
         if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, true);
     }

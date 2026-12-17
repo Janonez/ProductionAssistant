@@ -162,7 +162,7 @@ public sealed partial class OperationDispatcher
             payload.TryGetProperty("rules", out _) &&
             TencentSheetTaskScheduler.IsAvailable)
         {
-            await TencentSheetTaskScheduler.SyncGroupSubmissionScheduleAsync(document?.Id, savedConfig.Rules);
+            await TencentSheetTaskScheduler.SyncGroupSubmissionScheduleAsync(document?.Id, savedConfig.Rules, _taskSchedulerBackend);
         }
         return result;
     }
