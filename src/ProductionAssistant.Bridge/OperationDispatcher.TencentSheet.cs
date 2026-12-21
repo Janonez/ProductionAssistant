@@ -997,6 +997,41 @@ public sealed partial class OperationDispatcher
         return engine;
     }
 
+    public async Task ReconcileGroupSubmissionScheduleOnStartupAsync(CancellationToken cancellationToken = default)
+    {
+        if (!TencentSheetTaskScheduler.IsAvailable)
+            return;
+
+        try
+        {
+            var jobs = TencentSheetTaskHandler.Load().OfType<JsonObject>().ToArray();
+            var job = jobs.FirstOrDefault(item => !string.IsNullOrWhiteSpace((string?)item["config"]?["documentUrl"]));
+            var docId = (string?)job?["id"];
+            if (job is null || string.IsNullOrWhiteSpace(docId))
+                return;
+
+            var document = new GroupSubmissionDocument(docId, (int?)job["configRevision"] ?? 0);
+            var configPath = Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionConfigurationStore.FileName);
+            var store = new GroupSubmissionConfigurationStore(configPath, _host.Mark);
+            var quickView = store.Read(document, []);
+
+            await TencentSheetTaskScheduler.ReconcileGroupSubmissionScheduleAsync(
+                document.Id,
+                quickView.Rules,
+                _taskSchedulerBackend,
+                _host.Mark,
+                cancellationToken: cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _host.Mark($"group-submission-schedule-reconcile-failed:{ex.GetType().Name}");
+        }
+    }
+
     public async Task TickGroupSubmissionSchedulerAsync(CancellationToken cancellationToken = default)
     {
         _groupSubmissionRetryEngine ??= CreateGroupSubmissionRetryEngine();

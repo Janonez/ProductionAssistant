@@ -251,4 +251,78 @@ public sealed class ScheduledTaskExecutableTests
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
         }
     }
+
+    [Fact]
+    public async Task ReconcileGroupSubmissionScheduleAsync_creates_keeps_updates_and_deletes_idempotently()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "pa-sched-reconcile-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var sidecarV1 = Path.Combine(tempDir, "v1", ScheduledTaskExecutable.SidecarExecutableName);
+            var sidecarV2 = Path.Combine(tempDir, "v2", ScheduledTaskExecutable.SidecarExecutableName);
+            Directory.CreateDirectory(Path.GetDirectoryName(sidecarV1)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(sidecarV2)!);
+            File.WriteAllText(sidecarV1, "stub-v1");
+            File.WriteAllText(sidecarV2, "stub-v2");
+
+            var backend = new InMemoryTaskSchedulerBackend();
+            const string docId = "0123456789abcdef0123456789abcdef";
+            var taskName = TencentSheetTaskScheduler.TaskName(docId);
+            var rules = new GroupSubmissionRules(
+                true, "08:20", [0, 1, 2, 3, 4, 5, 6], "wait", 10, "08:30", "yesterday", "ask", 30);
+
+            var logs = new List<string>();
+
+            // 1. Missing -> created
+            var createdOutcome = await TencentSheetTaskScheduler.ReconcileGroupSubmissionScheduleAsync(
+                docId, rules, backend, logs.Add, sidecarV1);
+            Assert.Equal("created", createdOutcome);
+            Assert.True(backend.Tasks.TryGetValue(taskName, out var created));
+            Assert.Equal(sidecarV1, created.Command);
+            Assert.Contains($"--task-type {TencentSheetTaskScheduler.GroupSubmissionTaskType} --task-id {docId}", created.Arguments, StringComparison.Ordinal);
+            Assert.Equal(1, backend.Calls.Count(c => c.Operation == "CreateOrUpdateFromXml"));
+
+            // 2. Up-to-date -> unchanged (no write)
+            var unchangedOutcome = await TencentSheetTaskScheduler.ReconcileGroupSubmissionScheduleAsync(
+                docId, rules, backend, logs.Add, sidecarV1);
+            Assert.Equal("unchanged", unchangedOutcome);
+            Assert.Equal(1, backend.Calls.Count(c => c.Operation == "CreateOrUpdateFromXml"));
+
+            // 3. Time drift -> updated
+            var updatedTimeRules = rules with { Time = "08:25" };
+            var timeUpdatedOutcome = await TencentSheetTaskScheduler.ReconcileGroupSubmissionScheduleAsync(
+                docId, updatedTimeRules, backend, logs.Add, sidecarV1);
+            Assert.Equal("updated", timeUpdatedOutcome);
+            Assert.Contains("2026-01-01T08:25:00+08:00", backend.Tasks[taskName].Xml, StringComparison.Ordinal);
+
+            // 4. Weekdays drift -> updated
+            var updatedDaysRules = updatedTimeRules with { Weekdays = [1, 2, 3, 4, 5] };
+            var daysUpdatedOutcome = await TencentSheetTaskScheduler.ReconcileGroupSubmissionScheduleAsync(
+                docId, updatedDaysRules, backend, logs.Add, sidecarV1);
+            Assert.Equal("updated", daysUpdatedOutcome);
+            Assert.DoesNotContain("<Sunday", backend.Tasks[taskName].Xml, StringComparison.Ordinal);
+
+            // 5. Executable path drift -> updated
+            var exeUpdatedOutcome = await TencentSheetTaskScheduler.ReconcileGroupSubmissionScheduleAsync(
+                docId, updatedDaysRules, backend, logs.Add, sidecarV2);
+            Assert.Equal("updated", exeUpdatedOutcome);
+            Assert.Equal(sidecarV2, backend.Tasks[taskName].Command);
+
+            // 6. Disabled -> deleted, then unchanged
+            var disabledRules = updatedDaysRules with { Automatic = false };
+            var deletedOutcome = await TencentSheetTaskScheduler.ReconcileGroupSubmissionScheduleAsync(
+                docId, disabledRules, backend, logs.Add, sidecarV2);
+            Assert.Equal("deleted", deletedOutcome);
+            Assert.False(backend.Tasks.ContainsKey(taskName));
+
+            var alreadyDeletedOutcome = await TencentSheetTaskScheduler.ReconcileGroupSubmissionScheduleAsync(
+                docId, disabledRules, backend, logs.Add, sidecarV2);
+            Assert.Equal("unchanged", alreadyDeletedOutcome);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
 }
