@@ -284,3 +284,29 @@ it('accepts the two existing HTTPS document hosts', () => {
   expect(documentLink('https://doc.weixin.qq.com/sheet/one')).toBe('https://doc.weixin.qq.com/sheet/one')
   expect(documentLink('https://DOCS.QQ.COM:443/sheet/one')).toBe(firstUrl)
 })
+it('renders connected status as neutral dot + text with neutral tabular-nums tooltip and warning/error statuses as light pills with icons', async () => {
+  summary = connectedSummary()
+  await mount()
+  const badge = container.querySelector<HTMLElement>('[data-slot=badge]')!
+  expect(badge.className).not.toContain('bg-success')
+  expect(badge.querySelector('.bg-emerald-500')).not.toBeNull()
+  await act(async () => badge.focus())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)) })
+  const tooltip = document.querySelector<HTMLElement>('[data-slot=tooltip-content]')
+  expect(tooltip).not.toBeNull()
+  expect(tooltip?.className).toContain('bg-neutral-900/95')
+  expect(tooltip?.className).not.toContain('bg-primary')
+  expect(tooltip?.className).toContain('tabular-nums')
+
+  summary = { ...initialSummary, state: 'NeedsLogin' }
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  const warnBadge = container.querySelector<HTMLElement>('[data-slot=badge]')!
+  expect(warnBadge.className).toContain('bg-amber-500/12')
+  expect(warnBadge.querySelector('svg')).not.toBeNull()
+
+  summary = { ...initialSummary, state: 'AccessDenied' }
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  const errBadge = container.querySelector<HTMLElement>('[data-slot=badge]')!
+  expect(errBadge.className).toContain('bg-red-500/12')
+  expect(errBadge.querySelector('svg')).not.toBeNull()
+})

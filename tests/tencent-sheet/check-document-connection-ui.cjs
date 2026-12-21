@@ -103,7 +103,7 @@ async function main(){
         const rect=element.getBoundingClientRect(),media=element.querySelector('[data-slot=item-media]'),icon=media.querySelector('svg').getBoundingClientRect(),style=getComputedStyle(element),actions=element.querySelector('[data-slot=item-actions]').getBoundingClientRect(),title=element.querySelector('[aria-label="文档名称"]');
         return {height:rect.height,left:rect.left,right:rect.right,icon:icon.width,iconX:icon.left-rect.left,border:style.borderTopWidth,mediaBackground:getComputedStyle(media).backgroundColor,actionsRight:actions.right,titleTruncated:title?title.scrollWidth>title.clientWidth:null,overflow:document.documentElement.scrollWidth>innerWidth};
       });
-      assert.equal(measure.height,56);assert.equal(measure.icon,20);assert.equal(measure.border,'1px');assert.equal(measure.mediaBackground,'rgba(0, 0, 0, 0)');assert.equal(measure.overflow,false);assert.ok(measure.actionsRight<=measure.right);
+      assert.ok(state==='unconfigured'?measure.height===56:measure.height>=56);assert.equal(measure.icon,20);assert.equal(measure.border,'1px');assert.equal(measure.mediaBackground,'rgba(0, 0, 0, 0)');assert.equal(measure.overflow,false);assert.ok(measure.actionsRight<=measure.right);
       const actions=item.locator('[data-slot=item-actions] > button:not([aria-label="文档更多操作"])');
       assert.equal(await actions.count(),primary?1:0);
       if(primary)assert.equal((await actions.textContent()).trim(),primary);

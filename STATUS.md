@@ -8,7 +8,8 @@
 
 ## 下次入口
 
-1. **按新需求推进与运行期跟进**：集团填报（含飞书长连接与定时调度）与 Apple HIG 架构重构均已合入 `main`，后续按用户提出的新需求或真机运行反馈定向迭代。
+1. **待验收目标文档与业务配置区 UI 优化（当前 PR）**：在测试版（`deployments\development`）逐项核验「二、验收清单」后回复「通过」并合入 PR，随后将「三、沉淀规范条文」正式合入项目 `ui-design-spec`。
+2. **按新需求推进与运行期跟进**：集团填报（含飞书长连接与定时调度）与 Apple HIG 架构重构均已合入 `main`，后续按用户提出的新需求或真机运行反馈定向迭代。
 2. **老业务模块数据层迁移与生产消息方案调整（按需）**：按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、生产消息、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
@@ -21,6 +22,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-21`：完成集团填报「目标文档卡片 + 业务列表区块」界面降噪与排版优化（中性深色 Tooltip、正常态绿点降噪与异常态图标胶囊分级、头部操作主次重构、左标识右规则双列对齐与窄窗口适配）。
 
 - `2026-12-21`：将 `shadcn-shell.css` 中的 `.pa-settings-*` 迁入 `@layer components` 修复 Tailwind v4 工具类 `mb-0` 失效问题，将集团填报标题与 Tab 栏间距收紧为 16px（`space-y-4`），并将全站 `PageShell` 页面容器统一收口为 `800px` 最大宽度。
 
