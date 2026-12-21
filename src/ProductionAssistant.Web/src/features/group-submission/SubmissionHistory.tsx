@@ -158,7 +158,7 @@ export function SubmissionHistory({
                     type="button"
                     onClick={() => setSelectedRun(run)}
                     aria-label={`${timeText} ${triggerText} ${meta.label}`}
-                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:shadow-[var(--hig-focus-ring-inset)]"
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">

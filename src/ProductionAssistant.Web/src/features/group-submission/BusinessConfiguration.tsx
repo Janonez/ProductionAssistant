@@ -252,22 +252,22 @@ export function BusinessConfiguration({
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         {managing && items.length > 0 ? (
-          <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 hover:bg-black/[0.04] hover:text-neutral-900 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:outline-none dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" onClick={() => { setManaging(false); setSelectedIds([]) }}>完成管理</Button>
+          <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" onClick={() => { setManaging(false); setSelectedIds([]) }}>完成管理</Button>
         ) : (
           <>
             {items.length > 0 && needsRecording.length > 0 && (
-              <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 hover:bg-black/[0.04] hover:text-neutral-900 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:outline-none dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" disabled={!canPick} onClick={event => openRecorder(needsRecording, event.currentTarget)}>录制填写位置</Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" disabled={!canPick} onClick={event => openRecorder(needsRecording, event.currentTarget)}>录制填写位置</Button>
             )}
             {configuredCount > 0 && (
-              <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 hover:bg-black/[0.04] hover:text-neutral-900 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:outline-none dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" disabled={!canPick || checking} onClick={() => void runVerification()}>
+              <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" disabled={!canPick || checking} onClick={() => void runVerification()}>
                 {checking ? <><Spinner />核对中…</> : '核对位置'}
               </Button>
             )}
             {items.length > 0 && (
-              <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 hover:bg-black/[0.04] hover:text-neutral-900 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:outline-none dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" onClick={() => { setSelectedIds([]); setManaging(true) }}>批量管理</Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" onClick={() => { setSelectedIds([]); setManaging(true) }}>批量管理</Button>
             )}
             {items.length > 0 && <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />}
-            <Button ref={newButton} type="button" size="sm" variant="ghost" className="h-7 gap-1 rounded-md bg-blue-500/10 px-2.5 text-xs font-medium text-blue-600 hover:bg-blue-500/15 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:outline-none dark:bg-blue-500/15 dark:text-blue-400 dark:hover:bg-blue-500/20" disabled={!connected} onClick={event => openAdd(event.currentTarget)}>
+            <Button ref={newButton} type="button" size="sm" variant="ghost" className="h-7 gap-1 rounded-md bg-blue-500/10 px-2.5 text-xs font-medium text-blue-600 outline-none hover:bg-blue-500/15 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:bg-blue-500/15 dark:text-blue-400 dark:hover:bg-blue-500/20" disabled={!connected} onClick={event => openAdd(event.currentTarget)}>
               <Plus className="size-3.5" aria-hidden="true" />添加业务
             </Button>
           </>
@@ -506,7 +506,7 @@ export function BusinessConfiguration({
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="h-7 w-7 rounded-md text-neutral-600 hover:bg-black/[0.05] hover:text-neutral-900 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+                            className="h-7 w-7 rounded-md text-neutral-600 outline-none hover:bg-black/[0.05] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.98] dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
                             aria-label={`${item.name}更多操作`}
                             onFocus={event => { returnFocus.current = event.currentTarget }}
                             onPointerDown={event => { returnFocus.current = event.currentTarget }}
@@ -529,7 +529,7 @@ export function BusinessConfiguration({
         </ItemGroup>
       </div>
     ) : connected ? (
-      <button type="button" className="w-full rounded-md border border-dashed px-4 py-2 text-left text-sm hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring" onClick={event => openAdd(event.currentTarget)}>
+      <button type="button" className="w-full rounded-md border border-dashed px-4 py-2 text-left text-sm outline-none hover:bg-muted/50 focus-visible:shadow-[var(--hig-focus-ring)]" onClick={event => openAdd(event.currentTarget)}>
         <span className="block font-medium">尚无业务</span>
         <span className="block text-muted-foreground">勾选需要填报的数据来源后，直接在文档里点击对应格子即可完成定位。</span>
       </button>

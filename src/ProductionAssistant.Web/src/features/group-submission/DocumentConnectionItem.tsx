@@ -116,7 +116,7 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
       <span
         data-slot="badge"
         data-variant={isConnectedOk ? 'success' : 'outline'}
-        className="inline-flex max-w-full items-center gap-1.5 rounded-sm text-xs text-neutral-600 outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:text-neutral-400"
+        className="inline-flex max-w-full items-center gap-1.5 rounded-sm text-xs text-neutral-600 outline-none focus-visible:shadow-[var(--hig-focus-ring)] dark:text-neutral-400"
         role="status"
         aria-live="polite"
         tabIndex={age ? 0 : undefined}
@@ -134,10 +134,10 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
     )
   )
   const name = connection.documentName?.trim() || '腾讯文档'
-  return <Item variant="outline" size="sm" className={editing ? 'h-14 min-w-0 flex-nowrap items-center gap-3 rounded-xl border-border bg-surface-group py-0 has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-[3px] has-[input:focus-visible]:ring-ring/50' : 'min-h-14 min-w-0 flex-nowrap items-center gap-3 rounded-xl border-border bg-surface-group py-3'} data-connection-state={connection.state} aria-label="文档连接" aria-busy={busy || connection.state === 'loadingSummary'}>
+  return <Item variant="outline" size="sm" className={editing ? 'h-14 min-w-0 flex-nowrap items-center gap-3 rounded-xl border-border bg-surface-group py-0 has-[input:focus-visible]:border-[var(--hig-focus-border-input)] has-[input:focus-visible]:shadow-[var(--hig-focus-ring-input)]' : 'min-h-14 min-w-0 flex-nowrap items-center gap-3 rounded-xl border-border bg-surface-group py-3'} data-connection-state={connection.state} aria-label="文档连接" aria-busy={busy || connection.state === 'loadingSummary'}>
     <ItemMedia><FileText className="size-5 text-muted-foreground" aria-hidden="true" /></ItemMedia>
     <ItemContent className={editing ? 'min-w-0 flex-row items-center gap-2' : 'min-w-0 flex-col items-start gap-0.5'}>
-      {editing ? <Input id="submission-document-url" aria-label="文档链接" type="text" inputMode="url" autoComplete="off" autoFocus={!!url} value={draft} placeholder="粘贴腾讯文档链接" disabled={busy || locked} onChange={event => onDraft(event.target.value)} className="h-9 min-w-0 rounded-none border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent" />
+      {editing ? <Input id="submission-document-url" aria-label="文档链接" type="text" inputMode="url" autoComplete="off" autoFocus={!!url} value={draft} placeholder="粘贴腾讯文档链接" disabled={busy || locked} onChange={event => onDraft(event.target.value)} className="h-9 min-w-0 rounded-none border-0 bg-transparent px-0 shadow-none focus-visible:border-transparent focus-visible:shadow-none dark:bg-transparent" />
         : <><Tooltip><TooltipTrigger asChild><ItemTitle tabIndex={0} aria-label="文档名称" className="block max-w-full min-w-0 truncate text-[13.5px] font-medium text-foreground">{name}</ItemTitle></TooltipTrigger><TooltipContent className="max-w-sm break-all">{url}</TooltipContent></Tooltip>
           {age ? <Tooltip>
             <TooltipTrigger asChild>{statusBadge}</TooltipTrigger>
@@ -147,8 +147,8 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
     </ItemContent>
     <ItemActions className="shrink-0 gap-1.5">
       {editing ? <><Button type="submit" size="sm" disabled={busy || locked || !draft.trim()}>连接</Button>{url && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>取消</Button>}</>
-        : <>{view.action && <Button type="button" size="sm" variant="outline" className="h-7 rounded-md border-black/10 bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:bg-neutral-50 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:outline-none dark:border-white/10 dark:bg-neutral-800 dark:hover:bg-neutral-700/80" disabled={busy || (locked && view.action === 'replace')} onClick={() => onAction(view.action!)}>{view.button}{view.action === 'open' && <ExternalLink className="size-3.5" aria-hidden="true" />}</Button>}
-          <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className="h-7 w-7 rounded-md text-neutral-600 hover:bg-black/[0.05] hover:text-neutral-900 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-blue-500/50 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100" aria-label="文档更多操作" disabled={busy}><MoreHorizontal className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
+        : <>{view.action && <Button type="button" size="sm" variant="outline" className="h-7 rounded-md border-black/10 bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.04)] outline-none hover:bg-neutral-50 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:border-white/10 dark:bg-neutral-800 dark:hover:bg-neutral-700/80" disabled={busy || (locked && view.action === 'replace')} onClick={() => onAction(view.action!)}>{view.button}{view.action === 'open' && <ExternalLink className="size-3.5" aria-hidden="true" />}</Button>}
+          <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className="h-7 w-7 rounded-md text-neutral-600 outline-none hover:bg-black/[0.05] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.98] dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100" aria-label="文档更多操作" disabled={busy}><MoreHorizontal className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => onAction('check')}>重新检测</DropdownMenuItem><DropdownMenuItem disabled={locked} onSelect={() => onAction('replace')}>更换文档</DropdownMenuItem><DropdownMenuItem onSelect={onCopy}>复制链接</DropdownMenuItem></DropdownMenuContent>
           </DropdownMenu></>}
     </ItemActions>

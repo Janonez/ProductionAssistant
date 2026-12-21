@@ -31,6 +31,11 @@
   --hig-amber-bg: rgba(255, 159, 10, 0.14);
   --hig-danger: #FF3B30;
   --hig-danger-bg: rgba(255, 59, 48, 0.12);
+  --hig-focus-ring: 0 0 0 2px rgba(0, 122, 255, 0.28);
+  --hig-focus-ring-inset: inset 0 0 0 2px rgba(0, 122, 255, 0.28);
+  --hig-focus-ring-input: 0 0 0 3px rgba(0, 122, 255, 0.16);
+  --hig-focus-border-input: rgba(0, 122, 255, 0.60);
+  --hig-focus-ring-destructive: 0 0 0 2px rgba(255, 59, 48, 0.26);
 
   /* 4. 发丝线与实心卡片阴影（替代重边框） */
   --hig-hairline: rgba(15, 23, 42, 0.08);
@@ -167,6 +172,11 @@
   --hig-amber-bg: rgba(255, 214, 10, 0.16);
   --hig-danger: #FF453A;
   --hig-danger-bg: rgba(255, 69, 58, 0.18);
+  --hig-focus-ring: 0 0 0 2px rgba(10, 132, 255, 0.36);
+  --hig-focus-ring-inset: inset 0 0 0 2px rgba(10, 132, 255, 0.36);
+  --hig-focus-ring-input: 0 0 0 3px rgba(10, 132, 255, 0.22);
+  --hig-focus-border-input: rgba(10, 132, 255, 0.65);
+  --hig-focus-ring-destructive: 0 0 0 2px rgba(255, 69, 58, 0.34);
 
   --hig-hairline: rgba(255, 255, 255, 0.085);
   --hig-hairline-soft: rgba(255, 255, 255, 0.065);
@@ -249,9 +259,18 @@ html,
   line-height: 1.5;
 }
 
-:where(button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--hig-accent);
-  outline-offset: 2px;
+:where(button, a, summary, [role='button'], [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: none;
+  box-shadow: var(--hig-focus-ring);
+}
+:where(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--hig-focus-border-input);
+  box-shadow: var(--hig-focus-ring-input);
+}
+:where([tabindex='-1']):focus,
+:where([tabindex='-1']):focus-visible {
+  outline: none;
 }
 
 .hig-tabular {

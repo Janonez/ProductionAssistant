@@ -78,4 +78,21 @@ describe('official shadcn Dialog integration', () => {
     expect(dialog()).toBeNull()
     expect(document.activeElement).toBe(trigger)
   })
+  it('focuses dialog content instead of close button when opened without text inputs', async () => {
+    await act(async () => root.render(<ThemeProvider><Dialog>
+      <DialogTrigger asChild><button>打开只读框</button></DialogTrigger>
+      <DialogContent>
+        <DialogHeader><DialogTitle>只读对话框</DialogTitle><DialogDescription>仅包含按钮</DialogDescription></DialogHeader>
+        <button>确认</button>
+      </DialogContent>
+    </Dialog></ThemeProvider>))
+    const trigger = container.querySelector<HTMLButtonElement>('[data-slot="dialog-trigger"]')!
+    await act(async () => { trigger.focus(); trigger.click() })
+    expect(document.activeElement).toBe(dialog())
+    expect(dialog().getAttribute('tabindex')).toBe('-1')
+    expect(dialog().querySelector('[data-slot="dialog-close"]')?.className).not.toContain('focus:ring-')
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await settleFocus()
+    expect(dialog()).toBeNull()
+  })
 })

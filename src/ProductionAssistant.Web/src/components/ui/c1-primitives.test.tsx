@@ -94,6 +94,11 @@ describe('C1.1a shared UI primitives', () => {
     expect(defaultOverlay.className).toContain('inset-0')
     expect(defaultContent.getAttribute('data-below-titlebar')).toBeNull()
     expect(defaultContent.className).toContain('inset-y-0')
+    expect(document.activeElement).toBe(defaultContent)
+    expect(defaultContent.getAttribute('tabindex')).toBe('-1')
+    const closeBtn = defaultContent.querySelector('button')!
+    expect(document.activeElement).not.toBe(closeBtn)
+    expect(closeBtn.className).not.toContain('focus:ring-')
   })
 
   it('renders Switch with high-contrast neutral off-track and white control thumb', async () => {

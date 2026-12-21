@@ -53,7 +53,7 @@ export function BusinessDatePicker({ id, value, label, invalid, disabled = false
       aria-label={`选择${label}`}
     >
       <Suspense fallback={<div role="status" className="flex h-72 w-full items-center justify-center text-sm text-muted-foreground">正在加载日历…</div>}>
-        <Calendar mode="single" required selected={selected} defaultMonth={selected} autoFocus locale={zhCN} disabled={disabled}
+        <Calendar mode="single" required selected={selected} defaultMonth={selected} locale={zhCN} disabled={disabled}
           className={cn(
             'w-full p-2',
             !hasCustomPopoverWidth && '[--cell-size:calc((var(--radix-popover-trigger-width)_-_1rem_-_2px)/7)]',
