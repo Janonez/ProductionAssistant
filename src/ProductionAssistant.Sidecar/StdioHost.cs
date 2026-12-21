@@ -67,6 +67,7 @@ internal sealed class StdioHost : IBridgeHost
     {
         try
         {
+            await _dispatcher.ReconcileGroupSubmissionScheduleOnStartupAsync(cancellationToken);
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {

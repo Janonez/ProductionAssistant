@@ -53,6 +53,12 @@ public static class TencentSheetTaskScheduler
         return "ProductionAssistant-" + env + "-TencentSheet-" + id;
     }
 
+    internal static string BuildGroupSubmissionArguments(string documentId, string? environmentName = null)
+    {
+        var env = string.IsNullOrWhiteSpace(environmentName) ? RuntimeEnvironment.Current.Name : environmentName.Trim();
+        return $"--environment {env} --run-automation-task --task-type {GroupSubmissionTaskType} --task-id {documentId}";
+    }
+
     public static string CreateGroupSubmissionXml(string documentId, string executable, string userId, GroupSubmissionRules rules)
     {
         _ = TaskName(documentId);
@@ -68,8 +74,128 @@ public static class TencentSheetTaskScheduler
             E("Settings", E("MultipleInstancesPolicy", "IgnoreNew"), E("DisallowStartIfOnBatteries", "false"), E("StopIfGoingOnBatteries", "false"),
                 E("StartWhenAvailable", "true"), E("Enabled", "true"), E("ExecutionTimeLimit", "PT15M")),
             E("Actions", new XAttribute("Context", "Author"), E("Exec", E("Command", executable),
-                E("Arguments", $"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {GroupSubmissionTaskType} --task-id {documentId}"),
+                E("Arguments", BuildGroupSubmissionArguments(documentId)),
                 E("WorkingDirectory", Path.GetDirectoryName(executable)!))))).ToString();
+    }
+
+    public static bool IsGroupSubmissionTaskUpToDate(
+        string xml,
+        string expectedExecutable,
+        string expectedArguments,
+        GroupSubmissionRules rules)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        if (string.IsNullOrWhiteSpace(xml) ||
+            string.IsNullOrWhiteSpace(expectedExecutable) ||
+            string.IsNullOrWhiteSpace(expectedArguments))
+            return false;
+
+        if (!TimeOnly.TryParseExact(rules.Time?.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var expectedTime))
+            return false;
+
+        XDocument document;
+        try { document = XDocument.Parse(xml); }
+        catch { return false; }
+
+        var root = document.Root;
+        if (root is null) return false;
+
+        var exec = root.Elements().FirstOrDefault(e => e.Name.LocalName == "Actions")?
+            .Elements().FirstOrDefault(e => e.Name.LocalName == "Exec");
+        if (exec is null) return false;
+
+        var actualCommand = exec.Elements().FirstOrDefault(e => e.Name.LocalName == "Command")?.Value.Trim().Trim('"');
+        if (!string.Equals(actualCommand, expectedExecutable.Trim().Trim('"'), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var actualArguments = exec.Elements().FirstOrDefault(e => e.Name.LocalName == "Arguments")?.Value.Trim();
+        if (!string.Equals(actualArguments, expectedArguments.Trim(), StringComparison.Ordinal))
+            return false;
+
+        var settingsEnabled = root.Elements().FirstOrDefault(e => e.Name.LocalName == "Settings")?
+            .Elements().FirstOrDefault(e => e.Name.LocalName == "Enabled")?.Value.Trim();
+        if (string.Equals(settingsEnabled, "false", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var calendarTriggers = root.Elements().FirstOrDefault(e => e.Name.LocalName == "Triggers")?
+            .Elements().Where(e => e.Name.LocalName == "CalendarTrigger").ToArray();
+        if (calendarTriggers is null || calendarTriggers.Length != 1)
+            return false;
+
+        var trigger = calendarTriggers[0];
+        var triggerEnabled = trigger.Elements().FirstOrDefault(e => e.Name.LocalName == "Enabled")?.Value.Trim();
+        if (string.Equals(triggerEnabled, "false", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var startBoundaryText = trigger.Elements().FirstOrDefault(e => e.Name.LocalName == "StartBoundary")?.Value.Trim();
+        if (!DateTimeOffset.TryParse(startBoundaryText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var startBoundary) ||
+            startBoundary.Hour != expectedTime.Hour ||
+            startBoundary.Minute != expectedTime.Minute)
+            return false;
+
+        var daysElements = trigger.Elements().FirstOrDefault(e => e.Name.LocalName == "ScheduleByWeek")?
+            .Elements().FirstOrDefault(e => e.Name.LocalName == "DaysOfWeek")?
+            .Elements().Select(e => e.Name.LocalName).ToArray();
+        if (daysElements is null || daysElements.Length == 0)
+            return false;
+
+        var expectedDays = rules.Weekdays
+            .Select(day => ((DayOfWeek)day).ToString())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return expectedDays.Count > 0 && expectedDays.SetEquals(daysElements);
+    }
+
+    public static async Task<string> ReconcileGroupSubmissionScheduleAsync(
+        string? documentId,
+        GroupSubmissionRules rules,
+        ISystemTaskSchedulerBackend? backend = null,
+        Action<string>? log = null,
+        string? executableOverride = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        if (!IsAvailable || string.IsNullOrWhiteSpace(documentId) || !Guid.TryParseExact(documentId, "N", out _))
+            return "skipped";
+
+        var resolvedBackend = backend ?? SystemTaskScheduler.Default;
+        var taskName = TaskName(documentId);
+        var query = await resolvedBackend.QueryTaskXmlAsync(taskName, cancellationToken);
+
+        if (!rules.Automatic)
+        {
+            if (!query.Exists)
+                return "unchanged";
+
+            var deleteResult = await resolvedBackend.DeleteAsync(taskName, cancellationToken: cancellationToken);
+            if (!deleteResult.Succeeded)
+                throw new InvalidOperationException("Windows 定时任务操作失败：" + deleteResult.Message);
+
+            log?.Invoke($"group-submission-schedule-reconciled:deleted:{taskName}");
+            return "deleted";
+        }
+
+        var executable = string.IsNullOrWhiteSpace(executableOverride)
+            ? ScheduledTaskExecutable.Resolve()
+            : executableOverride;
+        if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
+            return "skipped";
+
+        if (string.IsNullOrWhiteSpace(executableOverride) &&
+            !string.Equals(Path.GetFileName(executable), ScheduledTaskExecutable.SidecarExecutableName, StringComparison.OrdinalIgnoreCase))
+            return "skipped";
+
+        var expectedArguments = BuildGroupSubmissionArguments(documentId);
+        if (query.Exists && IsGroupSubmissionTaskUpToDate(query.Xml, executable, expectedArguments, rules))
+            return "unchanged";
+
+        var xml = CreateGroupSubmissionXml(documentId, executable, WindowsIdentity.GetCurrent().User!.Value, rules);
+        var result = await resolvedBackend.CreateOrUpdateFromXmlAsync(taskName, xml, cancellationToken: cancellationToken);
+        if (!result.Succeeded)
+            throw new InvalidOperationException("Windows 定时任务操作失败：" + result.Message);
+
+        var outcome = query.Exists ? "updated" : "created";
+        log?.Invoke($"group-submission-schedule-reconciled:{outcome}:{taskName}");
+        return outcome;
     }
 
     public static async Task SyncGroupSubmissionScheduleAsync(
