@@ -45,7 +45,7 @@ it('opens popover, scrolls selected hour/minute, emits HH:mm, syncs controlled v
 
   const trigger = container.querySelector<HTMLButtonElement>('#test-time-picker')!
   expect(trigger.textContent).toContain('09:15')
-  expect(trigger.className).toContain('bg-surface-control')
+  expect(trigger.className).toContain('bg-white')
 
   await act(async () => {
     trigger.click()

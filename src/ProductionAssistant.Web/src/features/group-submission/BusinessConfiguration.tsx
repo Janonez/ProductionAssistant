@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, MoreHorizontal, Plus, RotateCcw, XCircle } from 'lucide-react'
+import { SectionHeader } from '../../components/layout/SectionHeader'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog'
 import { Button } from '../../components/ui/button'
@@ -244,43 +245,40 @@ export function BusinessConfiguration({
     }
   }
 
-  return <section aria-labelledby="business-configuration-title" className="min-w-0 space-y-2.5">
-    <header className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex items-baseline gap-2">
-        <h2 id="business-configuration-title" className="pa-settings-group-title mb-0 text-foreground">业务</h2>
-        {items.length > 0 && <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">{configuredCount} / {items.length} 已定位</span>}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {managing && items.length > 0 ? (
-          <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" onClick={() => { setManaging(false); setSelectedIds([]) }}>完成管理</Button>
-        ) : (
-          <>
-            {items.length > 0 && needsRecording.length > 0 && (
-              <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" disabled={!canPick} onClick={event => openRecorder(needsRecording, event.currentTarget)}>录制填写位置</Button>
-            )}
-            {configuredCount > 0 && (
-              <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" disabled={!canPick || checking} onClick={() => void runVerification()}>
-                {checking ? <><Spinner />核对中…</> : '核对位置'}
-              </Button>
-            )}
-            {items.length > 0 && (
-              <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" onClick={() => { setSelectedIds([]); setManaging(true) }}>批量管理</Button>
-            )}
-            {items.length > 0 && <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />}
-            <Button ref={newButton} type="button" size="sm" variant="ghost" className="h-7 gap-1 rounded-md bg-blue-500/10 px-2.5 text-xs font-medium text-blue-600 outline-none hover:bg-blue-500/15 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:bg-blue-500/15 dark:text-blue-400 dark:hover:bg-blue-500/20" disabled={!connected} onClick={event => openAdd(event.currentTarget)}>
-              <Plus className="size-3.5" aria-hidden="true" />添加业务
+  return <section aria-labelledby="business-configuration-title" className="min-w-0">
+    <SectionHeader
+      id="business-configuration-title"
+      title="业务"
+      meta={items.length > 0 ? <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">{configuredCount} / {items.length} 已定位</span> : undefined}
+      actions={managing && items.length > 0 ? (
+        <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" onClick={() => { setManaging(false); setSelectedIds([]) }}>完成管理</Button>
+      ) : (
+        <>
+          {items.length > 0 && needsRecording.length > 0 && (
+            <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" disabled={!canPick} onClick={event => openRecorder(needsRecording, event.currentTarget)}>录制填写位置</Button>
+          )}
+          {configuredCount > 0 && (
+            <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" disabled={!canPick || checking} onClick={() => void runVerification()}>
+              {checking ? <><Spinner />核对中…</> : '核对位置'}
             </Button>
-          </>
-        )}
-      </div>
-    </header>
+          )}
+          {items.length > 0 && (
+            <Button type="button" size="sm" variant="ghost" className="h-7 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100" onClick={() => { setSelectedIds([]); setManaging(true) }}>批量管理</Button>
+          )}
+          {items.length > 0 && <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />}
+          <Button ref={newButton} type="button" size="sm" variant="ghost" className="h-7 gap-1 rounded-md bg-blue-500/10 px-2.5 text-xs font-medium text-blue-600 outline-none hover:bg-blue-500/15 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:bg-blue-500/15 dark:text-blue-400 dark:hover:bg-blue-500/20" disabled={!connected} onClick={event => openAdd(event.currentTarget)}>
+            <Plus className="size-3.5" aria-hidden="true" />添加业务
+          </Button>
+        </>
+      )}
+    />
 
     {items.length > 0 && !canPick && (
-      <Alert><AlertDescription>请先完成网页配置并登录</AlertDescription></Alert>
+      <Alert className="mb-2.5"><AlertDescription>请先完成网页配置并登录</AlertDescription></Alert>
     )}
 
     {catalogStatus !== 'ready' && (
-      <Alert variant={catalogStatus === 'error' ? 'destructive' : 'default'}>
+      <Alert className="mb-2.5" variant={catalogStatus === 'error' ? 'destructive' : 'default'}>
         <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
           <span>
             {catalogStatus === 'unconfigured'
@@ -300,7 +298,7 @@ export function BusinessConfiguration({
     )}
 
     {checkError && (
-      <Alert variant="destructive">
+      <Alert className="mb-2.5" variant="destructive">
         <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
           <span>{checkError}</span>
           <span className="flex items-center gap-2">

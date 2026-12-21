@@ -62,7 +62,7 @@ export function TimePicker({
           aria-haspopup="dialog"
           aria-expanded={open}
           className={cn(
-            'pa-settings-control w-28 justify-between border-border-strong bg-surface-control px-2.5 text-xs font-normal text-foreground shadow-none tabular-nums hover:bg-surface-hover active:bg-surface-hover focus-visible:border-[var(--hig-focus-border-input)] focus-visible:shadow-[var(--hig-focus-ring-input)]',
+            'pa-settings-control w-28 justify-between border-border-strong bg-white px-2.5 text-xs font-normal text-foreground shadow-none tabular-nums hover:bg-neutral-50 active:bg-neutral-100 focus-visible:border-[var(--hig-focus-border-input)] focus-visible:shadow-[var(--hig-focus-ring-input)] dark:bg-neutral-900 dark:hover:bg-neutral-800 dark:active:bg-neutral-800',
             className,
           )}
         >

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ChevronRight, Copy, LoaderCircle } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Copy, Info, LoaderCircle } from 'lucide-react'
+import { toast } from 'sonner'
 import {
   cancelFeishuReceiveIdCapture,
   getFeishuWsState,
@@ -13,6 +14,7 @@ import {
 } from '../../bridge/index'
 import { useLocalData } from '../../app/LocalData'
 import { PageShell } from '../../components/layout/PageShell'
+import { SectionHeader } from '../../components/layout/SectionHeader'
 import { useTheme } from '../../components/layout/ThemeProvider'
 import { cn } from '../../components/layout/utils'
 import { Button } from '../../components/ui/button'
@@ -138,7 +140,6 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   )
   const isRulesSubPage = parseDeepLinkItem(search) === 'rules'
   const [busyOp, setBusyOp] = useState('')
-  const [statusMessage, setStatusMessage] = useState('')
 
   // 腾讯文档扫码状态
   const [tencentLoginOpen, setTencentLoginOpen] = useState(false)
@@ -235,7 +236,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
         setFeishuReceiveTypeDirty(true)
         setFeishuReceiveIdDirty(true)
         setFeishuCaptureNotice('')
-        setStatusMessage('已自动获取接收目标 ID，请点击「保存设置」。')
+        toast.info('已自动获取接收目标 ID，请点击「保存设置」。')
         return
       }
       if (evt.status === 'timeout') {
@@ -318,7 +319,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
       setSettingsState(result.state)
       local.clear()
       local.set('settings.open', result.state)
-      setStatusMessage(result.message)
+      toast.success(result.message)
       window.dispatchEvent(new Event('production-settings-updated'))
     },
     [local, setSettingsState],
@@ -351,7 +352,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
         setConnectionError('tencent', err)
         setActiveDialog('tencent')
       } else {
-        setStatusMessage(status.message || '腾讯文档会话状态已更新。')
+        toast.info(status.message || '腾讯文档会话状态已更新。')
       }
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '无法检测腾讯文档登录状态，请检查本地服务。'
@@ -377,7 +378,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
         60000,
       )
       setTencentSession(status)
-      setStatusMessage('已清除腾讯文档登录态。')
+      toast.success('已清除腾讯文档登录态。')
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '清除登录态失败，请重试。'
       const err = { summary: '清除腾讯文档登录态失败，请重试。', detail: msg }
@@ -451,7 +452,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
       setIntranetUsernameDirty(false)
       setIntranetPassword('')
       setIntranetPasswordChanged(false)
-      setStatusMessage('内网系统连接已保存并验证通过。')
+      toast.success('内网系统连接已保存并验证通过。')
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '无法连接或验证内网系统，请核对地址与账号密码后重试。'
       const err = { summary: '无法连接或验证内网系统，请核对地址与账号密码后重试。', detail: msg }
@@ -471,7 +472,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     setConnectionError('intranet', null)
     try {
       await clearIntranetSession()
-      setStatusMessage('已清除内网系统会话状态。')
+      toast.success('已清除内网系统会话状态。')
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '清除内网会话失败，请重试。'
       const err = { summary: '清除内网会话失败，请重试。', detail: msg }
@@ -587,7 +588,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
       setTeableTokenChanged(false)
       setTeableUrlDirty(false)
       setTeableLatencyMs(null)
-      setStatusMessage('已清空 Teable 本地凭据。')
+      toast.success('已清空 Teable 本地凭据。')
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '清空凭据失败，请重试。'
       const err = { summary: '清空 Teable 凭据失败，请重试。', detail: msg }
@@ -668,7 +669,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
             applySettingsResult(result)
           } catch (reason) {
             setRules(prev => prev.map(item => (item.eventType === eventType ? { ...item, enabled: !checked } : item)))
-            setStatusMessage(reason instanceof Error ? reason.message : '保存通知规则失败，请重试。')
+            toast.error(reason instanceof Error ? reason.message : '保存通知规则失败，请重试。')
           }
         })
       return nextRules
@@ -752,12 +753,6 @@ export function SettingsPage({ search = window.location.search }: { search?: str
             </div>
           ))}
         </div>
-
-        {statusMessage && (
-          <p role="status" aria-live="polite" className="mt-4 pl-1 text-xs text-muted-foreground">
-            {statusMessage}
-          </p>
-        )}
       </PageShell>
     )
   }
@@ -773,21 +768,16 @@ export function SettingsPage({ search = window.location.search }: { search?: str
       <div className="space-y-6">
         {/* 分组一：外部连接 */}
         <section aria-label="外部连接">
-          <h2 className="pa-settings-group-title text-foreground">外部连接</h2>
+          <SectionHeader title="外部连接" />
           <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             {/* 1. 腾讯文档 */}
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
               data-settings-item="tencent"
+              aria-label="查看腾讯文档详情"
+              disabled={tencentChecking}
               onClick={() => setActiveDialog('tencent')}
-              onKeyDown={event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
-                  setActiveDialog('tencent')
-                }
-              }}
-              className="flex min-h-14 cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors outline-none hover:bg-surface-hover focus-visible:shadow-[var(--hig-focus-ring-inset)]"
+              className="group flex min-h-14 w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-black/[0.025] focus-visible:shadow-[var(--hig-focus-ring-inset)] disabled:cursor-default disabled:opacity-60 dark:hover:bg-white/[0.04]"
             >
               <div className="min-w-0">
                 <div className="pa-settings-row-title text-foreground">腾讯文档</div>
@@ -796,44 +786,29 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                   <span className={cn(statusTextClass(connections.tencent.status), 'tabular-nums')}>
                     {tencentWaiting ? '等待扫码登录…' : connections.tencent.summary}
                   </span>
-                  {connections.tencent.verifiedAt && (
-                    <>
-                      <span aria-hidden="true" className="text-muted-foreground">·</span>
-                      <span className="text-muted-foreground tabular-nums">{connections.tencent.verifiedAt}</span>
-                    </>
-                  )}
                 </div>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={tencentChecking}
-                className="h-7 shrink-0 rounded-md border-border-strong bg-surface-control px-2.5 text-xs font-medium"
-                onClick={event => {
-                  event.stopPropagation()
-                  setActiveDialog('tencent')
-                }}
-              >
-                详情…
-              </Button>
-            </div>
+              <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center">
+                <Info className="size-4 text-neutral-400 transition-colors group-hover:text-neutral-600 dark:text-neutral-500 dark:group-hover:text-neutral-300" />
+              </span>
+            </button>
 
             <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
 
             {/* 2. 内网系统 / 帆软 */}
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
               data-settings-item="intranet"
-              onClick={() => setActiveDialog('intranet')}
-              onKeyDown={event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
+              aria-label="查看内网系统与帆软详情"
+              disabled={intranetChecking}
+              onClick={() => {
+                if (connections.intranet.status === 'unconfigured') {
+                  openConfigureDialog('intranet', intranetInputRef)
+                } else {
                   setActiveDialog('intranet')
                 }
               }}
-              className="flex min-h-14 cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors outline-none hover:bg-surface-hover focus-visible:shadow-[var(--hig-focus-ring-inset)]"
+              className="group flex min-h-14 w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-black/[0.025] focus-visible:shadow-[var(--hig-focus-ring-inset)] disabled:cursor-default disabled:opacity-60 dark:hover:bg-white/[0.04]"
             >
               <div className="min-w-0">
                 <div className="pa-settings-row-title text-foreground">内网系统 / 帆软</div>
@@ -850,40 +825,27 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                   )}
                 </div>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={intranetChecking}
-                className="h-7 shrink-0 rounded-md border-border-strong bg-surface-control px-2.5 text-xs font-medium"
-                onClick={event => {
-                  event.stopPropagation()
-                  if (connections.intranet.status === 'unconfigured') {
-                    openConfigureDialog('intranet', intranetInputRef)
-                  } else {
-                    setActiveDialog('intranet')
-                  }
-                }}
-              >
-                {connections.intranet.status === 'unconfigured' ? '去配置' : '详情…'}
-              </Button>
-            </div>
+              <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center">
+                <Info className="size-4 text-neutral-400 transition-colors group-hover:text-neutral-600 dark:text-neutral-500 dark:group-hover:text-neutral-300" />
+              </span>
+            </button>
 
             <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
 
             {/* 3. Teable 数据库 */}
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
               data-settings-item="teable"
-              onClick={() => setActiveDialog('teable')}
-              onKeyDown={event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
+              aria-label={`查看 ${provider} 数据库详情`}
+              disabled={teableChecking}
+              onClick={() => {
+                if (connections.teable.status === 'unconfigured') {
+                  openConfigureDialog('teable', teableInputRef)
+                } else {
                   setActiveDialog('teable')
                 }
               }}
-              className="flex min-h-14 cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors outline-none hover:bg-surface-hover focus-visible:shadow-[var(--hig-focus-ring-inset)]"
+              className="group flex min-h-14 w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-black/[0.025] focus-visible:shadow-[var(--hig-focus-ring-inset)] disabled:cursor-default disabled:opacity-60 dark:hover:bg-white/[0.04]"
             >
               <div className="min-w-0">
                 <div className="pa-settings-row-title text-foreground">{provider} 数据库</div>
@@ -900,30 +862,16 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                   )}
                 </div>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={teableChecking}
-                className="h-7 shrink-0 rounded-md border-border-strong bg-surface-control px-2.5 text-xs font-medium"
-                onClick={event => {
-                  event.stopPropagation()
-                  if (connections.teable.status === 'unconfigured') {
-                    openConfigureDialog('teable', teableInputRef)
-                  } else {
-                    setActiveDialog('teable')
-                  }
-                }}
-              >
-                {connections.teable.status === 'unconfigured' ? '去配置' : '详情…'}
-              </Button>
-            </div>
+              <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center">
+                <Info className="size-4 text-neutral-400 transition-colors group-hover:text-neutral-600 dark:text-neutral-500 dark:group-hover:text-neutral-300" />
+              </span>
+            </button>
           </div>
         </section>
 
         {/* 分组二：通知 */}
         <section aria-label="通知">
-          <h2 className="pa-settings-group-title text-foreground">通知</h2>
+          <SectionHeader title="通知" />
           <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             {/* 常驻行：启用通知 */}
             <div className="flex min-h-14 items-center justify-between gap-4 px-4 py-3">
@@ -943,18 +891,12 @@ export function SettingsPage({ search = window.location.search }: { search?: str
             <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
 
             {/* 飞书机器人 */}
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
               data-settings-item="feishu"
+              aria-label="配置飞书机器人"
               onClick={() => setActiveDialog('feishu')}
-              onKeyDown={event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
-                  setActiveDialog('feishu')
-                }
-              }}
-              className="flex min-h-14 cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors outline-none hover:bg-surface-hover focus-visible:shadow-[var(--hig-focus-ring-inset)]"
+              className="group flex min-h-14 w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-black/[0.025] focus-visible:shadow-[var(--hig-focus-ring-inset)] dark:hover:bg-white/[0.04]"
             >
               <div className="min-w-0">
                 <div className="pa-settings-row-title text-foreground">飞书机器人</div>
@@ -963,19 +905,10 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                   <span className={statusTextClass(feishuConnStatus)}>{feishuConnLabel}</span>
                 </div>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 shrink-0 rounded-md border-border-strong bg-surface-control px-2.5 text-xs font-medium"
-                onClick={event => {
-                  event.stopPropagation()
-                  setActiveDialog('feishu')
-                }}
-              >
-                配置…
-              </Button>
-            </div>
+              <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center">
+                <Info className="size-4 text-neutral-400 transition-colors group-hover:text-neutral-600 dark:text-neutral-500 dark:group-hover:text-neutral-300" />
+              </span>
+            </button>
 
             <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
 
@@ -983,8 +916,9 @@ export function SettingsPage({ search = window.location.search }: { search?: str
             <button
               type="button"
               data-settings-item="rules"
+              aria-label="管理通知规则"
               onClick={() => openSettingsRoute({ item: 'rules' })}
-              className="flex min-h-14 w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:shadow-[var(--hig-focus-ring-inset)]"
+              className="group flex min-h-14 w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-black/[0.025] focus-visible:shadow-[var(--hig-focus-ring-inset)] dark:hover:bg-white/[0.04]"
             >
               <div className="min-w-0">
                 <div className="pa-settings-row-title text-foreground">通知规则</div>
@@ -992,14 +926,16 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                   已启用 {enabledRulesCount} / {rules.length} 条
                 </div>
               </div>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center">
+                <ChevronRight className="size-4 text-neutral-400 transition-colors group-hover:text-neutral-600 dark:text-neutral-500 dark:group-hover:text-neutral-300" />
+              </span>
             </button>
           </div>
         </section>
 
       {/* 分组三：外观 */}
       <section aria-label="外观">
-        <h2 className="pa-settings-group-title text-foreground">外观</h2>
+        <SectionHeader title="外观" />
         <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
           <div className="flex min-h-14 items-center justify-between gap-4 px-4 py-3">
             <div className="pa-settings-row-title text-foreground">外观主题</div>
@@ -1023,7 +959,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
 
       {/* 分组四：关于 */}
       <section aria-label="关于">
-        <h2 className="pa-settings-group-title text-foreground">关于</h2>
+        <SectionHeader title="关于" />
         <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
           <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-3">
             <span className="pa-settings-row-title text-foreground">版本</span>
@@ -1032,42 +968,21 @@ export function SettingsPage({ search = window.location.search }: { search?: str
             </span>
           </div>
           <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
-          <div
-            role="button"
-            tabIndex={0}
+          <button
+            type="button"
             data-settings-item="diagnostics"
+            aria-label="查看诊断信息"
             onClick={() => setActiveDialog('diagnostics')}
-            onKeyDown={event => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault()
-                setActiveDialog('diagnostics')
-              }
-            }}
-            className="flex min-h-12 cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors outline-none hover:bg-surface-hover focus-visible:shadow-[var(--hig-focus-ring-inset)]"
+            className="group flex min-h-12 w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-black/[0.025] focus-visible:shadow-[var(--hig-focus-ring-inset)] dark:hover:bg-white/[0.04]"
           >
             <span className="pa-settings-row-title text-foreground">诊断信息</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 rounded-md border-border-strong bg-surface-control px-2.5 text-xs font-medium"
-              onClick={event => {
-                event.stopPropagation()
-                setActiveDialog('diagnostics')
-              }}
-            >
-              查看…
-            </Button>
-          </div>
+            <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center">
+              <Info className="size-4 text-neutral-400 transition-colors group-hover:text-neutral-600 dark:text-neutral-500 dark:group-hover:text-neutral-300" />
+            </span>
+          </button>
         </div>
       </section>
       </div>
-
-      {statusMessage && (
-        <p role="status" aria-live="polite" className="mt-4 pl-1 text-xs text-muted-foreground">
-          {statusMessage}
-        </p>
-      )}
 
       {/* 腾讯文档连接弹窗 */}
       <Dialog open={activeDialog === 'tencent'} onOpenChange={open => { if (!open) setActiveDialog(null) }}>
@@ -1658,8 +1573,8 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                   '本地数据保护: Windows 当前用户加密',
                 ].join('\n')
                 void navigator.clipboard?.writeText(text)
-                  .then(() => setStatusMessage('已复制诊断信息。'))
-                  .catch(() => setStatusMessage('复制诊断信息失败。'))
+                  .then(() => toast.success('已复制诊断信息。'))
+                  .catch(() => toast.error('复制诊断信息失败。'))
               }}
             >
               <Copy className="size-3.5" aria-hidden="true" />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { invoke } from '../../bridge/index'
+import { SectionHeader } from '../../components/layout/SectionHeader'
 import { DocumentConnectionItem, documentLink, type ConnectionAction, type ConnectionStatus, type DocumentConnectionState, type DocumentSessionEvidence } from './DocumentConnectionItem'
 import type { SubmissionJob } from './types'
 import { readConnectionSummary } from './connection-summary'
@@ -164,21 +165,23 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     try { await navigator.clipboard.writeText(savedUrl); toast.success('链接已复制') }
     catch { toast.error('复制失败，请重试') }
   }
-  return <section id="submission-settings-web" aria-labelledby="web-configuration-title" className="space-y-2.5">
-    <h2 id="web-configuration-title" className="pa-settings-group-title mb-0 text-foreground">目标文档</h2>
+  return <section id="submission-settings-web" aria-labelledby="web-configuration-title" className="min-w-0">
+    <SectionHeader id="web-configuration-title" title="目标文档" />
     <form onSubmit={save}><DocumentConnectionItem connection={operation === 'check' && connection.state !== 'connected' ? { ...connection, state: 'checking' } : connection}
       url={savedUrl} draft={draft} editing={editing} busy={busy} checking={operation === 'check'} locked={job?.enabled} onDraft={setDraft} onAction={action} onCancel={() => { setDraft(savedUrl); setEditing(false) }} onCopy={copyLink} /></form>
     {!editing && connection.state === 'notLoggedIn' && (
-      <SettingsDeepLinkHint
-        item="tencent"
-        message={connection.reason === 'LoginExpired'
-          ? '腾讯文档登录已过期，请先在设置中重新登录。'
-          : '腾讯文档尚未登录，请先在设置中扫码登录。'}
-      />
+      <div className="mt-2">
+        <SettingsDeepLinkHint
+          item="tencent"
+          message={connection.reason === 'LoginExpired'
+            ? '腾讯文档登录已过期，请先在设置中重新登录。'
+            : '腾讯文档尚未登录，请先在设置中扫码登录。'}
+        />
+      </div>
     )}
-    {!editing && connection.state === 'invalidLink' && <p className="m-0 text-xs text-destructive">文档链接无效，请更换为腾讯文档表格的 HTTPS 分享链接。</p>}
-    {!editing && connection.state === 'accessDenied' && <p className="m-0 text-xs text-destructive">当前账号没有该文档的编辑权限，请向文档所有者申请权限后重新检测。</p>}
-    {!editing && connection.state === 'readOnly' && <p className="m-0 text-xs text-destructive">该文档当前为只读，请切换为可编辑或更换文档。</p>}
-    {job?.enabled && <p className="text-sm text-muted-foreground">当前任务已启用，请先在任务清单中停用后再更换文档。</p>}
+    {!editing && connection.state === 'invalidLink' && <p className="mt-2 mb-0 text-xs text-destructive">文档链接无效，请更换为腾讯文档表格的 HTTPS 分享链接。</p>}
+    {!editing && connection.state === 'accessDenied' && <p className="mt-2 mb-0 text-xs text-destructive">当前账号没有该文档的编辑权限，请向文档所有者申请权限后重新检测。</p>}
+    {!editing && connection.state === 'readOnly' && <p className="mt-2 mb-0 text-xs text-destructive">该文档当前为只读，请切换为可编辑或更换文档。</p>}
+    {job?.enabled && <p className="mt-2 mb-0 text-sm text-muted-foreground">当前任务已启用，请先在任务清单中停用后再更换文档。</p>}
   </section>
 }

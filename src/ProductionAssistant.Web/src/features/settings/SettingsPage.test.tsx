@@ -413,7 +413,11 @@ describe('SettingsPage', () => {
     const aboutSection = container.querySelector('section[aria-label="关于"]')!
     expect(aboutSection.textContent).toContain('1.8.1')
     expect(aboutSection.textContent).not.toContain('Electron + .NET Sidecar')
-    await act(async () => { button('查看…', aboutSection).click() })
+    expect(aboutSection.textContent).not.toContain('查看…')
+    const diagBtn = container.querySelector<HTMLButtonElement>('[data-settings-item="diagnostics"]')!
+    expect(diagBtn.getAttribute('aria-label')).toBe('查看诊断信息')
+    expect(diagBtn.querySelector('svg')).not.toBeNull()
+    await act(async () => { diagBtn.click() })
     expect(dialog().textContent).toContain('Electron + .NET Sidecar')
     expect(dialog().textContent).toContain('React + TypeScript')
     expect(dialog().textContent).toContain('Windows 当前用户加密')
@@ -534,8 +538,10 @@ describe('SettingsPage', () => {
     expect(teableRow.textContent).toContain('正在读取配置…')
     expect(intranetRow.textContent).not.toContain('未配置')
     expect(teableRow.textContent).not.toContain('未配置')
-    expect(button('去配置', intranetRow)).toBeUndefined()
-    expect(button('去配置', teableRow)).toBeUndefined()
+    expect(intranetRow.textContent).not.toContain('去配置')
+    expect(teableRow.textContent).not.toContain('去配置')
+    expect(intranetRow.getAttribute('aria-label')).toBe('查看内网系统与帆软详情')
+    expect(teableRow.getAttribute('aria-label')).toBe('查看 Teable 数据库详情')
 
     await act(async () => {
       resolveSettings(structuredClone(currentSettings))

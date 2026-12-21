@@ -1,7 +1,6 @@
 import { useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
-import { Toaster } from '../../components/ui/sonner'
 import { SubmissionConnection } from './SubmissionConnection'
 import { SubmissionExecutionRules } from './SubmissionExecutionRules'
 import { BusinessConfiguration } from './BusinessConfiguration'
@@ -55,6 +54,5 @@ export function SubmissionSettings({ configurationLoading, configurationError, c
         loginRequired={!configurationLoading && !configurationError && connectionStatus === 'notLoggedIn'} />
     </>}
     <GlobalConnectionRefs connectionIds={['tencent', 'teable']} />
-    <Toaster containerAriaLabel="通知" />
   </div>
 }

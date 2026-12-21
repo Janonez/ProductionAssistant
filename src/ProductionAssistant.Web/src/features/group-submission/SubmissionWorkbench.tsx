@@ -11,9 +11,11 @@ import {
   XCircle,
 } from 'lucide-react'
 import { cn } from '../../components/layout/utils'
+import { SectionHeader } from '../../components/layout/SectionHeader'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
+import { Skeleton } from '../../components/ui/skeleton'
 import { BusinessDatePicker } from './BusinessDatePicker'
 import {
   deriveWorkbenchModel,
@@ -368,14 +370,14 @@ export function SubmissionWorkbench({
         {loading && !plan ? (
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
             <div className="flex min-w-0 flex-1 items-center gap-3.5">
-              <div aria-hidden="true" className="size-11 shrink-0 animate-pulse rounded-full bg-muted motion-reduce:animate-none" />
+              <Skeleton className="size-11 shrink-0 rounded-full motion-reduce:animate-none" />
               <div className="min-w-0 flex-1 space-y-2">
                 <span className="sr-only">正在读取配置…</span>
-                <div aria-hidden="true" className="h-4 w-36 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
-                <div aria-hidden="true" className="h-3.5 w-56 max-w-full animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+                <Skeleton className="h-4 w-36 motion-reduce:animate-none" />
+                <Skeleton className="h-3.5 w-56 max-w-full motion-reduce:animate-none" />
               </div>
             </div>
-            <div aria-hidden="true" className="h-8 w-24 shrink-0 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+            <Skeleton className="h-8 w-24 shrink-0 rounded-md motion-reduce:animate-none" />
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
@@ -486,8 +488,8 @@ export function SubmissionWorkbench({
       </section>
 
       {!model.hideDetails && model.dbConnectionAlert && (
-        <section aria-label="数据库连接状态" className="space-y-2.5">
-          <h3 className="pa-settings-group-title mb-0 text-foreground">数据库连接</h3>
+        <section aria-label="数据库连接状态">
+          <SectionHeader as="h3" title="数据库连接" />
           <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -515,10 +517,8 @@ export function SubmissionWorkbench({
       )}
 
       {!model.hideDetails && model.actionRequired.length > 0 && (
-        <section aria-label="需要处理的异常" className="space-y-2.5">
-          <h3 className="pa-settings-group-title mb-0 text-foreground tabular-nums">
-            需要处理 · {model.actionRequired.length} 项
-          </h3>
+        <section aria-label="需要处理的异常">
+          <SectionHeader as="h3" title={<span className="tabular-nums">需要处理 · {model.actionRequired.length} 项</span>} />
           <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             {model.actionRequired.map((item, index) => (
               <div key={item.key}>
@@ -550,10 +550,8 @@ export function SubmissionWorkbench({
       )}
 
       {!model.hideDetails && model.autoSkipped.length > 0 && (
-        <section aria-label="已自动跳过" className="space-y-2.5">
-          <h3 className="pa-settings-group-title mb-0 text-foreground tabular-nums">
-            已自动跳过 · {model.autoSkipped.length} 项
-          </h3>
+        <section aria-label="已自动跳过">
+          <SectionHeader as="h3" title={<span className="tabular-nums">已自动跳过 · {model.autoSkipped.length} 项</span>} />
           <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             {model.autoSkipped.map((item, index) => (
               <div key={item.key}>
@@ -629,8 +627,8 @@ export function SubmissionWorkbench({
       )}
 
       {weldMonthReminder && (
-        <section aria-label="提醒" className="space-y-2.5">
-          <h3 className="pa-settings-group-title mb-0 text-foreground">提醒</h3>
+        <section aria-label="提醒">
+          <SectionHeader as="h3" title="提醒" />
           <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
               <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -667,8 +665,8 @@ export function SubmissionWorkbench({
       )}
 
       {model.showLastRun && latestRun && latestRunMeta && (
-        <section aria-label="最近一次运行" className="space-y-2.5">
-          <h3 className="pa-settings-group-title mb-0 text-foreground">最近一次运行</h3>
+        <section aria-label="最近一次运行">
+          <SectionHeader as="h3" title="最近一次运行" />
           <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             <button
               type="button"

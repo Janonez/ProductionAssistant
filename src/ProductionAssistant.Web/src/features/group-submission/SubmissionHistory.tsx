@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ChevronRight, RefreshCw, XCircle } from 'lucide-react'
 import { useLocalData } from '../../app/LocalData'
+import { SectionHeader } from '../../components/layout/SectionHeader'
 import { cn } from '../../components/layout/utils'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
@@ -186,36 +187,36 @@ export function SubmissionHistory({
     : ''
 
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-baseline gap-2">
-          <h2 className="pa-settings-group-title mb-0 text-foreground">执行记录</h2>
-          {runs.length > 0 && (
-            <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
-              共 {runs.length} 条
-            </span>
-          )}
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-          aria-label="刷新记录"
-          disabled={!id || loading}
-          onClick={() => void load(true)}
-        >
-          <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
-          刷新
-        </Button>
-      </div>
+    <div className="min-w-0">
+      <SectionHeader
+        title="执行记录"
+        meta={runs.length > 0 ? (
+          <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
+            共 {runs.length} 条
+          </span>
+        ) : undefined}
+        actions={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            aria-label="刷新记录"
+            disabled={!id || loading}
+            onClick={() => void load(true)}
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
+            刷新
+          </Button>
+        }
+      />
       {error && (
-        <Alert variant="destructive">
+        <Alert className="mb-2.5" variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
       {loading && runs.length === 0 && (
-        <p role="status" className="text-sm text-muted-foreground">正在读取历史记录…</p>
+        <p role="status" className="mb-2.5 text-sm text-muted-foreground">正在读取历史记录…</p>
       )}
       <div
         role="region"
@@ -298,8 +299,8 @@ export function SubmissionHistory({
                   </Alert>
                 )}
 
-                <div className="space-y-2.5">
-                  <h3 className="pa-settings-group-title mb-0 text-foreground">指标写入明细</h3>
+                <div>
+                  <SectionHeader as="h3" title="指标写入明细" />
                   {selectedRun.items.length > 0 ? (
                     <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
                       {selectedRun.items.map((item, index) => {
@@ -344,8 +345,8 @@ export function SubmissionHistory({
                 </div>
 
                 {selectedRun.attempts && selectedRun.attempts.length > 1 && (
-                  <div className="space-y-2.5">
-                    <h3 className="pa-settings-group-title mb-0 text-foreground">重试记录</h3>
+                  <div>
+                    <SectionHeader as="h3" title="重试记录" />
                     <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
                       {[...selectedRun.attempts]
                         .sort((a, b) => a.attemptIndex - b.attemptIndex)

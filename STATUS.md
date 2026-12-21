@@ -23,6 +23,8 @@
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
 
+- `2026-12-21`：收口区块标题统一组件 `SectionHeader`（`min-h-7 mb-2`）、设置页纯 `ⓘ` 弹窗入口、全仓右下角 `Sonner` Toast、`<Skeleton />` 占位组件，以及腾讯文档副标题时间戳去重与时间输入框白底。
+
 - `2026-12-21`：完成集团填报（概览防闪烁骨架与底栏拆分、记录页执行记录头与详情抽屉降噪去重、配置页执行规则高级参数弹窗与星期降噪）与设置页 Apple 原生「居中 Dialog + 通知规则二级子页」架构重构，并统一全应用间距标尺与轻量浮层遮罩。
 
 - `2026-12-21`：全仓收敛焦点样式，在 `hig-tokens.css` 与 `shadcn-theme.css` 定义柔和 `:focus-visible` 微光晕 Token，统一 `components/ui/` 与业务组件收口为 `:focus-visible`，新增 `handleFloatingOpenAutoFocus` 避免 `Sheet`/`Dialog`/`Popover` 打开自动高亮关闭按钮，并修复 `Calendar` 选中日期双层蓝环。

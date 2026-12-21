@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { useLocalData } from '../../app/LocalData'
+import { SectionHeader } from '../../components/layout/SectionHeader'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Collapsible, CollapsibleContent } from '../../components/ui/collapsible'
@@ -198,13 +199,16 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
       : `下次执行：${nextRun}`
     : '关闭后仅支持手动填报'
 
-  return <section aria-labelledby="execution-rules-title" className="min-w-0 space-y-2.5">
-    <div className="flex items-baseline justify-between gap-3"><h2 id="execution-rules-title" className="pa-settings-group-title mb-0 text-foreground">执行规则</h2>
-      <span role="status" className={failure ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{status}</span></div>
-    {failure && <Alert variant="destructive"><AlertDescription>{failure.error ?? '执行规则保存失败，请重试。'}
+  return <section aria-labelledby="execution-rules-title" className="min-w-0">
+    <SectionHeader
+      id="execution-rules-title"
+      title="执行规则"
+      actions={<span role="status" className={failure ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{status}</span>}
+    />
+    {failure && <Alert className="mb-2.5" variant="destructive"><AlertDescription>{failure.error ?? '执行规则保存失败，请重试。'}
       {failure.conflict ? <Button variant="outline" size="sm" onClick={() => void refreshAfterConflict()}>刷新配置</Button> : !failure.fieldErrors && <Button variant="outline" size="sm" onClick={() => setFailure(undefined)}>重试保存</Button>}
     </AlertDescription></Alert>}
-    {retryManually && <Alert><AlertDescription>已刷新配置。请核对当前修改后再重试保存。<Button variant="outline" size="sm" disabled={hasErrors} onClick={() => setRetryManually(false)}>重试保存</Button></AlertDescription></Alert>}
+    {retryManually && <Alert className="mb-2.5"><AlertDescription>已刷新配置。请核对当前修改后再重试保存。<Button variant="outline" size="sm" disabled={hasErrors} onClick={() => setRetryManually(false)}>重试保存</Button></AlertDescription></Alert>}
     <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
       <Collapsible open={expanded}>
         <ItemGroup><Item size="sm" role="listitem" className={rowClass}>
@@ -299,7 +303,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                   className="h-7 rounded-md border-border-strong bg-surface-control px-2.5 text-xs font-medium"
                   onClick={openAdvancedDialog}
                 >
-                  配置…
+                  配置
                 </Button>
               </ItemActions>
             </Item>
@@ -327,7 +331,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                 aria-invalid={!!retryMinutesError}
                 aria-describedby={retryMinutesError ? 'submission-retry-minutes-error' : undefined}
                 onChange={event => setAdvDraft(current => ({ ...current, retryMinutes: event.target.value }))}
-                className="pa-settings-control w-28 border-border-strong bg-surface-control pr-10 text-right text-xs tabular-nums shadow-none"
+                className="pa-settings-control w-28 border-border-strong bg-white pr-10 text-right text-xs tabular-nums shadow-none dark:bg-neutral-900"
               />
               <span aria-hidden="true" className="pointer-events-none absolute right-2.5 text-xs text-muted-foreground">分钟</span>
             </div>
@@ -360,7 +364,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                 aria-invalid={!!missedDelayError}
                 aria-describedby={missedDelayError ? 'submission-missed-delay-error' : undefined}
                 onChange={event => setAdvDraft(current => ({ ...current, missedRunAlertDelayMinutes: event.target.value }))}
-                className="pa-settings-control w-28 border-border-strong bg-surface-control pr-10 text-right text-xs tabular-nums shadow-none"
+                className="pa-settings-control w-28 border-border-strong bg-white pr-10 text-right text-xs tabular-nums shadow-none dark:bg-neutral-900"
               />
               <span aria-hidden="true" className="pointer-events-none absolute right-2.5 text-xs text-muted-foreground">分钟</span>
             </div>

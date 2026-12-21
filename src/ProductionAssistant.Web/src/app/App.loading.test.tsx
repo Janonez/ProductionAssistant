@@ -141,7 +141,10 @@ it('renders fixed content on the first commit for every sidebar destination whil
       const marker = route?.querySelector(selector)
       expect(marker, label).not.toBeNull()
       if (expectedText !== null) expect(marker?.textContent, label).toBe(expectedText)
-      expect(route.querySelector('[aria-label="正在加载页面"], [data-slot="skeleton"]'), label).toBeNull()
+      expect(route.querySelector('[aria-label="正在加载页面"]'), label).toBeNull()
+      if (label !== '集团填报') {
+        expect(route.querySelector('[data-slot="skeleton"]'), label).toBeNull()
+      }
       expect(notifyReady).toHaveBeenLastCalledWith(name, 'static-routes')
     }
     expect(notifyReady.mock.calls.filter(([name]) => name === 'daily-weld')).toEqual([['daily-weld', 'static-routes']])

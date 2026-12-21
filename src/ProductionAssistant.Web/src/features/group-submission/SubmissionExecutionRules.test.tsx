@@ -54,7 +54,7 @@ it('keeps the top row visible and uses one Collapsible for 7-row edits', async (
   expect(get('[data-slot=collapsible]').getAttribute('data-state')).toBe('open')
   expect(get('#submission-date-yesterday').getAttribute('role')).toBe('tab')
   expect(get('#submission-date-yesterday').getAttribute('aria-selected')).toBe('true')
-  expect(get('#submission-time').className).toContain('bg-surface-control')
+  expect(get('#submission-time').className).toContain('bg-white')
   expect(get('[data-slot=toggle-group]').getAttribute('data-spacing')).toBe('1')
   expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(5)
   expect(container.textContent).toContain('重试与超时告警')
@@ -155,7 +155,7 @@ it('validates retryInterval, retryCutoffTime, and missedRunAlertDelayMinutes in 
   await mount()
 
   await act(async () => {
-    const configBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === '配置…')!
+    const configBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === '配置')!
     configBtn.click()
   })
   const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!

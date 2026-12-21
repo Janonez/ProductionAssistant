@@ -10,6 +10,7 @@ import { AppLayout } from '../components/layout/AppLayout'
 import { PageActiveProvider, RouteParamsProvider } from '../components/layout/HeaderActionsContext'
 import { LocalServiceBoundary } from '../components/layout/LocalServiceBoundary'
 import { ThemeProvider } from '../components/layout/ThemeProvider'
+import { Toaster } from '../components/ui/sonner'
 import ProductionMessagePage from '../features/production-message/ProductionMessagePage'
 import { AutomationPage } from '../features/daily-report/AutomationPage'
 import { DailyWeldPage } from '../features/daily-weld/DailyWeldPage'
@@ -83,5 +84,6 @@ export function App() {
         </PageActiveProvider>
       </div>})}
     </AppLayout>
+    <Toaster position="bottom-right" containerAriaLabel="通知" />
   </LocalDataProvider></ThemeProvider>
 }
