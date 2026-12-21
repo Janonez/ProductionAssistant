@@ -41,7 +41,7 @@ function SheetOverlay({
       data-slot='sheet-overlay'
       data-below-titlebar={belowTitleBar ? 'true' : undefined}
       className={cn(
-        'fixed z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0',
+        'fixed z-50 bg-black/15 dark:bg-black/30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0',
         belowTitleBar ? 'top-11 right-0 bottom-0 left-0' : 'inset-0',
         className
       )}
@@ -71,7 +71,7 @@ function SheetContent({
         tabIndex={-1}
         onOpenAutoFocus={event => handleFloatingOpenAutoFocus(event, onOpenAutoFocus)}
         className={cn(
-          'fixed z-50 flex flex-col gap-4 bg-background shadow-lg outline-none transition ease-in-out data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:animate-in data-[state=open]:duration-500',
+          'fixed z-50 flex flex-col gap-4 bg-background shadow-[-8px_0_24px_rgba(0,0,0,0.08)] dark:shadow-[-8px_0_28px_rgba(0,0,0,0.35)] outline-none transition ease-in-out data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:animate-in data-[state=open]:duration-500',
           side === 'right' &&
             (belowTitleBar
               ? 'top-11 bottom-0 inset-e-0 w-3/4 border-s data-[state=closed]:slide-out-to-end data-[state=open]:slide-in-from-end sm:max-w-md'

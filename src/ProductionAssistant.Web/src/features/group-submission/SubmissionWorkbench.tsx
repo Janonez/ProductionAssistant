@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Loader2,
   Lock,
+  XCircle,
 } from 'lucide-react'
 import { cn } from '../../components/layout/utils'
 import { Alert, AlertDescription } from '../../components/ui/alert'
@@ -352,7 +353,7 @@ export function SubmissionWorkbench({
     : null
 
   return (
-    <div className="space-y-5" data-workbench-state={model.state}>
+    <div className="space-y-6" data-workbench-state={model.state}>
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
@@ -361,114 +362,133 @@ export function SubmissionWorkbench({
 
       <section
         aria-label="填报状态"
-        className="overflow-hidden rounded-lg border border-border bg-surface-group"
+        aria-busy={loading && !plan ? true : undefined}
+        className="overflow-hidden rounded-xl border border-border bg-surface-group"
       >
-        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3.5">
-            <StatusGlyph
-              tone={model.tone}
-              spinning={model.state === 'running' || model.state === 'writing' || model.state === 'busy'}
-              state={model.state}
-            />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <h2 className="m-0 text-base font-semibold leading-snug text-foreground">
-                {loading && !plan ? '正在读取配置…' : model.title}
-              </h2>
-              <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                {loading && !plan ? '正在加载目标文档与业务配置状态。' : model.description}
-              </p>
+        {loading && !plan ? (
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
+            <div className="flex min-w-0 flex-1 items-center gap-3.5">
+              <div aria-hidden="true" className="size-11 shrink-0 animate-pulse rounded-full bg-muted motion-reduce:animate-none" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <span className="sr-only">正在读取配置…</span>
+                <div aria-hidden="true" className="h-4 w-36 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+                <div aria-hidden="true" className="h-3.5 w-56 max-w-full animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+              </div>
             </div>
+            <div aria-hidden="true" className="h-8 w-24 shrink-0 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
           </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
+            <div className="flex min-w-0 flex-1 items-center gap-3.5">
+              <StatusGlyph
+                tone={model.tone}
+                spinning={model.state === 'running' || model.state === 'writing' || model.state === 'busy'}
+                state={model.state}
+              />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <h2 className="m-0 text-base font-semibold leading-snug text-foreground">
+                  {model.title}
+                </h2>
+                <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                  {model.description}
+                </p>
+              </div>
+            </div>
 
-          {!loading && model.primaryAction && (
-            <Button
-              type="button"
-              variant={model.primaryAction.variant}
-              size="sm"
-              className="shrink-0 gap-1.5"
-              disabled={isActionLocked}
-              onClick={() => handlePrimaryAction(model.primaryAction!)}
-            >
-              {model.primaryAction.label}
-              {model.primaryAction.kind === 'settings' && (
-                <ExternalLink className="size-3.5" aria-hidden="true" />
-              )}
-            </Button>
-          )}
-        </div>
+            {model.primaryAction && (
+              <Button
+                type="button"
+                variant={model.primaryAction.variant}
+                size="sm"
+                className="shrink-0 gap-1.5"
+                disabled={isActionLocked}
+                onClick={() => handlePrimaryAction(model.primaryAction!)}
+              >
+                {model.primaryAction.label}
+                {model.primaryAction.kind === 'settings' && (
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                )}
+              </Button>
+            )}
+          </div>
+        )}
 
-        <div aria-hidden="true" className="mx-4 h-px bg-border" />
+        <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
 
         <div
           aria-label="目标文档信息"
-          className="flex flex-nowrap items-center justify-between gap-2 px-4 py-2.5"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5"
         >
-          <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 text-xs text-muted-foreground">
-            <span className="shrink-0 whitespace-nowrap">目标文档</span>
-            <span aria-hidden="true" className="shrink-0">·</span>
-            <span className="min-w-0 truncate font-medium text-foreground" title={resolvedDocName}>
-              {resolvedDocName}
-            </span>
-            <span aria-hidden="true" className="shrink-0">·</span>
-            {onDateChange ? (
-              <div className="inline-flex shrink-0 flex-nowrap items-center gap-1.5">
-                <BusinessDatePicker
-                  id="workbench-target-date"
-                  label="数据日期"
-                  value={inputDateValue}
-                  invalid={false}
-                  disabled={isActionLocked || loading}
-                  triggerClassName="h-7 w-auto shrink-0 gap-1.5 px-2.5 text-xs whitespace-nowrap"
-                  popoverClassName="w-64"
-                  onChange={next => {
-                    if (next) onDateChange(next)
-                  }}
-                />
-                <span className="sr-only">{resolvedDate}</span>
-                {showManualBadge && (
-                  <>
-                    <Badge variant="secondary" className="shrink-0 whitespace-nowrap">
-                      手动选择
-                    </Badge>
-                    {onResetDate && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 shrink-0 whitespace-nowrap px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                        disabled={isActionLocked || loading}
-                        onClick={() => onResetDate()}
-                      >
-                        恢复默认
-                      </Button>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : (
-              <span className="shrink-0 whitespace-nowrap tabular-nums" aria-label="数据日期">
-                {resolvedDate}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted-foreground">
+            <div className="inline-flex shrink-0 flex-nowrap items-center gap-1.5">
+              <span className="shrink-0 whitespace-nowrap">数据日期</span>
+              {onDateChange ? (
+                <>
+                  <BusinessDatePicker
+                    id="workbench-target-date"
+                    label="数据日期"
+                    value={inputDateValue}
+                    invalid={false}
+                    disabled={isActionLocked || loading}
+                    triggerClassName="h-7 w-auto shrink-0 gap-1.5 px-2.5 text-xs whitespace-nowrap"
+                    popoverClassName="w-64"
+                    onChange={next => {
+                      if (next) onDateChange(next)
+                    }}
+                  />
+                  <span className="sr-only">{resolvedDate}</span>
+                  {showManualBadge && (
+                    <>
+                      <Badge variant="secondary" className="shrink-0 whitespace-nowrap">
+                        手动选择
+                      </Badge>
+                      {onResetDate && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 shrink-0 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-foreground"
+                          disabled={isActionLocked || loading}
+                          onClick={() => onResetDate()}
+                        >
+                          恢复默认
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </>
+              ) : (
+                <span className="shrink-0 whitespace-nowrap font-medium text-foreground tabular-nums" aria-label="数据日期">
+                  {resolvedDate}
+                </span>
+              )}
+            </div>
+            <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
+            <div className="flex min-w-0 items-center gap-1">
+              <span className="shrink-0 whitespace-nowrap">目标文档：</span>
+              <span className="min-w-0 truncate font-medium text-foreground" title={resolvedDocName}>
+                {resolvedDocName}
               </span>
-            )}
+            </div>
           </div>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="sm"
-            className="h-7 shrink-0 whitespace-nowrap gap-1 px-2 text-xs"
+            className="h-7 shrink-0 gap-1 rounded-md border-black/10 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.04)] outline-none hover:bg-neutral-50 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:border-white/10 dark:bg-neutral-800 dark:hover:bg-neutral-700/80"
             disabled={!hasDocumentUrl || openingDocument || loading}
             onClick={() => onOpenDocument?.()}
           >
             打开文档
-            <ExternalLink className="size-3" aria-hidden="true" />
+            <ExternalLink className="size-3.5" aria-hidden="true" />
           </Button>
         </div>
       </section>
 
       {!model.hideDetails && model.dbConnectionAlert && (
-        <section aria-label="数据库连接状态" className="space-y-2">
+        <section aria-label="数据库连接状态" className="space-y-2.5">
           <h3 className="pa-settings-group-title mb-0 text-foreground">数据库连接</h3>
-          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+          <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-destructive" />
@@ -495,11 +515,11 @@ export function SubmissionWorkbench({
       )}
 
       {!model.hideDetails && model.actionRequired.length > 0 && (
-        <section aria-label="需要处理的异常" className="space-y-2">
+        <section aria-label="需要处理的异常" className="space-y-2.5">
           <h3 className="pa-settings-group-title mb-0 text-foreground tabular-nums">
             需要处理 · {model.actionRequired.length} 项
           </h3>
-          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+          <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             {model.actionRequired.map((item, index) => (
               <div key={item.key}>
                 {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
@@ -530,11 +550,11 @@ export function SubmissionWorkbench({
       )}
 
       {!model.hideDetails && model.autoSkipped.length > 0 && (
-        <section aria-label="已自动跳过" className="space-y-2">
+        <section aria-label="已自动跳过" className="space-y-2.5">
           <h3 className="pa-settings-group-title mb-0 text-foreground tabular-nums">
             已自动跳过 · {model.autoSkipped.length} 项
           </h3>
-          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+          <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             {model.autoSkipped.map((item, index) => (
               <div key={item.key}>
                 {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
@@ -558,7 +578,7 @@ export function SubmissionWorkbench({
       )}
 
       {!model.hideDetails && model.normalItems.length > 0 && (
-        <section aria-label="正常核对明细" className="space-y-2">
+        <section aria-label="正常核对明细" className="space-y-2.5">
           <button
             type="button"
             aria-expanded={normalExpanded}
@@ -609,9 +629,9 @@ export function SubmissionWorkbench({
       )}
 
       {weldMonthReminder && (
-        <section aria-label="提醒" className="space-y-2">
+        <section aria-label="提醒" className="space-y-2.5">
           <h3 className="pa-settings-group-title mb-0 text-foreground">提醒</h3>
-          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+          <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
               <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-warning" />
@@ -647,9 +667,9 @@ export function SubmissionWorkbench({
       )}
 
       {model.showLastRun && latestRun && latestRunMeta && (
-        <section aria-label="最近一次运行" className="space-y-2">
+        <section aria-label="最近一次运行" className="space-y-2.5">
           <h3 className="pa-settings-group-title mb-0 text-foreground">最近一次运行</h3>
-          <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+          <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
             <button
               type="button"
               onClick={() => onOpenHistory?.()}
@@ -669,7 +689,27 @@ export function SubmissionWorkbench({
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <Badge variant={latestRunMeta.variant}>{latestRunMeta.label}</Badge>
+                {latestRunMeta.variant === 'success' ? (
+                  <span data-slot="badge" data-variant="success" className="inline-flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                    {latestRunMeta.label}
+                  </span>
+                ) : latestRunMeta.variant === 'warning' ? (
+                  <span data-slot="badge" data-variant="warning" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+                    <AlertTriangle aria-hidden="true" className="size-3 shrink-0" />
+                    {latestRunMeta.label}
+                  </span>
+                ) : latestRunMeta.variant === 'destructive' ? (
+                  <span data-slot="badge" data-variant="destructive" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-red-500/12 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-400">
+                    <XCircle aria-hidden="true" className="size-3 shrink-0" />
+                    {latestRunMeta.label}
+                  </span>
+                ) : (
+                  <span data-slot="badge" data-variant={latestRunMeta.variant} className="inline-flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-neutral-400 dark:bg-neutral-500" />
+                    {latestRunMeta.label}
+                  </span>
+                )}
                 <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
               </div>
             </button>

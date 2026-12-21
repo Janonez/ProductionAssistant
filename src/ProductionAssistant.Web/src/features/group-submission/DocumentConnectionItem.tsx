@@ -88,6 +88,8 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
   const isWarning = view.variant === 'warning'
   const isDestructive = view.variant === 'destructive'
   const isConnectedOk = connection.state === 'connected' && !age?.stale
+  const isConnectedStale = connection.state === 'connected' && Boolean(age?.stale)
+  const displayLabel = isConnectedStale ? '需重新核对' : view.label
 
   const statusBadge = view.label && (
     isWarning ? (
@@ -115,7 +117,7 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
     ) : (
       <span
         data-slot="badge"
-        data-variant={isConnectedOk ? 'success' : 'outline'}
+        data-variant={isConnectedOk ? 'success' : isConnectedStale ? 'warning' : 'outline'}
         className="inline-flex max-w-full items-center gap-1.5 rounded-sm text-xs text-neutral-600 outline-none focus-visible:shadow-[var(--hig-focus-ring)] dark:text-neutral-400"
         role="status"
         aria-live="polite"
@@ -126,10 +128,16 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
         ) : (
           <span
             aria-hidden="true"
-            className={isConnectedOk ? 'size-1.5 shrink-0 rounded-full bg-emerald-500' : 'size-1.5 shrink-0 rounded-full bg-neutral-400 dark:bg-neutral-500'}
+            className={
+              isConnectedOk
+                ? 'size-1.5 shrink-0 rounded-full bg-emerald-500'
+                : isConnectedStale
+                  ? 'size-1.5 shrink-0 rounded-full bg-amber-500'
+                  : 'size-1.5 shrink-0 rounded-full bg-neutral-400 dark:bg-neutral-500'
+            }
           />
         )}
-        <span className="truncate">{view.label}{age && <span> · {age.label}</span>}</span>
+        <span className="truncate">{displayLabel}{age && <span> · {age.label}</span>}</span>
       </span>
     )
   )
@@ -138,7 +146,7 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
     <ItemMedia><FileText className="size-5 text-muted-foreground" aria-hidden="true" /></ItemMedia>
     <ItemContent className={editing ? 'min-w-0 flex-row items-center gap-2' : 'min-w-0 flex-col items-start gap-0.5'}>
       {editing ? <Input id="submission-document-url" aria-label="文档链接" type="text" inputMode="url" autoComplete="off" autoFocus={!!url} value={draft} placeholder="粘贴腾讯文档链接" disabled={busy || locked} onChange={event => onDraft(event.target.value)} className="h-9 min-w-0 rounded-none border-0 bg-transparent px-0 shadow-none focus-visible:border-transparent focus-visible:shadow-none dark:bg-transparent" />
-        : <><Tooltip><TooltipTrigger asChild><ItemTitle tabIndex={0} aria-label="文档名称" className="block max-w-full min-w-0 truncate text-[13.5px] font-medium text-foreground">{name}</ItemTitle></TooltipTrigger><TooltipContent className="max-w-sm break-all">{url}</TooltipContent></Tooltip>
+        : <><Tooltip><TooltipTrigger asChild><ItemTitle tabIndex={0} aria-label="文档名称" className="block max-w-full min-w-0 truncate text-[13.5px] font-medium text-foreground">{name}</ItemTitle></TooltipTrigger><TooltipContent side="bottom" className="max-w-sm break-all">{url}</TooltipContent></Tooltip>
           {age ? <Tooltip>
             <TooltipTrigger asChild>{statusBadge}</TooltipTrigger>
             <TooltipContent className="tabular-nums">{age.absolute}</TooltipContent>

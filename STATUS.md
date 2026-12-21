@@ -8,7 +8,7 @@
 
 ## 下次入口
 
-1. **待验收目标文档/业务区优化与全局焦点收敛（PR #138）**：在测试版（`deployments\development`）验收完成后回复「通过」并合入 PR，随后将「三、沉淀规范条文」正式合入项目 `ui-design-spec`。
+1. **待验收集团填报与设置页 Apple 原生收口（PR #138）**：在测试版（`deployments\development`）完成视觉与交互验收后回复「通过」并合入 PR，随后将最终规则沉淀合入 `frontend-ui-standards.md`。
 2. **按新需求推进与运行期跟进**：集团填报（含飞书长连接与定时调度）与 Apple HIG 架构重构均已合入 `main`，后续按用户提出的新需求或真机运行反馈定向迭代。
 3. **老业务模块数据层迁移与生产消息方案调整（按需）**：按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、生产消息、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 4. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
@@ -22,6 +22,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-21`：完成集团填报（概览防闪烁骨架与底栏拆分、记录页执行记录头与详情抽屉降噪去重、配置页执行规则高级参数弹窗与星期降噪）与设置页 Apple 原生「居中 Dialog + 通知规则二级子页」架构重构，并统一全应用间距标尺与轻量浮层遮罩。
 
 - `2026-12-21`：全仓收敛焦点样式，在 `hig-tokens.css` 与 `shadcn-theme.css` 定义柔和 `:focus-visible` 微光晕 Token，统一 `components/ui/` 与业务组件收口为 `:focus-visible`，新增 `handleFloatingOpenAutoFocus` 避免 `Sheet`/`Dialog`/`Popover` 打开自动高亮关闭按钮，并修复 `Calendar` 选中日期双层蓝环。
 

@@ -244,7 +244,7 @@ export function BusinessConfiguration({
     }
   }
 
-  return <section aria-labelledby="business-configuration-title" className="min-w-0 space-y-2">
+  return <section aria-labelledby="business-configuration-title" className="min-w-0 space-y-2.5">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-baseline gap-2">
         <h2 id="business-configuration-title" className="pa-settings-group-title mb-0 text-foreground">业务</h2>

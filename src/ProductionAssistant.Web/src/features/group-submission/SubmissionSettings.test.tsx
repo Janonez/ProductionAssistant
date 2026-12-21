@@ -62,7 +62,7 @@ it('uses the backend default and keeps the existing section layout', () => {
   expect(container.querySelector('nav')).toBeNull()
   expect(container.querySelector('[aria-label="引用的全局连接"]')).not.toBeNull()
   expect(button('连接').disabled).toBe(false)
-  expect(container.textContent).toContain('已关闭 · 上次：尚未执行')
+  expect(container.textContent).toContain('关闭后仅支持手动填报')
   expect(invoke).toHaveBeenCalledWith('groupSubmission.getConfiguration', { documentId: job.id })
   expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: job.id, limit: 1 })
   expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.runs')).toBe(false)

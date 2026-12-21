@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { AlertTriangle, ChevronRight, RefreshCw, XCircle } from 'lucide-react'
 import { useLocalData } from '../../app/LocalData'
+import { cn } from '../../components/layout/utils'
 import { Alert, AlertDescription } from '../../components/ui/alert'
-import { Badge } from '../../components/ui/badge'
+import { Button } from '../../components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../../components/ui/sheet'
 import { sortRunsByUpdatedAt } from './state'
 import type { GroupSubmissionRunItem, GroupSubmissionRunRecord } from './types'
@@ -37,7 +38,15 @@ const itemStatusMeta: Record<string, { label: string; variant: BadgeVariant }> =
   skipped: { label: '已跳过', variant: 'outline' },
 }
 
-const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+const dateTimeMinuteFormat = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+const dateTimeSecondFormat = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
   day: '2-digit',
   hour: '2-digit',
@@ -46,11 +55,54 @@ const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 })
 
-function formatDateTime(value?: string | null): string {
+function formatDateTime(value?: string | null, withSeconds = false): string {
   if (!value) return '未记录'
   const parsed = Date.parse(value)
   if (!Number.isFinite(parsed)) return value
-  return dateTimeFormat.format(new Date(parsed))
+  return (withSeconds ? dateTimeSecondFormat : dateTimeMinuteFormat).format(new Date(parsed))
+}
+
+function cleanParenSpacing(text: string): string {
+  return text.replace(/\s*（\s*/g, '（').replace(/\s*）\s*/g, '）').trim()
+}
+
+function isZeroItemValue(item: GroupSubmissionRunItem): boolean {
+  if (item.numericValue === 0) return true
+  const raw = item.valueText?.trim() ?? ''
+  return raw === '0' || raw === '0.0'
+}
+
+function renderStatusIndicator(label: string, variant: BadgeVariant) {
+  if (variant === 'success') {
+    return (
+      <span data-slot="badge" data-variant="success" className="inline-flex shrink-0 items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+        {label}
+      </span>
+    )
+  }
+  if (variant === 'warning') {
+    return (
+      <span data-slot="badge" data-variant="warning" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+        <AlertTriangle aria-hidden="true" className="size-3 shrink-0" />
+        {label}
+      </span>
+    )
+  }
+  if (variant === 'destructive') {
+    return (
+      <span data-slot="badge" data-variant="destructive" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-red-500/12 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-400">
+        <XCircle aria-hidden="true" className="size-3 shrink-0" />
+        {label}
+      </span>
+    )
+  }
+  return (
+    <span data-slot="badge" data-variant={variant} className="inline-flex shrink-0 items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-neutral-400 dark:bg-neutral-500" />
+      {label}
+    </span>
+  )
 }
 
 function formatItemValue(item: GroupSubmissionRunItem): string {
@@ -129,9 +181,34 @@ export function SubmissionHistory({
   }, [refreshNonce, load])
 
   const selectedMeta = selectedRun ? getRunMeta(selectedRun.status) : null
+  const selectedTriggerText = selectedRun
+    ? (triggerLabels[selectedRun.trigger] ?? selectedRun.trigger ?? '未记录')
+    : ''
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-baseline gap-2">
+          <h2 className="pa-settings-group-title mb-0 text-foreground">执行记录</h2>
+          {runs.length > 0 && (
+            <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
+              共 {runs.length} 条
+            </span>
+          )}
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+          aria-label="刷新记录"
+          disabled={!id || loading}
+          onClick={() => void load(true)}
+        >
+          <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
+          刷新
+        </Button>
+      </div>
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
@@ -143,7 +220,7 @@ export function SubmissionHistory({
       <div
         role="region"
         aria-label="集团填报历史"
-        className="overflow-hidden rounded-lg border border-border bg-surface-group"
+        className="overflow-hidden rounded-xl border border-border bg-surface-group"
       >
         {runs.length > 0 ? (
           <ul className="m-0 list-none p-0">
@@ -153,7 +230,7 @@ export function SubmissionHistory({
               const triggerText = triggerLabels[run.trigger] ?? run.trigger ?? '未记录'
               return (
                 <li key={run.runId} className="relative">
-                  {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
+                  {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />}
                   <button
                     type="button"
                     onClick={() => setSelectedRun(run)}
@@ -170,7 +247,7 @@ export function SubmissionHistory({
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <Badge variant={meta.variant}>{meta.label}</Badge>
+                      {renderStatusIndicator(meta.label, meta.variant)}
                       <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
                     </div>
                   </button>
@@ -192,33 +269,26 @@ export function SubmissionHistory({
               <SheetHeader className="border-b border-border pb-4">
                 <SheetTitle>填报详情</SheetTitle>
                 <SheetDescription className="tabular-nums">
-                  {selectedRun.targetDate || '日期未记录'} · {formatDateTime(selectedRun.updatedAt ?? selectedRun.finishedAt ?? selectedRun.startedAt)}
+                  {selectedTriggerText} · {selectedRun.targetDate || '日期未记录'}
                 </SheetDescription>
               </SheetHeader>
-              <div className="space-y-5 px-4 pb-6">
-                <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+              <div className="space-y-6 px-4 pb-6">
+                <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                     <span className="pa-settings-row-desc text-muted-foreground">填报日期</span>
                     <span className="pa-settings-row-title text-foreground tabular-nums">{selectedRun.targetDate || '未记录'}</span>
                   </div>
-                  <div aria-hidden="true" className="mx-4 h-px bg-border" />
+                  <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                     <span className="pa-settings-row-desc text-muted-foreground">执行时间</span>
                     <span className="pa-settings-row-title text-foreground tabular-nums">
-                      {formatDateTime(selectedRun.updatedAt ?? selectedRun.finishedAt ?? selectedRun.startedAt)}
+                      {formatDateTime(selectedRun.updatedAt ?? selectedRun.finishedAt ?? selectedRun.startedAt, true)}
                     </span>
                   </div>
-                  <div aria-hidden="true" className="mx-4 h-px bg-border" />
-                  <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                    <span className="pa-settings-row-desc text-muted-foreground">执行方式</span>
-                    <span className="pa-settings-row-title text-foreground">
-                      {triggerLabels[selectedRun.trigger] ?? selectedRun.trigger ?? '未记录'}
-                    </span>
-                  </div>
-                  <div aria-hidden="true" className="mx-4 h-px bg-border" />
+                  <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                     <span className="pa-settings-row-desc text-muted-foreground">执行结果</span>
-                    <Badge variant={selectedMeta.variant}>{selectedMeta.label}</Badge>
+                    {renderStatusIndicator(selectedMeta.label, selectedMeta.variant)}
                   </div>
                 </div>
 
@@ -228,28 +298,35 @@ export function SubmissionHistory({
                   </Alert>
                 )}
 
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <h3 className="pa-settings-group-title mb-0 text-foreground">指标写入明细</h3>
                   {selectedRun.items.length > 0 ? (
-                    <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+                    <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
                       {selectedRun.items.map((item, index) => {
                         const itemMeta = getItemMeta(item.status)
-                        const location = [item.target?.sheetName, item.target?.address].filter(Boolean).join(' · ')
+                        const location = [item.target?.sheetName, item.target?.address]
+                          .filter((part): part is string => Boolean(part && part.trim()))
+                          .map(part => cleanParenSpacing(part))
+                          .join(' / ')
+                        const zeroValue = isZeroItemValue(item)
                         return (
                           <div key={`${item.businessId}-${index}`}>
-                            {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
+                            {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />}
                             <div className="space-y-1 px-4 py-3">
                               <div className="flex items-center justify-between gap-3">
                                 <div className="flex min-w-0 items-center gap-2">
                                   <span className="pa-settings-row-title truncate text-foreground">{item.businessName}</span>
-                                  <Badge variant={itemMeta.variant}>{itemMeta.label}</Badge>
+                                  {renderStatusIndicator(itemMeta.label, itemMeta.variant)}
                                 </div>
-                                <span className="pa-settings-row-title shrink-0 text-right text-foreground tabular-nums">
+                                <span className={cn(
+                                  'pa-settings-row-title shrink-0 text-right tabular-nums',
+                                  zeroValue ? 'font-normal text-muted-foreground' : 'text-foreground',
+                                )}>
                                   {formatItemValue(item)}
                                 </span>
                               </div>
                               {location && (
-                                <div className="pa-settings-row-desc text-muted-foreground">{location}</div>
+                                <div className="pa-settings-row-desc text-muted-foreground tabular-nums">{location}</div>
                               )}
                               {item.errorMessage && (
                                 <p className="m-0 text-xs break-words text-danger-text">{item.errorMessage}</p>
@@ -260,16 +337,16 @@ export function SubmissionHistory({
                       })}
                     </div>
                   ) : (
-                    <p className="rounded-lg border border-border bg-surface-group px-4 py-6 text-center text-sm text-muted-foreground">
+                    <p className="rounded-xl border border-border bg-surface-group px-4 py-6 text-center text-sm text-muted-foreground">
                       此记录未包含指标明细。
                     </p>
                   )}
                 </div>
 
                 {selectedRun.attempts && selectedRun.attempts.length > 1 && (
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <h3 className="pa-settings-group-title mb-0 text-foreground">重试记录</h3>
-                    <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+                    <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
                       {[...selectedRun.attempts]
                         .sort((a, b) => a.attemptIndex - b.attemptIndex)
                         .map((attempt, index) => {
@@ -282,10 +359,10 @@ export function SubmissionHistory({
                           const summaryText = summaryParts.join(' · ') || '已核对，无变更'
                           return (
                             <div key={`${attempt.attemptIndex}-${attempt.startedAt}`}>
-                              {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
+                              {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />}
                               <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                                 <span className="pa-settings-row-title shrink-0 text-foreground tabular-nums">
-                                  {formatDateTime(attempt.startedAt)}
+                                  {formatDateTime(attempt.startedAt, true)}
                                 </span>
                                 <span className="pa-settings-row-desc min-w-0 truncate text-right text-muted-foreground">
                                   {summaryText}

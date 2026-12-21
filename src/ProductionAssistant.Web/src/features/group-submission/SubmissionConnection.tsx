@@ -164,7 +164,7 @@ export function SubmissionConnection({ job, onSaved, onCreated, onActive, onDirt
     try { await navigator.clipboard.writeText(savedUrl); toast.success('链接已复制') }
     catch { toast.error('复制失败，请重试') }
   }
-  return <section id="submission-settings-web" aria-labelledby="web-configuration-title" className="space-y-2">
+  return <section id="submission-settings-web" aria-labelledby="web-configuration-title" className="space-y-2.5">
     <h2 id="web-configuration-title" className="pa-settings-group-title mb-0 text-foreground">目标文档</h2>
     <form onSubmit={save}><DocumentConnectionItem connection={operation === 'check' && connection.state !== 'connected' ? { ...connection, state: 'checking' } : connection}
       url={savedUrl} draft={draft} editing={editing} busy={busy} checking={operation === 'check'} locked={job?.enabled} onDraft={setDraft} onAction={action} onCancel={() => { setDraft(savedUrl); setEditing(false) }} onCopy={copyLink} /></form>
