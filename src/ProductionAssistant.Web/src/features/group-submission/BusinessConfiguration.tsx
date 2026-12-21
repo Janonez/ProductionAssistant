@@ -504,7 +504,7 @@ export function BusinessConfiguration({
         </ItemGroup>
       </div>
     ) : connected ? (
-      <button type="button" className="w-full rounded-md border border-dashed px-4 py-2 text-left text-sm hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring" onClick={event => openAdd(event.currentTarget)}>
+      <button type="button" className="w-full rounded-md border border-dashed px-4 py-2 text-left text-sm outline-none hover:bg-muted/50 focus-visible:shadow-[var(--hig-focus-ring)]" onClick={event => openAdd(event.currentTarget)}>
         <span className="block font-medium">尚无业务</span>
         <span className="block text-muted-foreground">勾选需要填报的数据来源后，直接在文档里点击对应格子即可完成定位。</span>
       </button>

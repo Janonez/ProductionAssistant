@@ -312,7 +312,7 @@ export function SubmissionWorkbench({
               disabled={isActionLocked || isAuthorizing}
               onClick={() => onConflictDecisionChange?.(action.businessId, 'skip')}
               className={cn(
-                'rounded-sm px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+                'rounded-sm px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:shadow-[var(--hig-focus-ring)] disabled:opacity-50',
                 decision === 'skip'
                   ? 'bg-background text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
@@ -326,7 +326,7 @@ export function SubmissionWorkbench({
               disabled={isActionLocked || isAuthorizing}
               onClick={() => onConflictDecisionChange?.(action.businessId, 'overwrite')}
               className={cn(
-                'rounded-sm px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+                'rounded-sm px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:shadow-[var(--hig-focus-ring)] disabled:opacity-50',
                 decision === 'overwrite'
                   ? 'bg-background text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
@@ -563,7 +563,7 @@ export function SubmissionWorkbench({
             type="button"
             aria-expanded={normalExpanded}
             onClick={() => setNormalExpanded(current => !current)}
-            className="flex items-center gap-1 px-1 py-0.5 text-xs font-semibold text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-xs font-semibold text-foreground transition-colors outline-none hover:text-primary focus-visible:shadow-[var(--hig-focus-ring)]"
           >
             <ChevronRight
               className={cn('size-3.5 transition-transform', normalExpanded && 'rotate-90')}
@@ -653,7 +653,7 @@ export function SubmissionWorkbench({
             <button
               type="button"
               onClick={() => onOpenHistory?.()}
-              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:shadow-[var(--hig-focus-ring-inset)]"
             >
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-2">

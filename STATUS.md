@@ -8,7 +8,8 @@
 
 ## 下次入口
 
-1. **按新需求推进与运行期跟进**：集团填报（含飞书长连接与定时调度）与 Apple HIG 架构重构均已合入 `main`，后续按用户提出的新需求或真机运行反馈定向迭代。
+1. **待验收全局焦点收敛（当前 PR）**：在测试版（`deployments\development`）验收「填报详情」Sheet、日历 Popover 及全局控件焦点表现并回复「通过」后合入 PR。
+2. **按新需求推进与运行期跟进**：集团填报（含飞书长连接与定时调度）与 Apple HIG 架构重构均已合入 `main`，后续按用户提出的新需求或真机运行反馈定向迭代。
 2. **老业务模块数据层迁移与生产消息方案调整（按需）**：按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、生产消息、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
@@ -21,6 +22,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-21`：全仓收敛焦点样式，在 `hig-tokens.css` 与 `shadcn-theme.css` 定义柔和 `:focus-visible` 微光晕 Token，统一 `components/ui/` 与业务组件收口为 `:focus-visible`，新增 `handleFloatingOpenAutoFocus` 避免 `Sheet`/`Dialog`/`Popover` 打开自动高亮关闭按钮，并修复 `Calendar` 选中日期双层蓝环。
 
 - `2026-12-21`：将 `shadcn-shell.css` 中的 `.pa-settings-*` 迁入 `@layer components` 修复 Tailwind v4 工具类 `mb-0` 失效问题，将集团填报标题与 Tab 栏间距收紧为 16px（`space-y-4`），并将全站 `PageShell` 页面容器统一收口为 `800px` 最大宽度。
 

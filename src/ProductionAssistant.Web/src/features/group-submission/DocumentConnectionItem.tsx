@@ -92,10 +92,10 @@ export function DocumentConnectionItem({ connection, url, draft, editing, busy, 
     </Badge>
   )
   const name = connection.documentName?.trim() || '腾讯文档'
-  return <Item variant="outline" size="sm" className="h-14 min-w-0 flex-nowrap gap-3 rounded-lg border-border bg-surface-group py-0 has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-[3px] has-[input:focus-visible]:ring-ring/50" data-connection-state={connection.state} aria-label="文档连接" aria-busy={busy || connection.state === 'loadingSummary'}>
+  return <Item variant="outline" size="sm" className="h-14 min-w-0 flex-nowrap gap-3 rounded-lg border-border bg-surface-group py-0 has-[input:focus-visible]:border-[var(--hig-focus-border-input)] has-[input:focus-visible]:shadow-[var(--hig-focus-ring-input)]" data-connection-state={connection.state} aria-label="文档连接" aria-busy={busy || connection.state === 'loadingSummary'}>
     <ItemMedia><FileText className="size-5 text-muted-foreground" aria-hidden="true" /></ItemMedia>
     <ItemContent className="min-w-0 flex-row items-center gap-2">
-      {editing ? <Input id="submission-document-url" aria-label="文档链接" type="text" inputMode="url" autoComplete="off" autoFocus={!!url} value={draft} placeholder="粘贴腾讯文档链接" disabled={busy || locked} onChange={event => onDraft(event.target.value)} className="h-9 min-w-0 rounded-none border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent" />
+      {editing ? <Input id="submission-document-url" aria-label="文档链接" type="text" inputMode="url" autoComplete="off" autoFocus={!!url} value={draft} placeholder="粘贴腾讯文档链接" disabled={busy || locked} onChange={event => onDraft(event.target.value)} className="h-9 min-w-0 rounded-none border-0 bg-transparent px-0 shadow-none focus-visible:border-transparent focus-visible:shadow-none dark:bg-transparent" />
         : <><Tooltip><TooltipTrigger asChild><ItemTitle tabIndex={0} aria-label="文档名称" className="block min-w-0 truncate">{name}</ItemTitle></TooltipTrigger><TooltipContent className="max-w-sm break-all">{url}</TooltipContent></Tooltip>
           {age ? <Tooltip>
             <TooltipTrigger asChild data-slot="badge">{statusBadge}</TooltipTrigger>

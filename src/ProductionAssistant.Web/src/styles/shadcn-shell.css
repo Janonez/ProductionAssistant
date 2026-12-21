@@ -10,7 +10,7 @@
 /* Vite scopes this entire base layer, including Tailwind preflight, to the new UI. */
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
   }

@@ -179,7 +179,7 @@ export function RecordLookupCard({
                 onClick={() => void handleCopyField(col, rawValue)}
                 aria-label={empty ? `${col.displayName}：空值` : `复制字段 ${col.displayName}：${displayValue}`}
                 className={cn(
-                  'group -mx-2 flex min-w-0 flex-col items-start gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+                  'group -mx-2 flex min-w-0 flex-col items-start gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors outline-none focus-visible:shadow-[var(--hig-focus-ring)]',
                   isLong && 'sm:col-span-2 lg:col-span-3',
                   empty
                     ? 'cursor-default opacity-60'

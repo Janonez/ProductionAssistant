@@ -657,7 +657,7 @@ function MessageTemplateWorkspace({ job: initialJob, back, changed, openSettings
             aria-multiline="true"
             contentEditable
             suppressContentEditableWarning
-            className="min-h-[380px] flex-1 whitespace-pre-wrap rounded-lg border border-border/80 bg-background p-4 text-sm leading-8 text-foreground caret-foreground selection:bg-primary/20 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="min-h-[380px] flex-1 whitespace-pre-wrap rounded-lg border border-border/80 bg-background p-4 text-sm leading-8 text-foreground caret-foreground selection:bg-primary/20 outline-none focus-visible:border-[var(--hig-focus-border-input)] focus-visible:shadow-[var(--hig-focus-ring-input)]"
             onInput={event => {
               markChanged();
               if (!(event.nativeEvent as InputEvent).isComposing) detectSlash();
