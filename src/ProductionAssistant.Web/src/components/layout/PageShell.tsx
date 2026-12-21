@@ -5,7 +5,7 @@ import { cn } from './utils'
 export function PageShell({ children, containerClassName, ...props }: ComponentProps<'main'> & { containerClassName?: string }) {
   return (
     <main {...props}>
-      <PageContainer fluid className={cn('mx-auto w-full min-w-0 max-w-7xl space-y-6 bg-background px-4 py-6 sm:px-6', containerClassName)}>
+      <PageContainer fluid className={cn('mx-auto w-full min-w-0 max-w-[800px] space-y-6 bg-background px-4 py-6 sm:px-6', containerClassName)}>
         {children}
       </PageContainer>
     </main>

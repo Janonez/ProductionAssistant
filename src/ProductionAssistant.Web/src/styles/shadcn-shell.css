@@ -76,41 +76,43 @@
   animation: pa-accordion-up 180ms var(--ease-spring);
 }
 
-.pa-settings-container {
-  max-width: 680px;
-  margin-inline: auto;
-  padding: 20px 28px 32px;
-}
+@layer components {
+  .pa-settings-container {
+    max-width: 800px;
+    margin-inline: auto;
+    padding: 20px 28px 32px;
+  }
 
-.pa-settings-page-title {
-  font-size: 20px;
-  font-weight: var(--fw-strong);
-  line-height: 1.3;
-  padding-left: 4px;
-  margin-bottom: 20px;
-}
+  .pa-settings-page-title {
+    font-size: 20px;
+    font-weight: var(--fw-strong);
+    line-height: 1.3;
+    padding-left: 4px;
+    margin-bottom: 20px;
+  }
 
-.pa-settings-group-title {
-  font-size: 13px;
-  font-weight: var(--fw-strong);
-  line-height: 1.4;
-  padding-left: 4px;
-  margin-bottom: 8px;
-}
+  .pa-settings-group-title {
+    font-size: 13px;
+    font-weight: var(--fw-strong);
+    line-height: 1.4;
+    padding-left: 4px;
+    margin-bottom: 8px;
+  }
 
-.pa-settings-row-title {
-  font-size: 13.5px;
-  font-weight: var(--fw-ui-medium);
-  line-height: 1.45;
-}
+  .pa-settings-row-title {
+    font-size: 13.5px;
+    font-weight: var(--fw-ui-medium);
+    line-height: 1.45;
+  }
 
-.pa-settings-row-desc {
-  font-size: 12px;
-  font-weight: var(--fw-ui-regular);
-  line-height: 1.5;
-}
+  .pa-settings-row-desc {
+    font-size: 12px;
+    font-weight: var(--fw-ui-regular);
+    line-height: 1.5;
+  }
 
-.pa-settings-control {
-  height: 31px;
-  border-radius: var(--r-md);
+  .pa-settings-control {
+    height: 31px;
+    border-radius: var(--r-md);
+  }
 }

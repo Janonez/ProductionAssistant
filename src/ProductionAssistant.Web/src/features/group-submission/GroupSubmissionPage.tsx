@@ -493,7 +493,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
 
   return (
     <PageShell data-shadcn-surface="" containerClassName="pa-settings-container space-y-0">
-      <section aria-label="集团填报工作台" className="min-w-0 space-y-5">
+      <section aria-label="集团填报工作台" className="min-w-0 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h1 className="pa-settings-page-title mb-0 text-foreground">集团填报</h1>
           {tab === 'history' && (
