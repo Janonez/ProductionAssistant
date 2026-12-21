@@ -39,5 +39,6 @@ describe('Pure Apple HIG token and legacy orange cleanup contract', () => {
     const shadcnShell = cssSources['../../styles/shadcn-shell.css']
     expect(shadcnShell).not.toContain('liquid-glass.css')
     expect(shadcnShell).not.toContain('pa-liquid-glass-surface')
+    expect(shadcnShell).toMatch(/@layer components\s*\{[\s\S]*\.pa-settings-page-title[\s\S]*\.pa-settings-group-title/)
   })
 })

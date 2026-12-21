@@ -22,6 +22,8 @@
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
 
+- `2026-12-21`：将 `shadcn-shell.css` 中的 `.pa-settings-*` 迁入 `@layer components` 修复 Tailwind v4 工具类 `mb-0` 失效问题，并将集团填报标题与 Tab 栏间距收紧为 16px（`space-y-4`）。
+
 - `2026-12-21`：集团填报 Sidecar 启动时自动与 Windows 计划任务幂等对账，缺失自动补建、规则或路径漂移自动更新，避免因历史配置早于定时开关放开或路径变更而退化到 2 分钟宽限期兜底。
 
 - `2026-12-17`：实现 Electron 无窗口托盘常驻与 `--background` 静默启动、无头 CLI 飞书通知排空、2 分钟宽限窗口与跨进程互斥锁防双跑、测试版定时能力放开与三类计划任务环境隔离，以及 `ISystemTaskSchedulerBackend` 接口边界解耦。
