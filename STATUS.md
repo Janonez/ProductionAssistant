@@ -22,7 +22,7 @@
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
 
-- `2026-12-21`：将 `shadcn-shell.css` 中的 `.pa-settings-*` 迁入 `@layer components` 修复 Tailwind v4 工具类 `mb-0` 失效问题，并将集团填报标题与 Tab 栏间距收紧为 16px（`space-y-4`）。
+- `2026-12-21`：将 `shadcn-shell.css` 中的 `.pa-settings-*` 迁入 `@layer components` 修复 Tailwind v4 工具类 `mb-0` 失效问题，将集团填报标题与 Tab 栏间距收紧为 16px（`space-y-4`），并将全站 `PageShell` 页面容器统一收口为 `800px` 最大宽度。
 
 - `2026-12-21`：集团填报 Sidecar 启动时自动与 Windows 计划任务幂等对账，缺失自动补建、规则或路径漂移自动更新，避免因历史配置早于定时开关放开或路径变更而退化到 2 分钟宽限期兜底。
 

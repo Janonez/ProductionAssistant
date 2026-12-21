@@ -18,6 +18,9 @@ it('renders the title, description, actions and body in one page landmark', asyn
       )
     })
     const main = container.querySelector('main')
+    const pageContainer = main?.firstElementChild
+    expect(pageContainer?.className).toContain('max-w-[800px]')
+    expect(pageContainer?.className).not.toContain('max-w-7xl')
     expect(main?.querySelector('header h1')?.textContent).toBe('生产消息入库')
     expect(main?.querySelector('header p')?.textContent).toBe('核对数据后入库。')
     expect(main?.querySelector('header button')?.textContent).toBe('数据库绑定')
