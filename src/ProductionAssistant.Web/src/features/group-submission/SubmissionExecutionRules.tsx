@@ -1,8 +1,10 @@
 import { useEffect, useId, useState } from 'react'
 import { useLocalData } from '../../app/LocalData'
+import { SectionHeader } from '../../components/layout/SectionHeader'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Collapsible, CollapsibleContent } from '../../components/ui/collapsible'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog'
 import { Field, FieldError, FieldLabel } from '../../components/ui/field'
 import { Input } from '../../components/ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup } from '../../components/ui/item'
@@ -19,10 +21,13 @@ const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
 const rowClass = 'min-h-14 rounded-none border-0'
 const nextRunFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const overallStatusLabels: Record<string, string> = {
-  succeeded: '成功',
-  partial: '部分成功',
+  completed: '已完成',
+  succeeded: '已完成',
+  partial: '部分完成',
   pending_auth: '待授权',
+  uncertain: '结果待确认',
   failed: '失败',
+  blocked: '已阻断',
 }
 type GroupSubmissionRunItem = {
   id?: string
@@ -51,9 +56,12 @@ function normalizeLastRun(runs: GroupSubmissionRunItem[]): LastRunSummary | unde
   return runs
     .map(run => {
       const time = run.updatedAt ?? run.time ?? run.finishedAt ?? run.startedAt ?? ''
-      const status = run.status ?? (run.overallStatus ? overallStatusLabels[run.overallStatus] ?? run.overallStatus : '')
+      const rawStatus = run.status ?? run.overallStatus ?? ''
+      const status = overallStatusLabels[rawStatus] ?? rawStatus
       const parsedTime = Date.parse(time)
-      return time && status && Number.isFinite(parsedTime) ? { time, status, parsedTime } : null
+      return time && status && Number.isFinite(parsedTime)
+        ? { time: nextRunFormat.format(new Date(parsedTime)), status, parsedTime }
+        : null
     })
     .filter((item): item is LastRunSummary & { parsedTime: number } => item !== null)
     .sort((a, b) => b.parsedTime - a.parsedTime)
@@ -100,7 +108,13 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<ConfigurationSaveResult>()
   const [retryManually, setRetryManually] = useState(false)
-  const [lastRun, setLastRun] = useState<LastRunSummary>(), [historyState, setHistoryState] = useState('loading')
+  const [lastRun, setLastRun] = useState<LastRunSummary>()
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [advDraft, setAdvDraft] = useState<{ retryMinutes: string; retryUntil: string; missedRunAlertDelayMinutes: string }>({
+    retryMinutes: '30',
+    retryUntil: '14:00',
+    missedRunAlertDelayMinutes: '30',
+  })
   const contentId = useId()
   const stored = toDraft(configuration.rules)
   const rules = { ...stored, ...draft }
@@ -112,15 +126,13 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
   useEffect(() => {
     let active = true
     setLastRun(undefined)
-    if (!job?.id) { setHistoryState('loaded'); return }
-    setHistoryState('loading')
+    if (!job?.id) return
     local.read<{ runs: GroupSubmissionRunItem[] }>('groupSubmission.getRuns', { documentId: job.id, limit: 1 }).then(result => {
       if (!Array.isArray(result?.runs)) throw new Error('执行记录响应无效')
       if (active) {
         setLastRun(normalizeLastRun(result.runs))
-        setHistoryState('loaded')
       }
-    }).catch(() => { if (active) setHistoryState('error') })
+    }).catch(() => {})
     return () => { active = false }
   }, [job?.id, local])
 
@@ -160,27 +172,54 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
   const nextRun = configuration.nextRunAt ? nextRunFormat.format(new Date(configuration.nextRunAt)) : '—'
   const status = failure ? '保存失败' : retryManually ? '有未保存的修改' : draft && hasErrors ? '待修正' : draft || saving ? '保存中…' : '已保存'
   const timeError = errors['rules.time'], weekdaysError = errors['rules.weekdays']
-  const retryMinutesError = errors['rules.retryMinutes'], retryUntilError = errors['rules.retryUntil']
-  const missedDelayError = errors['rules.missedRunAlertDelayMinutes']
-  const lastRunText = historyState === 'loading' ? '读取中…' : historyState === 'error' ? '读取失败' : lastRun ? `${lastRun.time} ${lastRun.status}` : '尚未执行'
-  return <section aria-labelledby="execution-rules-title" className="min-w-0 space-y-2">
-    <div className="flex items-baseline justify-between gap-3"><h2 id="execution-rules-title" className="pa-settings-group-title mb-0 text-foreground">执行规则</h2>
-      <span role="status" className={failure ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{status}</span></div>
-    {failure && <Alert variant="destructive"><AlertDescription>{failure.error ?? '执行规则保存失败，请重试。'}
+  const advErrors = validate({ ...rules, ...advDraft })
+  const retryMinutesError = advErrors['rules.retryMinutes']
+  const retryUntilError = advErrors['rules.retryUntil']
+  const missedDelayError = advErrors['rules.missedRunAlertDelayMinutes']
+  const hasAdvErrors = Boolean(retryMinutesError || retryUntilError || missedDelayError)
+
+  function openAdvancedDialog() {
+    setAdvDraft({
+      retryMinutes: rules.retryMinutes,
+      retryUntil: rules.retryUntil,
+      missedRunAlertDelayMinutes: rules.missedRunAlertDelayMinutes,
+    })
+    setAdvancedOpen(true)
+  }
+
+  function saveAdvancedDialog() {
+    if (hasAdvErrors) return
+    change(advDraft)
+    setAdvancedOpen(false)
+  }
+
+  const autoSubtitle = rules.automatic
+    ? lastRun
+      ? `下次执行：${nextRun} · 上次 ${lastRun.time} ${lastRun.status}`
+      : `下次执行：${nextRun}`
+    : '关闭后仅支持手动填报'
+
+  return <section aria-labelledby="execution-rules-title" className="min-w-0">
+    <SectionHeader
+      id="execution-rules-title"
+      title="执行规则"
+      actions={<span role="status" className={failure ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{status}</span>}
+    />
+    {failure && <Alert className="mb-2.5" variant="destructive"><AlertDescription>{failure.error ?? '执行规则保存失败，请重试。'}
       {failure.conflict ? <Button variant="outline" size="sm" onClick={() => void refreshAfterConflict()}>刷新配置</Button> : !failure.fieldErrors && <Button variant="outline" size="sm" onClick={() => setFailure(undefined)}>重试保存</Button>}
     </AlertDescription></Alert>}
-    {retryManually && <Alert><AlertDescription>已刷新配置。请核对当前修改后再重试保存。<Button variant="outline" size="sm" disabled={hasErrors} onClick={() => setRetryManually(false)}>重试保存</Button></AlertDescription></Alert>}
-    <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+    {retryManually && <Alert className="mb-2.5"><AlertDescription>已刷新配置。请核对当前修改后再重试保存。<Button variant="outline" size="sm" disabled={hasErrors} onClick={() => setRetryManually(false)}>重试保存</Button></AlertDescription></Alert>}
+    <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
       <Collapsible open={expanded}>
         <ItemGroup><Item size="sm" role="listitem" className={rowClass}>
           <ItemContent className="min-w-0"><FieldLabel htmlFor="submission-auto">自动填报</FieldLabel>
-            <ItemDescription className="line-clamp-none text-xs">{rules.automatic ? `下次执行：${nextRun}` : '已关闭'} · 上次：{lastRunText}</ItemDescription>
+            <ItemDescription className="line-clamp-none text-xs tabular-nums">{autoSubtitle}</ItemDescription>
           </ItemContent>
           <ItemActions className="ml-auto"><Switch id="submission-auto" checked={rules.automatic} aria-controls={contentId} aria-expanded={expanded} onCheckedChange={automatic => change({ automatic })} /></ItemActions>
           <FieldError className="basis-full">{errors['rules.automatic']}</FieldError>
         </Item></ItemGroup>
         <CollapsibleContent id={contentId} className="overflow-hidden data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up motion-reduce:animate-none">
-          <div aria-hidden="true" className="mx-4 h-px bg-border" />
+          <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
           {(loginRequired || !configuration.hasBusiness) && <div className="space-y-2 px-4 pt-3">
             {loginRequired && <SettingsDeepLinkHint item="tencent" message="腾讯文档登录已过期或尚未登录，请先在设置中重新登录。" />}
             {!configuration.hasBusiness && <Alert><AlertDescription>没有可填报的业务，自动填报不会填任何内容</AlertDescription></Alert>}
@@ -204,7 +243,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
               </ItemActions>
               <FieldError id="submission-date-mode-error" className="basis-full">{errors['rules.businessDateMode']}</FieldError>
             </Item>
-            <div aria-hidden="true" className="mx-4 h-px bg-border" />
+            <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
             <Item size="sm" role="listitem" className={rowClass}>
               <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!timeError}>
                 <FieldLabel htmlFor="submission-time" className="pa-settings-row-title text-foreground">执行时间</FieldLabel>
@@ -218,10 +257,9 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                   onChange={time => change({ time })}
                 />
                 <FieldError id="submission-time-error" className="basis-full">{timeError}</FieldError>
-                <p className="basis-full text-xs text-muted-foreground">请与稳定版或同类定时任务错开 15 分钟以上，避免同时间并发写表或重复推送。</p>
               </Field>
             </Item>
-            <div aria-hidden="true" className="mx-4 h-px bg-border" />
+            <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
             <Item size="sm" role="listitem" className={rowClass}>
               <ItemContent className="min-w-0"><span id="submission-weekdays-label" className="pa-settings-row-title text-foreground">执行日</span></ItemContent>
               <ItemActions className="ml-auto min-w-0">
@@ -240,7 +278,7 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
                       key={day.value}
                       value={String(day.value)}
                       aria-label={'星期' + day.label}
-                      className="size-7 rounded-md border border-border-strong bg-surface-control px-0 text-xs font-medium text-foreground shadow-none hover:bg-surface-hover data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                      className="size-7 rounded-md border border-border-strong bg-surface-control px-0 text-xs font-medium text-foreground shadow-none hover:bg-surface-hover data-[state=on]:border-blue-500/25 data-[state=on]:bg-blue-500/12 data-[state=on]:text-blue-600 dark:data-[state=on]:border-blue-400/30 dark:data-[state=on]:bg-blue-500/18 dark:data-[state=on]:text-blue-400"
                     >
                       {day.label}
                     </ToggleGroupItem>
@@ -249,68 +287,95 @@ export function SubmissionExecutionRules({ configuration, save, refresh, job, lo
               </ItemActions>
               <FieldError id="submission-weekdays-error" className="basis-full">{weekdaysError}</FieldError>
             </Item>
-            <div aria-hidden="true" className="mx-4 h-px bg-border" />
+            <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
             <Item size="sm" role="listitem" className={rowClass}>
-              <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!retryMinutesError}>
-                <FieldLabel htmlFor="submission-retry-minutes" className="pa-settings-row-title text-foreground">重试间隔</FieldLabel>
-                <div className="ml-auto flex items-center gap-2">
-                  <Input
-                    id="submission-retry-minutes"
-                    type="number"
-                    min={1}
-                    max={180}
-                    inputMode="numeric"
-                    value={rules.retryMinutes}
-                    aria-invalid={!!retryMinutesError}
-                    aria-describedby={retryMinutesError ? 'submission-retry-minutes-error' : undefined}
-                    onChange={event => change({ retryMinutes: event.target.value })}
-                    className="pa-settings-control w-20 border-border-strong bg-surface-control text-right text-xs tabular-nums shadow-none"
-                  />
-                  <span className="text-xs text-muted-foreground">分钟</span>
-                </div>
-                <FieldError id="submission-retry-minutes-error" className="basis-full">{retryMinutesError}</FieldError>
-              </Field>
-            </Item>
-            <div aria-hidden="true" className="mx-4 h-px bg-border" />
-            <Item size="sm" role="listitem" className={rowClass}>
-              <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!retryUntilError}>
-                <FieldLabel htmlFor="submission-retry-until" className="pa-settings-row-title text-foreground">重试截止时间</FieldLabel>
-                <TimePicker
-                  id="submission-retry-until"
-                  ariaLabel="重试截止时间"
-                  className="ml-auto"
-                  value={rules.retryUntil}
-                  ariaInvalid={!!retryUntilError}
-                  ariaDescribedBy={retryUntilError ? 'submission-retry-until-error' : undefined}
-                  onChange={retryUntil => change({ retryUntil })}
-                />
-                <FieldError id="submission-retry-until-error" className="basis-full">{retryUntilError}</FieldError>
-              </Field>
-            </Item>
-            <div aria-hidden="true" className="mx-4 h-px bg-border" />
-            <Item size="sm" role="listitem" className={rowClass}>
-              <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!missedDelayError}>
-                <FieldLabel htmlFor="submission-missed-delay" className="pa-settings-row-title text-foreground">未运行告警延迟</FieldLabel>
-                <div className="ml-auto flex items-center gap-2">
-                  <Input
-                    id="submission-missed-delay"
-                    type="number"
-                    min={0}
-                    inputMode="numeric"
-                    value={rules.missedRunAlertDelayMinutes}
-                    aria-invalid={!!missedDelayError}
-                    aria-describedby={missedDelayError ? 'submission-missed-delay-error' : undefined}
-                    onChange={event => change({ missedRunAlertDelayMinutes: event.target.value })}
-                    className="pa-settings-control w-20 border-border-strong bg-surface-control text-right text-xs tabular-nums shadow-none"
-                  />
-                  <span className="text-xs text-muted-foreground">分钟</span>
-                </div>
-                <FieldError id="submission-missed-delay-error" className="basis-full">{missedDelayError}</FieldError>
-              </Field>
+              <ItemContent className="min-w-0">
+                <span className="pa-settings-row-title text-foreground">重试与超时告警</span>
+                <ItemDescription className="line-clamp-none text-xs tabular-nums">
+                  间隔 {rules.retryMinutes} 分钟 · 截止 {rules.retryUntil} · 超时 {rules.missedRunAlertDelayMinutes} 分钟告警
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions className="ml-auto shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 rounded-md border-border-strong bg-surface-control px-2.5 text-xs font-medium"
+                  onClick={openAdvancedDialog}
+                >
+                  配置
+                </Button>
+              </ItemActions>
             </Item>
           </ItemGroup>
         </CollapsibleContent>
       </Collapsible>
     </div>
+
+    <Dialog open={advancedOpen} onOpenChange={setAdvancedOpen}>
+      <DialogContent className="rounded-xl sm:max-w-[460px]">
+        <DialogHeader>
+          <DialogTitle>重试与超时告警</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4 py-1">
+          <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!retryMinutesError}>
+            <FieldLabel htmlFor="submission-retry-minutes" className="pa-settings-row-title text-foreground">重试间隔</FieldLabel>
+            <div className="relative ml-auto flex items-center">
+              <Input
+                id="submission-retry-minutes"
+                type="number"
+                min={1}
+                max={180}
+                inputMode="numeric"
+                value={advDraft.retryMinutes}
+                aria-invalid={!!retryMinutesError}
+                aria-describedby={retryMinutesError ? 'submission-retry-minutes-error' : undefined}
+                onChange={event => setAdvDraft(current => ({ ...current, retryMinutes: event.target.value }))}
+                className="pa-settings-control w-28 border-border-strong bg-white pr-10 text-right text-xs tabular-nums shadow-none dark:bg-neutral-900"
+              />
+              <span aria-hidden="true" className="pointer-events-none absolute right-2.5 text-xs text-muted-foreground">分钟</span>
+            </div>
+            <FieldError id="submission-retry-minutes-error" className="basis-full">{retryMinutesError}</FieldError>
+          </Field>
+
+          <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!retryUntilError}>
+            <FieldLabel htmlFor="submission-retry-until" className="pa-settings-row-title text-foreground">重试截止时间</FieldLabel>
+            <TimePicker
+              id="submission-retry-until"
+              ariaLabel="重试截止时间"
+              className="ml-auto"
+              value={advDraft.retryUntil}
+              ariaInvalid={!!retryUntilError}
+              ariaDescribedBy={retryUntilError ? 'submission-retry-until-error' : undefined}
+              onChange={retryUntil => setAdvDraft(current => ({ ...current, retryUntil }))}
+            />
+            <FieldError id="submission-retry-until-error" className="basis-full">{retryUntilError}</FieldError>
+          </Field>
+
+          <Field orientation="horizontal" className="flex-wrap gap-x-4 gap-y-2" data-invalid={!!missedDelayError}>
+            <FieldLabel htmlFor="submission-missed-delay" className="pa-settings-row-title text-foreground">未运行告警延迟</FieldLabel>
+            <div className="relative ml-auto flex items-center">
+              <Input
+                id="submission-missed-delay"
+                type="number"
+                min={0}
+                inputMode="numeric"
+                value={advDraft.missedRunAlertDelayMinutes}
+                aria-invalid={!!missedDelayError}
+                aria-describedby={missedDelayError ? 'submission-missed-delay-error' : undefined}
+                onChange={event => setAdvDraft(current => ({ ...current, missedRunAlertDelayMinutes: event.target.value }))}
+                className="pa-settings-control w-28 border-border-strong bg-white pr-10 text-right text-xs tabular-nums shadow-none dark:bg-neutral-900"
+              />
+              <span aria-hidden="true" className="pointer-events-none absolute right-2.5 text-xs text-muted-foreground">分钟</span>
+            </div>
+            <FieldError id="submission-missed-delay-error" className="basis-full">{missedDelayError}</FieldError>
+          </Field>
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" size="sm" onClick={() => setAdvancedOpen(false)}>取消</Button>
+          <Button type="button" size="sm" disabled={hasAdvErrors} onClick={saveAdvancedDialog}>保存</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>
 }

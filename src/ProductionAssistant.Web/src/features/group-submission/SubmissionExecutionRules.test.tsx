@@ -47,19 +47,18 @@ it('keeps the top row visible and uses one Collapsible for 7-row edits', async (
   expect(container.querySelectorAll('[data-slot=collapsible]')).toHaveLength(1)
   expect(container.querySelector('[data-slot=collapsible-trigger], button button')).toBeNull()
   expect(get('[data-slot=collapsible]').getAttribute('data-state')).toBe('closed')
-  expect(container.textContent).toContain('已关闭 · 上次：尚未执行')
+  expect(container.textContent).toContain('关闭后仅支持手动填报')
   expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: 'job', limit: 1 })
   expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.runs')).toBe(false)
   await click('#submission-auto')
   expect(get('[data-slot=collapsible]').getAttribute('data-state')).toBe('open')
   expect(get('#submission-date-yesterday').getAttribute('role')).toBe('tab')
   expect(get('#submission-date-yesterday').getAttribute('aria-selected')).toBe('true')
-  expect(get('#submission-time').className).toContain('bg-surface-control')
+  expect(get('#submission-time').className).toContain('bg-white')
   expect(get('[data-slot=toggle-group]').getAttribute('data-spacing')).toBe('1')
-  expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(7)
-  expect(get('#submission-retry-minutes').getAttribute('type')).toBe('number')
-  expect(get('#submission-retry-until')).not.toBeNull()
-  expect(get('#submission-missed-delay').getAttribute('type')).toBe('number')
+  expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(5)
+  expect(container.textContent).toContain('重试与超时告警')
+  expect(container.textContent).toContain('间隔 30 分钟 · 截止 14:00 · 超时 30 分钟告警')
   expect(container.textContent).not.toContain('昨日数据没录完时')
   expect(container.textContent).not.toContain('当日数据没录完时')
   expect(container.textContent).not.toContain('目标格已有不同内容时')
@@ -143,60 +142,65 @@ it('uses explicit login evidence and backend business eligibility', async () => 
 })
 
 it('shows only backend run facts and does not infer a future execution from the local clock', async () => {
+  initial.rules = { ...initial.rules, automatic: true }
   invoke.mockResolvedValue({ runs: [{ id: 'older', time: '2026-11-11 09:00:00', status: '成功' }, { id: 'latest', time: '2026-11-12 09:15:00', status: '跳过' }] })
   await mount()
-  expect(container.textContent).toContain('已关闭 · 上次：2026-11-12 09:15:00 跳过')
+  expect(container.textContent).toContain('下次执行：— · 上次 11/12 09:15 跳过')
   expect(invoke).toHaveBeenCalledWith('groupSubmission.getRuns', { documentId: 'job', limit: 1 })
   expect(invoke.mock.calls.some(([operation]) => operation === 'tencentSheet.runs')).toBe(false)
 })
 
-it('validates retryInterval, retryCutoffTime, and missedRunAlertDelayMinutes', async () => {
+it('validates retryInterval, retryCutoffTime, and missedRunAlertDelayMinutes in Dialog', async () => {
   initial.rules = { ...initial.rules, automatic: true, time: '09:00', retryUntil: '14:00' }
   await mount()
 
   await act(async () => {
-    const input = get<HTMLInputElement>('#submission-retry-minutes')
+    const configBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === '配置')!
+    configBtn.click()
+  })
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog()).not.toBeNull()
+
+  await act(async () => {
+    const input = dialog().querySelector<HTMLInputElement>('#submission-retry-minutes')!
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     setter.call(input, '0')
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await advance()
-  expect(container.textContent).toContain('重试间隔必须为正整数')
+  expect(dialog().textContent).toContain('重试间隔必须为正整数')
   expect(save).not.toHaveBeenCalled()
 
   await act(async () => {
-    const input = get<HTMLInputElement>('#submission-retry-minutes')
+    const input = dialog().querySelector<HTMLInputElement>('#submission-retry-minutes')!
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     setter.call(input, '30')
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await click('#submission-retry-until')
+  await act(async () => { dialog().querySelector<HTMLButtonElement>('#submission-retry-until')!.click() })
   await act(async () => {
     document.querySelector<HTMLButtonElement>('[data-hour="08"]')?.click()
   })
-  await advance()
-  expect(container.textContent).toContain('重试截止时间必须晚于执行时间')
+  expect(dialog().textContent).toContain('重试截止时间必须晚于执行时间')
   expect(save).not.toHaveBeenCalled()
 
-  await click('#submission-retry-until')
+  await act(async () => { dialog().querySelector<HTMLButtonElement>('#submission-retry-until')!.click() })
   await act(async () => {
     document.querySelector<HTMLButtonElement>('[data-hour="15"]')?.click()
   })
   await act(async () => {
-    const delayInput = get<HTMLInputElement>('#submission-missed-delay')
+    const delayInput = dialog().querySelector<HTMLInputElement>('#submission-missed-delay')!
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     setter.call(delayInput, '-5')
     delayInput.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await advance()
-  expect(container.textContent).toContain('未运行告警延迟不能为负数')
+  expect(dialog().textContent).toContain('未运行告警延迟不能为负数')
   expect(save).not.toHaveBeenCalled()
 })
 
 it('does not turn a failed history read or unknown login into a fabricated result', async () => {
   invoke.mockRejectedValue(new Error('网络不可用'))
   await mount(); await click('#submission-auto')
-  expect(container.textContent).toContain('上次：读取失败')
+  expect(container.textContent).toContain('下次执行：—')
   expect(container.textContent).not.toContain('尚未执行')
   expect(container.textContent).not.toContain('请先登录腾讯文档')
 })

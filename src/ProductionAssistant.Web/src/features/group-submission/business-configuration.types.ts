@@ -251,13 +251,17 @@ export function defaultBusinessName(option: { label: string; value?: string }) {
   return parts.length > 1 ? parts[parts.length - 1] : option.label.trim()
 }
 
+function cleanParenthesesSpacing(text: string): string {
+  return text.replace(/\s*（\s*/g, '（').replace(/\s*）\s*/g, '）').trim()
+}
+
 export function formatSourceBrief(source?: BusinessDataOption): string {
   if (!source) return ''
-  const tableName = source.tableName?.trim() ?? ''
-  const fieldName = source.fieldName?.trim() ?? ''
-  if (tableName && fieldName) return `${tableName} · ${fieldName}`
+  const tableName = cleanParenthesesSpacing(source.tableName ?? '')
+  const fieldName = cleanParenthesesSpacing(source.fieldName ?? '')
+  if (tableName && fieldName) return `${tableName} / ${fieldName}`
   if (fieldName) return fieldName
-  return source.label?.trim() ?? ''
+  return cleanParenthesesSpacing(source.label ?? '').replace(/\s*·\s*/g, ' / ')
 }
 
 function shortSheetName(raw?: string | null): string {

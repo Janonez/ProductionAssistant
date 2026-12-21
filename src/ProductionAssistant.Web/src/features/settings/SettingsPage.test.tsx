@@ -196,61 +196,60 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!
+
 describe('SettingsPage', () => {
-  it('enforces whole-page single-open accordion exclusivity and retains drafts across collapse', async () => {
+  it('opens centered connection Dialogs without accordions and retains drafts across close/reopen', async () => {
     await mount('?route=settings&open=teable')
-    const teableItem = container.querySelector<HTMLElement>('[data-settings-item="teable"]')!
-    const feishuItem = container.querySelector<HTMLElement>('[data-settings-item="feishu"]')!
-    expect(teableItem.getAttribute('data-state')).toBe('open')
-    expect(feishuItem.getAttribute('data-state')).toBe('closed')
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
-    expect(document.activeElement).toBe(teableItem.querySelector('[data-slot="accordion-trigger"]'))
+    expect(container.querySelector('[data-slot="accordion"]')).toBeNull()
+    expect(dialog()).not.toBeNull()
 
     // Edit Teable draft URL & check Primary button state
-    const urlInput = container.querySelector<HTMLInputElement>('input[aria-label="实例地址"]')!
-    const saveTeableBtn = button('保存并连接', container)
+    const urlInput = dialog().querySelector<HTMLInputElement>('input[aria-label="实例地址"]')!
+    const saveTeableBtn = button('保存并连接', dialog())
     expect(saveTeableBtn.disabled).toBe(true)
     await setInput(urlInput, 'https://draft.teable.cn///')
     await act(async () => { urlInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(urlInput.value).toBe('https://draft.teable.cn')
     expect(saveTeableBtn.disabled).toBe(false)
 
-    // Expanding Feishu automatically collapses Teable while preserving the Teable draft
-    await act(async () => { feishuItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
-    expect(feishuItem.getAttribute('data-state')).toBe('open')
-    expect(teableItem.getAttribute('data-state')).toBe('closed')
+    // Closing Teable Dialog and opening Feishu Dialog preserves the Teable draft
+    await act(async () => { button('关闭', dialog()).click() })
+    expect(dialog()).toBeNull()
+    await act(async () => { container.querySelector<HTMLElement>('[data-settings-item="feishu"]')!.click() })
+    expect(dialog().textContent).toContain('飞书机器人')
+    await act(async () => { button('关闭', dialog()).click() })
 
-    await act(async () => { teableItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
-    expect(teableItem.getAttribute('data-state')).toBe('open')
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="实例地址"]')!.value).toBe('https://draft.teable.cn')
+    await act(async () => { container.querySelector<HTMLElement>('[data-settings-item="teable"]')!.click() })
+    expect(dialog().querySelector<HTMLInputElement>('input[aria-label="实例地址"]')!.value).toBe('https://draft.teable.cn')
   })
 
   it('masks credentials without plaintext backfill, supports test-before-save, and clears credentials', async () => {
     await mount('?route=settings&open=teable')
-    const tokenInput = container.querySelector<HTMLInputElement>('input[aria-label="API 令牌"]')!
+    const tokenInput = dialog().querySelector<HTMLInputElement>('input[aria-label="API 令牌"]')!
     expect(tokenInput.value).toBe('••••••••••••')
     const selectSpy = vi.spyOn(tokenInput, 'select')
     await act(async () => { tokenInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
     expect(selectSpy).toHaveBeenCalled()
 
     // Test connection sends draft URL and empty token when mask is untouched
-    const urlInput = container.querySelector<HTMLInputElement>('input[aria-label="实例地址"]')!
+    const urlInput = dialog().querySelector<HTMLInputElement>('input[aria-label="实例地址"]')!
     await setInput(urlInput, 'https://next.teable.cn')
-    await act(async () => { button('测试连接', container).click() })
+    await act(async () => { button('测试连接', dialog()).click() })
     expect(invoke).toHaveBeenCalledWith('data.testConnection', { serverUrl: 'https://next.teable.cn', token: '', tokenChanged: false }, 60000)
-    expect(container.textContent).toContain('Teable 连接测试成功')
+    expect(dialog().textContent).toContain('Teable 连接测试成功')
 
     // Save connection sends draft URL and empty token
-    await act(async () => { button('保存并连接', container).click() })
+    await act(async () => { button('保存并连接', dialog()).click() })
     expect(invoke).toHaveBeenCalledWith('settings.saveConnection', { serverUrl: 'https://next.teable.cn', token: '', rootPageId: '' }, 60000)
 
     // Clear credentials calls clear: true
-    await act(async () => { button('清空凭据', container).click() })
+    await act(async () => { button('清空凭据', dialog()).click() })
     expect(invoke).toHaveBeenCalledWith('settings.saveConnection', { clear: true }, 60000)
     expect(urlInput.value).toBe('')
   })
 
-  it('auto-expands on connection failure with collapsed technical details', async () => {
+  it('auto-opens Dialog on connection failure with collapsed technical details', async () => {
     invoke.mockImplementation(async (operation: string) => {
       if (operation === 'settings.open') return structuredClone(currentSettings)
       if (operation === 'settings.tencentSessionStatus') {
@@ -262,11 +261,9 @@ describe('SettingsPage', () => {
     })
 
     await mount('?route=settings&open=teable')
-    await act(async () => { button('测试连接', container).click() })
+    await act(async () => { button('测试连接', dialog()).click() })
 
-    const teableItem = container.querySelector<HTMLElement>('[data-settings-item="teable"]')!
-    expect(teableItem.getAttribute('data-state')).toBe('open')
-    const alert = teableItem.querySelector('[role="alert"]')!
+    const alert = dialog().querySelector('[role="alert"]')!
     expect(alert.textContent).toContain('连接 Teable 失败')
     const details = alert.querySelector('details')!
     expect(details.open).toBe(false)
@@ -274,20 +271,21 @@ describe('SettingsPage', () => {
     expect(details.textContent).toContain('HTTP 401 Unauthorized')
   })
 
-  it('saves notification rules immediately on Switch toggle with no bottom save button', async () => {
+  it('renders notification rules subpage with back navigation and saves immediately on Switch toggle', async () => {
     await mount('?route=settings&open=rules')
-    const rulesItem = container.querySelector<HTMLElement>('[data-settings-item="rules"]')!
-    expect(rulesItem.textContent).toContain('已启用 6 / 7 条')
-    expect(rulesItem.textContent).toContain('集团填报未按时运行')
-    expect(rulesItem.textContent).toContain('集团填报取数失败')
-    expect(rulesItem.textContent).toContain('集团填报部分完成')
-    expect(rulesItem.textContent).toContain('集团填报结果不确定')
-    expect(rulesItem.textContent).toContain('需要重新登录')
-    expect(rulesItem.textContent).toContain('焊接数据未分解')
-    expect(rulesItem.textContent).not.toContain('钉钉')
-    expect([...rulesItem.querySelectorAll('button')].some(b => b.textContent?.includes('保存'))).toBe(false)
+    expect(container.querySelector('h1')?.textContent).toBe('通知规则')
+    expect(container.textContent).toContain('已启用 6 / 7 条')
+    expect(container.textContent).toContain('集团填报未按时运行')
+    expect(container.textContent).toContain('集团填报取数失败')
+    expect(container.textContent).toContain('集团填报部分完成')
+    expect(container.textContent).toContain('集团填报结果不确定')
+    expect(container.textContent).toContain('需要重新登录')
+    expect(container.textContent).toContain('焊接数据未分解')
+    expect(container.textContent).not.toContain('钉钉')
+    expect([...container.querySelectorAll('button')].some(b => b.textContent?.includes('保存'))).toBe(false)
+    expect(button('设置', container)).toBeDefined()
 
-    const targetSwitch = rulesItem.querySelector<HTMLButtonElement>('[role="switch"][aria-label="通知规则：任务执行成功"]')!
+    const targetSwitch = container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="通知规则：任务执行成功"]')!
     await act(async () => { targetSwitch.click() })
     expect(invoke).toHaveBeenCalledWith('settings.saveNotificationRules', {
       rules: expect.arrayContaining([
@@ -296,24 +294,23 @@ describe('SettingsPage', () => {
     })
   })
 
-  it('renders Feishu robot configuration, 4-state WS indicator, mask behavior, shutdown notice, and auto-expands on disconnect', async () => {
+  it('renders Feishu robot configuration in Dialog, 4-state WS indicator, mask behavior, and auto-opens on disconnect', async () => {
     await mount('?route=settings&open=feishu')
-    const feishuItem = container.querySelector<HTMLElement>('[data-settings-item="feishu"]')!
     expect(container.textContent).not.toContain('钉钉')
-    expect(feishuItem.textContent).toContain('飞书企业自建应用')
-    expect(feishuItem.textContent).toContain('长连接在线')
-    expect(feishuItem.textContent).toContain('电脑关机时发不出告警')
+    expect(dialog().textContent).toContain('飞书机器人')
+    expect(dialog().textContent).toContain('长连接在线')
+    expect(dialog().textContent).toContain('电脑关机时发不出告警')
 
-    const appSecretInput = feishuItem.querySelector<HTMLInputElement>('input[aria-label="App Secret"]')!
+    const appSecretInput = dialog().querySelector<HTMLInputElement>('input[aria-label="App Secret"]')!
     expect(appSecretInput.value).toBe('••••••••••••')
     const selectSpy = vi.spyOn(appSecretInput, 'select')
     await act(async () => { appSecretInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
     expect(selectSpy).toHaveBeenCalled()
 
     // Modify App ID without touching masked App Secret -> saves empty appSecret so backend keeps DPAPI secret
-    const appIdInput = feishuItem.querySelector<HTMLInputElement>('input[aria-label="App ID"]')!
+    const appIdInput = dialog().querySelector<HTMLInputElement>('input[aria-label="App ID"]')!
     await setInput(appIdInput, 'cli_updated')
-    await act(async () => { button('保存设置', feishuItem).click() })
+    await act(async () => { button('保存设置', dialog()).click() })
     expect(invoke).toHaveBeenCalledWith(
       'settings.saveNotification',
       expect.objectContaining({
@@ -325,87 +322,86 @@ describe('SettingsPage', () => {
 
     // Test connecting / unconfigured / disconnected transitions
     await act(async () => { setMockFeishuWsState({ status: 'connecting', message: '正在连接…' }) })
-    expect(feishuItem.textContent).toContain('正在连接…')
+    expect(dialog().textContent).toContain('正在连接…')
 
     await act(async () => { setMockFeishuWsState({ status: 'unconfigured', message: '未配置' }) })
-    expect(feishuItem.textContent).toContain('未配置')
+    expect(dialog().textContent).toContain('未配置')
 
-    // Collapse first, then transition to disconnected -> must auto-expand and show inline error
-    await act(async () => { feishuItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
-    expect(feishuItem.getAttribute('data-state')).toBe('closed')
+    // Close first, then transition to disconnected -> must auto-open Dialog and show inline error
+    await act(async () => { button('关闭', dialog()).click() })
+    expect(dialog()).toBeNull()
     await act(async () => {
       setMockFeishuWsState({ status: 'disconnected', message: '长连接已断开：鉴权失败', detail: 'code=99991663' })
     })
-    expect(feishuItem.getAttribute('data-state')).toBe('open')
-    expect(feishuItem.textContent).toContain('长连接已断开')
-    const alert = feishuItem.querySelector('[role="alert"]')!
+    expect(dialog()).not.toBeNull()
+    expect(dialog().textContent).toContain('长连接已断开')
+    const alert = dialog().querySelector('[role="alert"]')!
     expect(alert.textContent).toContain('长连接已断开：鉴权失败')
     expect(alert.querySelector('details')?.textContent).toContain('code=99991663')
   })
 
-  it('supports auto-capturing Feishu receiveId via incoming message with offline guard, cancel, timeout, and collapse reset', async () => {
+  it('supports auto-capturing Feishu receiveId via incoming message with offline guard, cancel, timeout, and close reset', async () => {
     setMockFeishuWsState({ status: 'unconfigured', message: '未配置' })
     await mount('?route=settings&open=feishu')
-    const feishuItem = container.querySelector<HTMLElement>('[data-settings-item="feishu"]')!
 
     // 1. Offline / unconfigured: button disabled with hint
-    const disabledBtn = button('发消息自动获取', feishuItem)
+    const disabledBtn = button('发消息自动获取', dialog())
     expect(disabledBtn.disabled).toBe(true)
-    expect(feishuItem.textContent).toContain('请先保存 App ID 和 App Secret 并等待长连接在线后再自动获取')
+    expect(dialog().textContent).toContain('请先保存 App ID 和 App Secret 并等待长连接在线后再自动获取')
 
     // 2. Online: click starts waiting state, capture fills receiveId & type and enables primary Save button
     await act(async () => { setMockFeishuWsState({ status: 'connected', message: '长连接在线' }) })
-    const captureBtn = button('发消息自动获取', feishuItem)
+    const captureBtn = button('发消息自动获取', dialog())
     expect(captureBtn.disabled).toBe(false)
     await act(async () => { captureBtn.click() })
     expect(startFeishuReceiveIdCapture).toHaveBeenCalledTimes(1)
-    expect(feishuItem.textContent).toContain('请在飞书给机器人发一条消息…')
-    expect(button('取消', feishuItem)).toBeDefined()
+    expect(dialog().textContent).toContain('请在飞书给机器人发一条消息…')
+    expect(button('取消', dialog())).toBeDefined()
 
     await act(async () => {
       emitMockFeishuCapture({ status: 'captured', receiveId: 'ou_captured_99', receiveIdType: 'open_id' })
     })
-    const receiveIdInput = feishuItem.querySelector<HTMLInputElement>('input[aria-label="接收目标 ID"]')!
+    const receiveIdInput = dialog().querySelector<HTMLInputElement>('input[aria-label="接收目标 ID"]')!
     expect(receiveIdInput.value).toBe('ou_captured_99')
-    const saveBtn = button('保存设置', feishuItem)
+    const saveBtn = button('保存设置', dialog())
     expect(saveBtn.disabled).toBe(false)
     expect(saveBtn.className).not.toContain('bg-surface-control')
 
     // 3. Cancel resets waiting state
-    await act(async () => { button('发消息自动获取', feishuItem).click() })
-    await act(async () => { button('取消', feishuItem).click() })
+    await act(async () => { button('发消息自动获取', dialog()).click() })
+    await act(async () => { button('取消', dialog()).click() })
     expect(cancelFeishuReceiveIdCapture).toHaveBeenCalled()
-    expect(feishuItem.textContent).not.toContain('请在飞书给机器人发一条消息…')
+    expect(dialog().textContent).not.toContain('请在飞书给机器人发一条消息…')
 
     // 4. Timeout resets waiting state
-    await act(async () => { button('发消息自动获取', feishuItem).click() })
+    await act(async () => { button('发消息自动获取', dialog()).click() })
     await act(async () => { emitMockFeishuCapture({ status: 'timeout', message: '等待消息超时，请重试。' }) })
-    expect(feishuItem.textContent).toContain('等待消息超时，请重试。')
-    expect(button('发消息自动获取', feishuItem)).toBeDefined()
+    expect(dialog().textContent).toContain('等待消息超时，请重试。')
+    expect(button('发消息自动获取', dialog())).toBeDefined()
 
-    // 5. Collapsing accordion while waiting cancels capture
-    await act(async () => { button('发消息自动获取', feishuItem).click() })
-    const cancelCountBeforeCollapse = cancelFeishuReceiveIdCapture.mock.calls.length
-    await act(async () => { feishuItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
-    expect(cancelFeishuReceiveIdCapture.mock.calls.length).toBeGreaterThan(cancelCountBeforeCollapse)
+    // 5. Closing Dialog while waiting cancels capture
+    await act(async () => { button('发消息自动获取', dialog()).click() })
+    const cancelCountBeforeClose = cancelFeishuReceiveIdCapture.mock.calls.length
+    await act(async () => { button('关闭', dialog()).click() })
+    expect(cancelFeishuReceiveIdCapture.mock.calls.length).toBeGreaterThan(cancelCountBeforeClose)
   })
 
-  it('handles Tencent QR login inline waiting and cancel rollback using settings.tencentSession* operations', async () => {
+  it('handles Tencent QR login inline waiting and cancel rollback inside Dialog', async () => {
     await mount('?route=settings&open=tencent')
     expect(invoke).toHaveBeenCalledWith('settings.tencentSessionStatus', {}, 15000)
 
-    await act(async () => { button('重新扫码登录', container).click() })
-    expect(container.textContent).toContain('等待扫码登录…')
+    await act(async () => { button('扫码登录', dialog()).click() })
+    expect(dialog().textContent).toContain('等待扫码登录…')
     expect(invoke).toHaveBeenCalledWith('settings.tencentSessionLoginBegin', expect.objectContaining({ documentUrl: 'https://docs.qq.com/' }), 35000)
     expect(invoke.mock.calls.some(([op]) => /^tencentSheet\.session(Status|Verify|Clear|LoginBegin|LoginStatus|LoginCancel)\b/.test(op))).toBe(false)
 
     // Cancel rolls back inline waiting state without leaving dialog stuck
-    await act(async () => { button('取消', container).click() })
+    await act(async () => { button('取消', dialog()).click() })
     expect(invoke).toHaveBeenCalledWith('settings.tencentSessionLoginCancel', { documentUrl: 'https://docs.qq.com/' }, 15000)
-    expect(container.textContent).not.toContain('等待扫码登录…')
+    expect(dialog().textContent).not.toContain('等待扫码登录…')
   })
 
-  it('syncs Appearance segmented Tabs bidirectionally with ThemeSwitch and renders About rows', async () => {
+  it('syncs Appearance segmented Tabs bidirectionally with ThemeSwitch and opens Diagnostics Dialog from About', async () => {
     await mount('?route=settings')
     const darkTab = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find(el => el.textContent === '深色')!
     await act(async () => {
@@ -416,45 +412,47 @@ describe('SettingsPage', () => {
 
     const aboutSection = container.querySelector('section[aria-label="关于"]')!
     expect(aboutSection.textContent).toContain('1.8.1')
-    expect(aboutSection.textContent).toContain('Electron + .NET Sidecar')
-    expect(aboutSection.textContent).toContain('React + TypeScript')
-    expect(aboutSection.textContent).toContain('Windows 当前用户加密')
+    expect(aboutSection.textContent).not.toContain('Electron + .NET Sidecar')
+    expect(aboutSection.textContent).not.toContain('查看…')
+    const diagBtn = container.querySelector<HTMLButtonElement>('[data-settings-item="diagnostics"]')!
+    expect(diagBtn.getAttribute('aria-label')).toBe('查看诊断信息')
+    expect(diagBtn.querySelector('svg')).not.toBeNull()
+    await act(async () => { diagBtn.click() })
+    expect(dialog().textContent).toContain('Electron + .NET Sidecar')
+    expect(dialog().textContent).toContain('React + TypeScript')
+    expect(dialog().textContent).toContain('Windows 当前用户加密')
   })
 
-  it('manages intranet credentials with masked password, focus-select, draft retention, and auth error details', async () => {
+  it('manages intranet credentials in Dialog with masked password, focus-select, draft retention, and auth error details', async () => {
     await mount('?route=settings&open=intranet')
-    const intranetItem = container.querySelector<HTMLElement>('[data-settings-item="intranet"]')!
-    const urlInput = intranetItem.querySelector<HTMLInputElement>('input[aria-label="内网基地址"]')!
-    const userInput = intranetItem.querySelector<HTMLInputElement>('input[aria-label="账号"]')!
-    const passInput = intranetItem.querySelector<HTMLInputElement>('input[aria-label="密码"]')!
-    const saveBtn = button('测试并保存', intranetItem)
+    const urlInput = dialog().querySelector<HTMLInputElement>('input[aria-label="内网基地址"]')!
+    const userInput = dialog().querySelector<HTMLInputElement>('input[aria-label="账号"]')!
+    const passInput = dialog().querySelector<HTMLInputElement>('input[aria-label="密码"]')!
+    const saveBtn = button('测试并保存', dialog())
 
     expect(urlInput.value).toBe('https://fr.internal.local')
     expect(userInput.value).toBe('alice')
     expect(passInput.value).toBe('••••••••••••')
-    expect(intranetItem.textContent).toContain('使用 Windows 当前用户加密保存')
-    expect(intranetItem.textContent).toContain('会话状态')
+    expect(dialog().textContent).toContain('使用 Windows 当前用户加密保存')
     expect(saveBtn.className).toContain('bg-surface-control')
 
     const selectSpy = vi.spyOn(passInput, 'select')
     await act(async () => { passInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
     expect(selectSpy).toHaveBeenCalled()
 
-    // Modify only URL and username (keep masked password untouched) -> dirty activates primary style, draft survives collapse
+    // Modify only URL and username (keep masked password untouched) -> dirty activates primary style, draft survives close/reopen
     await setInput(urlInput, 'https://fr.next.local///')
     await act(async () => { urlInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(urlInput.value).toBe('https://fr.next.local')
     await setInput(userInput, 'bob')
     expect(saveBtn.className).not.toContain('bg-surface-control')
 
-    const teableItem = container.querySelector<HTMLElement>('[data-settings-item="teable"]')!
-    await act(async () => { teableItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
-    expect(intranetItem.getAttribute('data-state')).toBe('closed')
-    await act(async () => { intranetItem.querySelector<HTMLButtonElement>('[data-slot="accordion-trigger"]')!.click() })
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="内网基地址"]')!.value).toBe('https://fr.next.local')
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="账号"]')!.value).toBe('bob')
+    await act(async () => { button('关闭', dialog()).click() })
+    await act(async () => { container.querySelector<HTMLElement>('[data-settings-item="intranet"]')!.click() })
+    expect(dialog().querySelector<HTMLInputElement>('input[aria-label="内网基地址"]')!.value).toBe('https://fr.next.local')
+    expect(dialog().querySelector<HTMLInputElement>('input[aria-label="账号"]')!.value).toBe('bob')
 
-    await act(async () => { saveBtn.click() })
+    await act(async () => { button('测试并保存', dialog()).click() })
     expect(invoke).toHaveBeenCalledWith('report.saveConfig', {
       connectionOnly: true,
       reportUrl: 'https://fr.next.local',
@@ -483,11 +481,11 @@ describe('SettingsPage', () => {
     })
 
     await setInput(
-      container.querySelector<HTMLInputElement>('[data-settings-item="intranet"] input[aria-label="密码"]')!,
+      dialog().querySelector<HTMLInputElement>('input[aria-label="密码"]')!,
       'NewSecret!2026',
     )
     await act(async () => {
-      button('测试并保存', container.querySelector<HTMLElement>('[data-settings-item="intranet"]')!).click()
+      button('测试并保存', dialog()).click()
     })
     expect(invoke).toHaveBeenCalledWith('report.saveConfig', {
       connectionOnly: true,
@@ -495,7 +493,7 @@ describe('SettingsPage', () => {
       username: 'alice',
       password: 'NewSecret!2026',
     })
-    const alert = intranetItem.querySelector('[role="alert"]')!
+    const alert = dialog().querySelector('[role="alert"]')!
     expect(alert.textContent).toContain('无法连接或验证内网系统')
     const details = alert.querySelector('details')!
     expect(details.open).toBe(false)
@@ -540,8 +538,10 @@ describe('SettingsPage', () => {
     expect(teableRow.textContent).toContain('正在读取配置…')
     expect(intranetRow.textContent).not.toContain('未配置')
     expect(teableRow.textContent).not.toContain('未配置')
-    expect(button('去配置', intranetRow)).toBeUndefined()
-    expect(button('去配置', teableRow)).toBeUndefined()
+    expect(intranetRow.textContent).not.toContain('去配置')
+    expect(teableRow.textContent).not.toContain('去配置')
+    expect(intranetRow.getAttribute('aria-label')).toBe('查看内网系统与帆软详情')
+    expect(teableRow.getAttribute('aria-label')).toBe('查看 Teable 数据库详情')
 
     await act(async () => {
       resolveSettings(structuredClone(currentSettings))

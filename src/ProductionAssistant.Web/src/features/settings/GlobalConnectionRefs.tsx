@@ -1,5 +1,6 @@
 import { ArrowUpRight, LoaderCircle } from 'lucide-react'
 import { Button } from '../../components/ui/button'
+import { SectionHeader } from '../../components/layout/SectionHeader'
 import { cn } from '../../components/layout/utils'
 import { openSettingsRoute } from '../../routes/navigation'
 import {
@@ -62,9 +63,9 @@ export function GlobalConnectionRefs({
   }
 
   return (
-    <section aria-label="引用的全局连接" className="mt-5">
-      <h3 className="pa-settings-group-title text-foreground">引用的全局连接</h3>
-      <div className="overflow-hidden rounded-lg border border-border bg-surface-group">
+    <section aria-label="引用的全局连接">
+      <SectionHeader as="h3" title="引用的全局连接" />
+      <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
         {items.map((item, index) => (
           <div key={item.id} className="relative">
             {index > 0 && (

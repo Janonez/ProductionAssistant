@@ -68,13 +68,14 @@ module.exports = async function checkBusinessConfiguration(page) {
   await previewConfirmDialog.waitFor({ state: 'hidden' });
 
   assert.equal(await rows.count(), 2);
-  await business.getByText('· 2 / 2 已定位', { exact: true }).waitFor();
-  // Confirm save writes position.verification directly and renders the unified 2-line row with no second shell
+  await business.getByText('2 / 2 已定位', { exact: true }).waitFor();
+  // Confirm save writes position.verification directly and renders the unified 2-column row with no second shell
   assert.equal(await business.getByRole('button', { name: '收起核对', exact: true }).count(), 0);
   assert.equal(await business.locator('[data-slot=preview-permission-summary]').count(), 0);
   assert.equal(await business.locator('[aria-label="业务列表"] [data-slot=item-description]').count(), 0);
   assert.deepEqual(await rows.first().locator('[data-slot=badge]').allTextContents(), ['已核对']);
-  await rows.first().locator('[data-slot=position-line]').getByText('设备 · 运行时长 · F9 → AJ9 · 逐列相邻', { exact: true }).waitFor();
+  await rows.first().locator('[data-slot=position-line]').getByText('设备 / 运行时长', { exact: true }).waitFor();
+  await rows.first().locator('[data-slot=position-meta]').getByText('F9 → AJ9 · 逐列相邻', { exact: true }).waitFor();
   assert.equal(await rows.first().getByRole('switch').count(), 0);
   assert.ok(!(await rows.first().textContent()).match(/起|每天|步长|日期轴|按日期找列/));
 
@@ -94,19 +95,21 @@ module.exports = async function checkBusinessConfiguration(page) {
 
   // Verify 核对位置 updates persisted position.verification in place without dialogs or 收起核对 button
   await business.getByRole('button', { name: '核对位置', exact: true }).click();
-  await rows.nth(0).locator('[data-slot=position-line]').getByText('设备 · 运行时长 · F9 → AJ9 · 逐列相邻', { exact: true }).waitFor();
-  await rows.nth(1).locator('[data-slot=position-line]').getByText('设备 · 入库量 · F10 → AJ10 · 每隔 1 列', { exact: true }).waitFor();
+  await rows.nth(0).locator('[data-slot=position-line]').getByText('设备 / 运行时长', { exact: true }).waitFor();
+  await rows.nth(0).locator('[data-slot=position-meta]').getByText('F9 → AJ9 · 逐列相邻', { exact: true }).waitFor();
+  await rows.nth(1).locator('[data-slot=position-line]').getByText('设备 / 入库量', { exact: true }).waitFor();
+  await rows.nth(1).locator('[data-slot=position-meta]').getByText('F10 → AJ10 · 每隔 1 列', { exact: true }).waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
   assert.equal(await business.getByRole('button', { name: '收起核对', exact: true }).count(), 0);
 
   const connectionItem = settings.locator('#submission-settings-web [data-slot=item][data-variant=outline]');
   assert.equal(await connectionItem.locator('[data-slot=item-media]').count(), 1);
   assert.equal(await connectionItem.locator('[data-slot=item-actions]').count(), 1);
-  assert.equal((await connectionItem.boundingBox()).height, 56);
+  assert.ok((await connectionItem.boundingBox()).height >= 56);
   assert.equal(await settings.locator('[aria-label="文档名称"]').textContent(), '腾讯文档');
 
   // Edit via row menu (single-step dialog)
-  const firstActions = () => rows.first().getByRole('button', { name: '更多操作：运行时长', exact: true });
+  const firstActions = () => rows.first().getByRole('button', { name: '运行时长更多操作', exact: true });
   await firstActions().click();
   assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['重新录制位置', '编辑', '删除']);
   await page.getByRole('menuitem', { name: '编辑', exact: true }).click();
@@ -137,7 +140,7 @@ module.exports = async function checkBusinessConfiguration(page) {
 
   // Delete both businesses and verify empty-business guard
   for (const name of ['修改后业务', '自定义入库']) {
-    const rowMenu = business.getByRole('button', { name: `更多操作：${name}`, exact: true });
+    const rowMenu = business.getByRole('button', { name: `${name}更多操作`, exact: true });
     await rowMenu.click();
     await page.getByRole('menuitem', { name: '删除', exact: true }).click();
     const confirmation = page.getByRole('alertdialog', { name: '删除业务', exact: true });

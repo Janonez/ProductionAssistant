@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useLocalData } from '../../app/LocalData'
 import { invoke } from '../../bridge/index'
 import { PageShell } from '../../components/layout/PageShell'
 import { usePageActive } from '../../components/layout/HeaderActionsContext'
-import { cn } from '../../components/layout/utils'
 import { Button } from '../../components/ui/button'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs'
@@ -78,6 +76,9 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
       ? local.peek<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: selectedId })?.runs ?? []
       : [],
   )
+  const [runsLoaded, setRunsLoaded] = useState(
+    () => !selectedId || !!local.peek<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: selectedId }),
+  )
   const prepareInFlight = useRef(false)
   const executeInFlight = useRef(false)
   const openInFlight = useRef(false)
@@ -148,16 +149,24 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
     let active = true
     if (!selectedId) {
       setRecentRuns([])
+      setRunsLoaded(true)
       return
     }
     const cached = local.peek<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: selectedId })
-    if (cached?.runs) setRecentRuns(cached.runs)
+    if (cached?.runs) {
+      setRecentRuns(cached.runs)
+      setRunsLoaded(true)
+    } else {
+      setRunsLoaded(false)
+    }
     local.read<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: selectedId }).then(result => {
       if (active && Array.isArray(result.runs)) {
         setRecentRuns(result.runs)
       }
     }).catch(() => {
       // Overview treats history fetch failure non-destructively; dedicated History tab surfaces errors.
+    }).finally(() => {
+      if (active) setRunsLoaded(true)
     })
     return () => { active = false }
   }, [selectedId, local, historyRefreshNonce])
@@ -493,24 +502,8 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
 
   return (
     <PageShell data-shadcn-surface="" containerClassName="pa-settings-container space-y-0">
-      <section aria-label="集团填报工作台" className="min-w-0 space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="pa-settings-page-title mb-0 text-foreground">集团填报</h1>
-          {tab === 'history' && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-8"
-              aria-label="刷新记录"
-              title="刷新记录"
-              disabled={!selectedId || historyLoading}
-              onClick={() => setHistoryRefreshNonce(n => n + 1)}
-            >
-              <RefreshCw className={cn('size-4', historyLoading && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
-            </Button>
-          )}
-        </div>
+      <section aria-label="集团填报工作台" className="min-w-0">
+        <h1 className="pa-settings-page-title mb-3 text-foreground">集团填报</h1>
         <Tabs
           value={tab}
           onValueChange={value => {
@@ -543,7 +536,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
               preparing={preparing}
               writing={writing}
               openingDocument={openingDocument}
-              loading={!ready && !configurationError}
+              loading={(!ready || !runsLoaded) && !configurationError}
               busyError={busyError}
               writeFailureMessage={writeFailureMessage}
               conflictDecisions={conflictDecisions}

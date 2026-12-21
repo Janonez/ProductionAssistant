@@ -5,6 +5,7 @@ import * as React from 'react'
 import * as SheetPrimitive from '@radix-ui/react-dialog'
 import { XIcon } from 'lucide-react'
 import { cn } from '../layout/utils'
+import { handleFloatingOpenAutoFocus } from './focus'
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot='sheet' {...props} />
@@ -40,7 +41,7 @@ function SheetOverlay({
       data-slot='sheet-overlay'
       data-below-titlebar={belowTitleBar ? 'true' : undefined}
       className={cn(
-        'fixed z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0',
+        'fixed z-50 bg-black/15 dark:bg-black/30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0',
         belowTitleBar ? 'top-11 right-0 bottom-0 left-0' : 'inset-0',
         className
       )}
@@ -54,6 +55,7 @@ function SheetContent({
   children,
   side = 'right',
   belowTitleBar = false,
+  onOpenAutoFocus,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: 'top' | 'right' | 'bottom' | 'left'
@@ -66,8 +68,10 @@ function SheetContent({
       <SheetPrimitive.Content
         data-slot='sheet-content'
         data-below-titlebar={belowTitleBar ? 'true' : undefined}
+        tabIndex={-1}
+        onOpenAutoFocus={event => handleFloatingOpenAutoFocus(event, onOpenAutoFocus)}
         className={cn(
-          'fixed z-50 flex flex-col gap-4 bg-background shadow-lg transition ease-in-out data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:animate-in data-[state=open]:duration-500',
+          'fixed z-50 flex flex-col gap-4 bg-background shadow-[-8px_0_24px_rgba(0,0,0,0.08)] dark:shadow-[-8px_0_28px_rgba(0,0,0,0.35)] outline-none transition ease-in-out data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:animate-in data-[state=open]:duration-500',
           side === 'right' &&
             (belowTitleBar
               ? 'top-11 bottom-0 inset-e-0 w-3/4 border-s data-[state=closed]:slide-out-to-end data-[state=open]:slide-in-from-end sm:max-w-md'
@@ -87,7 +91,7 @@ function SheetContent({
         {...props}
       >
         {children}
-        <SheetPrimitive.Close className='absolute inset-e-4 top-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary'>
+        <SheetPrimitive.Close className='absolute inset-e-4 top-4 rounded-xs opacity-70 transition-opacity outline-none hover:opacity-100 focus-visible:shadow-[var(--hig-focus-ring)] disabled:pointer-events-none data-[state=open]:bg-secondary'>
           <XIcon className='size-4' />
           <span className='sr-only'>关闭</span>
         </SheetPrimitive.Close>

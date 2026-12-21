@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128），以及无前台托盘后台常驻、无头通知排空、防双跑撞锁与计划任务系统接口解耦。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空，以及集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138）。
 - **数据层重构**：切片 1–5 已完成并验收（详见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **按新需求推进与运行期跟进**：集团填报（含飞书长连接与定时调度）与 Apple HIG 架构重构均已合入 `main`，后续按用户提出的新需求或真机运行反馈定向迭代。
+1. **按新需求推进与运行期跟进**：集团填报（含飞书长连接与定时调度）与 Apple HIG 架构重构（含 PR #138 收口与规范沉淀）均已合入 `main`，后续按用户提出的新需求或真机运行反馈定向迭代。
 2. **老业务模块数据层迁移与生产消息方案调整（按需）**：按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、生产消息、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
@@ -21,6 +21,16 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-21` PR #138：完成视觉验收并将「视觉工艺、状态分级与交互规范（验收沉淀版）」合并沉淀至 `docs/frontend-ui-standards.md`（去重并更新手风琴、字重、焦点体系、间距标尺、Apple 原生导航与 `Sonner`/`Skeleton` 规则）。
+
+- `2026-12-21`：收口区块标题统一组件 `SectionHeader`（`min-h-7 mb-2`）、设置页纯 `ⓘ` 弹窗入口、全仓右下角 `Sonner` Toast、`<Skeleton />` 占位组件，以及腾讯文档副标题时间戳去重与时间输入框白底。
+
+- `2026-12-21`：完成集团填报（概览防闪烁骨架与底栏拆分、记录页执行记录头与详情抽屉降噪去重、配置页执行规则高级参数弹窗与星期降噪）与设置页 Apple 原生「居中 Dialog + 通知规则二级子页」架构重构，并统一全应用间距标尺与轻量浮层遮罩。
+
+- `2026-12-21`：全仓收敛焦点样式，在 `hig-tokens.css` 与 `shadcn-theme.css` 定义柔和 `:focus-visible` 微光晕 Token，统一 `components/ui/` 与业务组件收口为 `:focus-visible`，新增 `handleFloatingOpenAutoFocus` 避免 `Sheet`/`Dialog`/`Popover` 打开自动高亮关闭按钮，并修复 `Calendar` 选中日期双层蓝环。
+
+- `2026-12-21`：完成集团填报「目标文档卡片 + 业务列表区块」界面降噪与排版优化（中性深色 Tooltip、正常态绿点降噪与异常态图标胶囊分级、头部操作主次重构、左标识右规则双列对齐与窄窗口适配）。
 
 - `2026-12-21`：将 `shadcn-shell.css` 中的 `.pa-settings-*` 迁入 `@layer components` 修复 Tailwind v4 工具类 `mb-0` 失效问题，将集团填报标题与 Tab 栏间距收紧为 16px（`space-y-4`），并将全站 `PageShell` 页面容器统一收口为 `800px` 最大宽度。
 
