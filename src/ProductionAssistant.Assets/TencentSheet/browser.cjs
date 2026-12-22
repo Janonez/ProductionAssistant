@@ -9,7 +9,7 @@ const parseSheetChunkMeta=request=>{try{const u=new URL(request.url());if(u.host
 
 // One owner for the dedicated profile; clients borrow its page and never reopen it on errors.
 class TencentDocsBrowser {
-  constructor(profile,{headless=false,viewport,args=[]}={}) {this.profile=profile;this.options={headless,viewport,args};this.context=null;this.page=null;this.documentUrl=null;this.generation=0;this.pageGeneration=0;this.authentication=null;this.permissions=null;this.sheetChunks=null;this.cloudSaves=null;}
+  constructor(profile,{headless=false,viewport,args=[]}={}) {this.profile=profile;this.options={headless,viewport,args};this.context=null;this.page=null;this.documentUrl=null;this.generation=0;this.pageGeneration=0;this.authentication=null;this.permissions=null;this.sheetChunks=null;this.cloudSaves=null;this.onContextClosed=null;}
   adoptPage(page) {
     if(this.page===page)return;
     this.unwatchPage?.();this.page=page;++this.pageGeneration;this.permissions?.reset();
@@ -99,7 +99,7 @@ class TencentDocsBrowser {
       this.context=context;
       this.authentication=new TencentAuthentication(context);
       this.permissions=new TencentPermissions(this);
-      context.on('close',()=>{if(this.context===context){this.unwatchPage?.();this.sheetChunks=null;this.cloudSaves=null;this.permissions?.dispose();this.permissions=null;this.authentication?.dispose();this.authentication=null;this.context=null;this.page=null;this.documentUrl=null;++this.generation;++this.pageGeneration;}});
+      context.on('close',()=>{if(this.context===context){this.unwatchPage?.();this.sheetChunks=null;this.cloudSaves=null;this.permissions?.dispose();this.permissions=null;this.authentication?.dispose();this.authentication=null;this.context=null;this.page=null;this.documentUrl=null;++this.generation;++this.pageGeneration;this.onContextClosed?.();}});
     }
     return this.context;
   }

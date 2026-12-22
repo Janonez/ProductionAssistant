@@ -148,6 +148,69 @@ public sealed class GroupSubmissionRetryEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Retry_cutoff_includes_entire_cutoff_minute_for_profile_busy()
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 22, 8, 20, 2, TimeSpan.FromHours(8)).ToUniversalTime());
+        var runsStore = new GroupSubmissionRunsStore(RunsPath);
+        var rules = new GroupSubmissionRules(true, "08:20", [0, 1, 2, 3, 4, 5, 6], "wait", 10, "08:30", "yesterday", "ask", 30);
+        var configView = CreateConfigView(rules);
+
+        var executeCount = 0;
+        var engine = new GroupSubmissionRetryEngine(
+            contextLoader: _ => Task.FromResult((configView, (GroupSubmissionDocument?)Document, (string?)DocumentUrl, (string?)"集团月报")),
+            prepareRunAsync: (req, cfg, doc, url, ct) => Task.FromResult(MakePlan("plan-1", "2026-12-21", [ReadyItem("b1", "下料")])),
+            executeRunAsync: (req, ct) =>
+            {
+                executeCount++;
+                var iso = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+                if (executeCount == 1)
+                {
+                    return Task.FromResult(new GroupSubmissionRunRecord(
+                        RunId: "run-busy-1",
+                        PlanToken: "plan-1",
+                        ConfigurationRevision: 1,
+                        DocumentId: "doc-1",
+                        DocumentRevision: 1,
+                        DocumentUrl: DocumentUrl,
+                        DocumentName: "集团月报",
+                        TargetDate: "2026-12-21",
+                        BusinessDateMode: "yesterday",
+                        ConflictPolicy: "ask",
+                        Trigger: "scheduled",
+                        Status: "blocked",
+                        StartedAt: iso,
+                        FinishedAt: iso,
+                        BlockingError: new GroupSubmissionBlockingError("ProfileBusy", "专用浏览器配置正被其他进程使用，请先结束该会话。"),
+                        Summary: new GroupSubmissionRunSummary(1, 0, 0, 0, 0, 0, 0, 1, 0, 0),
+                        Diagnostics: new GroupSubmissionRunDiagnostics(false),
+                        Items: [],
+                        UpdatedAt: iso));
+                }
+
+                return Task.FromResult(MakeRunRecord("run-ok-2", "2026-12-21", "completed", iso, [RunItem("b1", "下料", "completed")]));
+            },
+            runsStore: runsStore,
+            timeProvider: clock,
+            timeZone: tz,
+            isWindowsTaskSchedulerAvailable: () => false);
+
+        await engine.TickAsync();
+        var afterFirst = runsStore.List("doc-1", 10);
+        Assert.Single(afterFirst);
+        Assert.Equal("blocked", afterFirst[0].Status);
+        Assert.NotNull(afterFirst[0].NextRetryAt);
+
+        clock.SetUtcNow(new DateTimeOffset(2026, 12, 22, 8, 30, 15, TimeSpan.FromHours(8)).ToUniversalTime());
+        await engine.TickAsync();
+        var afterSecond = runsStore.List("doc-1", 10);
+        Assert.Single(afterSecond);
+        Assert.Equal(2, executeCount);
+        Assert.Equal("completed", afterSecond[0].Status);
+        Assert.Null(afterSecond[0].NextRetryAt);
+    }
+
+    [Fact]
     public async Task Merges_same_day_scheduled_runs_and_sorts_by_updated_at_above_newer_manual_run()
     {
         var tz = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");

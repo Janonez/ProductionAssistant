@@ -185,4 +185,51 @@ public sealed class TencentSessionTests : IDisposable
         Assert.Equal("", uri.Query);
         Assert.Throws<InvalidOperationException>(() => TencentSessionService.ResolveLoginAgreementUri("https://example.invalid"));
     }
+
+    [Fact]
+    public async Task Headless_worker_auto_releases_profile_lease_after_idle_timeout_while_headed_does_not()
+    {
+        await using var worker = new TencentSheetService(_folder, Fixture, "", headlessIdleTimeout: TimeSpan.FromMilliseconds(200));
+        await worker.CallAsync(new() { ["operation"] = "holdHeadless" });
+        Assert.Equal("blocked", await ProbeLeaseAsync());
+
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTimeOffset.UtcNow < deadline && await ProbeLeaseAsync() != "available")
+            await Task.Delay(50);
+
+        Assert.Equal("available", await ProbeLeaseAsync());
+        Assert.Equal("flushed on EOF", await File.ReadAllTextAsync(Path.Combine(_folder, "tencent-sheet-profile.closed")));
+
+        await worker.CallAsync(new() { ["operation"] = "holdHeaded" });
+        Assert.Equal("blocked", await ProbeLeaseAsync());
+        await Task.Delay(450);
+        Assert.Equal("blocked", await ProbeLeaseAsync());
+        await worker.CloseSessionAsync();
+        Assert.Equal("available", await ProbeLeaseAsync());
+    }
+
+    [Fact]
+    public async Task Profile_lease_wait_timeout_waits_for_holder_to_release_and_times_out_when_still_busy()
+    {
+        await using var first = Worker();
+        await using var second = new TencentSheetService(_folder, Fixture, "", profileLeaseWaitTimeout: TimeSpan.FromSeconds(5));
+        await using var third = new TencentSheetService(_folder, Fixture, "", profileLeaseWaitTimeout: TimeSpan.FromMilliseconds(250));
+
+        await first.CallAsync(new() { ["operation"] = "hold" });
+        Assert.Equal("blocked", await ProbeLeaseAsync());
+
+        var releaseTask = Task.Run(async () =>
+        {
+            await Task.Delay(300);
+            await first.CloseSessionAsync();
+        });
+
+        await second.CallAsync(new() { ["operation"] = "holdHeaded" });
+        await releaseTask;
+        Assert.Equal("blocked", await ProbeLeaseAsync());
+
+        await Assert.ThrowsAsync<TencentProfileBusyException>(() => third.CallAsync(new() { ["operation"] = "hold" }));
+        await second.CloseSessionAsync();
+        Assert.Equal("available", await ProbeLeaseAsync());
+    }
 }

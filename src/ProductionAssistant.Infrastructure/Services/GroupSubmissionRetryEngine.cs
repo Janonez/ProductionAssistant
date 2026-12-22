@@ -183,7 +183,7 @@ public sealed class GroupSubmissionRetryEngine
                 }
 
                 var runScheduledDate = ResolveRunScheduledDate(run, todayLocal);
-                var cutoff = ResolveLocalTimeOnDate(runScheduledDate, rules.RetryUntil);
+                var cutoff = ResolveInclusiveCutoffUtc(runScheduledDate, rules.RetryUntil);
                 if (cutoff is null || nowUtc > cutoff.Value)
                 {
                     _runsStore.ClearNextRetryAt(run.RunId);
@@ -217,7 +217,7 @@ public sealed class GroupSubmissionRetryEngine
             if (rules.Weekdays.Contains((int)todayLocal.DayOfWeek))
             {
                 var scheduledAt = ResolveLocalTimeOnDate(todayLocal, rules.Time);
-                var cutoffAt = ResolveLocalTimeOnDate(todayLocal, rules.RetryUntil);
+                var cutoffAt = ResolveInclusiveCutoffUtc(todayLocal, rules.RetryUntil);
                 var targetDateText = ResolveTargetDate(todayLocal, rules.BusinessDateMode)
                     .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -645,7 +645,7 @@ public sealed class GroupSubmissionRetryEngine
         if (!hasRetryable)
             return null;
 
-        var cutoffUtc = ResolveLocalTimeOnDate(scheduledDate, rules.RetryUntil);
+        var cutoffUtc = ResolveInclusiveCutoffUtc(scheduledDate, rules.RetryUntil);
         if (cutoffUtc is null)
             return null;
 
@@ -758,6 +758,9 @@ public sealed class GroupSubmissionRetryEngine
             return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(started, _timeZone).DateTime);
         return fallback;
     }
+
+    private DateTimeOffset? ResolveInclusiveCutoffUtc(DateOnly date, string timeText) =>
+        ResolveLocalTimeOnDate(date, timeText)?.AddSeconds(59).AddMilliseconds(999);
 
     private DateTimeOffset? ResolveLocalTimeOnDate(DateOnly date, string timeText)
     {
