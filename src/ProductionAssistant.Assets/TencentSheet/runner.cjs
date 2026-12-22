@@ -341,9 +341,16 @@ async function dispatch(request,observe=()=>{}) {
 }
 async function main() {
   const input=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
-  let closing,ended=false;
+  let closing,ended=false,inFlight=0;
+  browser.onContextClosed=()=>{if(!ended&&inFlight===0&&!browser.context&&!browser.launching)input.close();};
   // EOF must also interrupt an in-flight navigation, not wait for its timeout first.
-  input.once('close',()=>{ended=true;closing=positionRecorder.cancel('shutdown').catch(()=>{}).then(()=>browser.close());closing.catch(()=>{});});
+  input.once('close',()=>{
+    ended=true;
+    const exitGuard=setTimeout(()=>process.exit(0),5000);
+    exitGuard.unref?.();
+    closing=positionRecorder.cancel('shutdown').catch(()=>{}).then(()=>browser.close()).finally(()=>clearTimeout(exitGuard));
+    closing.catch(()=>{});
+  });
   process.stdout.once('error',()=>input.close());
   const respond=value=>{if(!ended&&!process.stdout.destroyed)process.stdout.write(JSON.stringify(value)+'\n');};
   try {
@@ -351,8 +358,10 @@ async function main() {
       if(ended)break;
       let connection;
       const observe=value=>{if(value)connection={...connection,...value};};
-      try {respond({ok:true,data:await dispatch(JSON.parse(line),observe),connection,browserOpen:!!browser.context});}
-      catch(error){respond({ok:false,...explainError(error),connection,phase:error.phase||null,completed:error.completed||[],uncertainAddress:error.uncertainAddress||null,browserOpen:!!browser.context});}
+      inFlight++;
+      try {respond({ok:true,data:await dispatch(JSON.parse(line),observe),connection,browserOpen:!!browser.context,browserHeadless:browser.context?!!browser.headless:null});}
+      catch(error){respond({ok:false,...explainError(error),connection,phase:error.phase||null,completed:error.completed||[],uncertainAddress:error.uncertainAddress||null,browserOpen:!!browser.context,browserHeadless:browser.context?!!browser.headless:null});}
+      finally {inFlight--;}
     }
   } finally {if(closing)await closing;else {await positionRecorder.cancel('shutdown').catch(()=>{});await browser.close();}}
 }

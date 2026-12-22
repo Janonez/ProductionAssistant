@@ -23,6 +23,14 @@ input.on('line',line=>{
         requests:[{origin:'https://docs.qq.com',path:'/cgi-bin/online_docs/user_info',method:'POST',httpStatus:200}],cookieValue:'synthetic-not-for-bridge'}}})+'\n'),50);
     return;
   }
+  if(request.operation==='holdHeadless') {
+    process.stdout.write(JSON.stringify({ok:true,browserOpen:true,browserHeadless:true,data:{message:'fixture held headless'}})+'\n');
+    return;
+  }
+  if(request.operation==='holdHeaded') {
+    process.stdout.write(JSON.stringify({ok:true,browserOpen:true,browserHeadless:false,data:{message:'fixture held headed'}})+'\n');
+    return;
+  }
   process.stdout.write(JSON.stringify({ok:true,browserOpen:true,data:{message:'fixture opened'}})+'\n');
 });
 input.on('close',()=>fs.writeFileSync(marker,'flushed on EOF'));

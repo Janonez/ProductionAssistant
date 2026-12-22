@@ -40,6 +40,7 @@ public static class AutomationLauncher
     {
         try
         {
+            AppServices.TencentSheetTasks.Service.ProfileLeaseWaitTimeout = TimeSpan.FromSeconds(25);
             var normalizedTargetDate = ParseTargetDateOverride(targetDate);
             if (string.IsNullOrWhiteSpace(taskType) || string.IsNullOrWhiteSpace(taskId))
                 Environment.ExitCode = (int)Models.DailyReportExitCode.JobNotFound;

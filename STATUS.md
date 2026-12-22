@@ -22,6 +22,8 @@
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
 
+- `2026-12-22`：修复腾讯文档专用浏览器配置跨进程撞锁与重试截止边界问题：关闭浏览器窗口后 worker 主动退出释放文件锁并增加 5 秒关闭兜底；无头后台会话空闲 60 秒自动释放；计划任务命令行入口抢锁增加 25 秒轮询等待；`GroupSubmissionRetryEngine` 重试截止时间按整分钟包含到 `:59.999` 秒。
+
 - `2026-12-21` PR #138：完成视觉验收并将「视觉工艺、状态分级与交互规范（验收沉淀版）」合并沉淀至 `docs/frontend-ui-standards.md`（去重并更新手风琴、字重、焦点体系、间距标尺、Apple 原生导航与 `Sonner`/`Skeleton` 规则）。
 
 - `2026-12-21`：收口区块标题统一组件 `SectionHeader`（`min-h-7 mb-2`）、设置页纯 `ⓘ` 弹窗入口、全仓右下角 `Sonner` Toast、`<Skeleton />` 占位组件，以及腾讯文档副标题时间戳去重与时间输入框白底。

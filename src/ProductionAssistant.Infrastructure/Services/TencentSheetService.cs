@@ -17,25 +17,33 @@ public sealed class TencentSheetService : IAsyncDisposable
     private readonly CancellationTokenSource _shutdown = new();
     private readonly object _cancellationGate = new();
     private CancellationTokenSource? _activeOperation;
+    private CancellationTokenSource? _idleCts;
+    private bool _browserIsHeadless;
     private Process? _worker;
     private FileStream? _profileLease;
     private readonly string _profile;
     private readonly string _dataDirectory;
     private readonly string _runnerPath;
     private readonly string? _nodeModules;
+    private readonly TimeSpan _headlessIdleTimeout;
+
+    public TimeSpan ProfileLeaseWaitTimeout { get; set; }
 
     public TencentConnectionSummaryStore Connections { get; }
 
     public TencentSheetService() : this(RuntimeEnvironment.DataDirectory,
         Path.Combine(AppContext.BaseDirectory, "Assets", "TencentSheet", "runner.cjs"), null) { }
 
-    internal TencentSheetService(string dataDirectory, string runnerPath, string? nodeModules)
+    internal TencentSheetService(string dataDirectory, string runnerPath, string? nodeModules,
+        TimeSpan? headlessIdleTimeout = null, TimeSpan? profileLeaseWaitTimeout = null)
     {
         _dataDirectory = dataDirectory;
         Connections = new(dataDirectory);
         _profile = Path.Combine(dataDirectory, "tencent-sheet-profile");
         _runnerPath = runnerPath;
         _nodeModules = nodeModules;
+        _headlessIdleTimeout = headlessIdleTimeout ?? TimeSpan.FromSeconds(60);
+        ProfileLeaseWaitTimeout = profileLeaseWaitTimeout ?? TimeSpan.Zero;
     }
     public async Task<JsonElement> CallAsync(JsonObject request, CancellationToken cancellationToken = default)
     {
@@ -46,6 +54,7 @@ public sealed class TencentSheetService : IAsyncDisposable
             throw new TencentOperationBusyException();
         try
         {
+            CancelIdleRelease();
             lock (_cancellationGate) _activeOperation = timeout;
             Directory.CreateDirectory(_dataDirectory);
             if (((string?)request["operation"] is "sessionStatus" or "sessionClose") && (_worker is null || _worker.HasExited))
@@ -62,7 +71,7 @@ public sealed class TencentSheetService : IAsyncDisposable
             {
                 return JsonSerializer.SerializeToElement(new { cleared = true, items = Array.Empty<object>() }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             }
-            if (_worker is null || _worker.HasExited) StartWorker();
+            if (_worker is null || _worker.HasExited) await StartWorkerAsync(timeout.Token);
             JsonDocument result;
             try
             {
@@ -90,7 +99,16 @@ public sealed class TencentSheetService : IAsyncDisposable
                 if (result.RootElement.TryGetProperty("connection", out var connection))
                     UpdateConnection(connection, document);
                 if (result.RootElement.TryGetProperty("browserOpen", out var open) && !open.GetBoolean())
+                {
                     await StopWorkerAsync();
+                }
+                else
+                {
+                    _browserIsHeadless = result.RootElement.TryGetProperty("browserHeadless", out var headlessEl) &&
+                        headlessEl.ValueKind == JsonValueKind.True;
+                    if (_browserIsHeadless && _headlessIdleTimeout > TimeSpan.Zero)
+                        ScheduleIdleRelease();
+                }
                 return ReadResponse(result.RootElement);
             }
         }
@@ -135,6 +153,8 @@ public sealed class TencentSheetService : IAsyncDisposable
 
     private async Task StopWorkerAsync()
     {
+        CancelIdleRelease();
+        _browserIsHeadless = false;
         var worker = _worker;
         _worker = null;
         try
@@ -158,6 +178,7 @@ public sealed class TencentSheetService : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _shutdown.Cancel();
+        CancelIdleRelease();
         await _gate.WaitAsync();
         try { await StopWorkerAsync(); }
         finally { _gate.Release(); }
@@ -202,13 +223,84 @@ public sealed class TencentSheetService : IAsyncDisposable
         return details is null ? "" : $"（详情：{details}）";
     }
 
+    private void CancelIdleRelease()
+    {
+        CancellationTokenSource? cts;
+        lock (_cancellationGate)
+        {
+            cts = _idleCts;
+            _idleCts = null;
+        }
+        if (cts is not null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            finally { cts.Dispose(); }
+        }
+    }
+
+    private void ScheduleIdleRelease()
+    {
+        if (_headlessIdleTimeout <= TimeSpan.Zero || _shutdown.IsCancellationRequested)
+            return;
+        CancellationTokenSource linked;
+        lock (_cancellationGate)
+        {
+            _idleCts?.Cancel();
+            _idleCts?.Dispose();
+            linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            _idleCts = linked;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(_headlessIdleTimeout, linked.Token);
+                if (!await _gate.WaitAsync(0, linked.Token))
+                    return;
+                try
+                {
+                    if (_worker is not null && !_worker.HasExited && _browserIsHeadless)
+                        await StopWorkerAsync();
+                }
+                finally { _gate.Release(); }
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine($"后台浏览器空闲释放失败（{error.GetType().Name}）。");
+            }
+        }, CancellationToken.None);
+    }
+
     private FileStream AcquireProfileLease()
     {
         try { return new FileStream(Path.Combine(_dataDirectory, "tencent-sheet-operation.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException) { throw new TencentProfileBusyException(); }
     }
 
-    private void StartWorker()
+    private async Task<FileStream> AcquireProfileLeaseAsync(TimeSpan waitTimeout, CancellationToken cancellationToken)
+    {
+        if (waitTimeout <= TimeSpan.Zero)
+            return AcquireProfileLease();
+
+        var deadline = DateTimeOffset.UtcNow + waitTimeout;
+        while (true)
+        {
+            try { return AcquireProfileLease(); }
+            catch (TencentProfileBusyException)
+            {
+                var remaining = deadline - DateTimeOffset.UtcNow;
+                if (remaining <= TimeSpan.Zero)
+                    throw;
+                var delay = remaining < TimeSpan.FromMilliseconds(500) ? remaining : TimeSpan.FromMilliseconds(500);
+                await Task.Delay(delay, cancellationToken);
+            }
+        }
+    }
+
+    private async Task StartWorkerAsync(CancellationToken cancellationToken)
     {
         _worker?.Dispose();
         var info = new ProcessStartInfo("node")
@@ -227,7 +319,7 @@ public sealed class TencentSheetService : IAsyncDisposable
         info.Environment["NODE_PATH"] = _nodeModules ?? candidates.FirstOrDefault(path => Directory.Exists(Path.Combine(path, "playwright")))
             ?? throw new InvalidOperationException("测试版缺少浏览器依赖，请重新发布测试版。");
         // Keep the same lock path, now held for the entire worker/browser lifetime.
-        var lease = AcquireProfileLease();
+        var lease = await AcquireProfileLeaseAsync(ProfileLeaseWaitTimeout, cancellationToken);
         try
         {
             _worker = Process.Start(info) ?? throw new InvalidOperationException("无法启动填报服务，请确认已安装 Node.js。");

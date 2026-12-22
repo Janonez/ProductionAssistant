@@ -138,6 +138,12 @@ async function main() {
     console.log('PASS: single custom field uses learned rule and anchor for leave-and-return verification, preserving signed decimal value');
     console.log('PASS: actual selection capture, third-cell preview, vertical date anchors and four persisted vertical writes');
 
-  } finally {await browser.close();await new Promise(resolve=>fixture.close(resolve));}
+  } finally {
+    let contextClosedCount = 0;
+    browser.onContextClosed = () => { contextClosedCount++; };
+    await browser.close();
+    assert.equal(contextClosedCount, 1);
+    await new Promise(resolve=>fixture.close(resolve));
+  }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
