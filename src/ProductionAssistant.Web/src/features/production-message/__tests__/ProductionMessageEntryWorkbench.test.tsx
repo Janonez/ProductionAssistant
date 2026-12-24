@@ -78,13 +78,31 @@ describe('ProductionMessageEntryWorkbench', () => {
           selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
         }
       }
-      if (op === 'data.queryTable') {
+      if (op === 'production.checkSchema') {
         return {
-          succeeded: true,
-          records: [
-            { recordId: 'recProj1', fields: { 项目: '新疆新业气化炉', 工作令: 'WO-001', 用户: '新疆新业' } },
-            { recordId: 'recProj2', fields: { 项目: '青岛海湾合成气', 工作令: 'WO-002', 用户: '青岛海湾' } },
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLinkProj',
+            linkFieldName: '项目',
+            resolvedRoles: {},
+          },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+            { id: 'recProj2', name: '青岛海湾合成气', workOrder: 'WO-002', customer: '青岛海湾', product: '合成气', status: '生产' },
+            { id: 'recProj3', name: '70126002 - 汕尾新港 - 门座起重机', workOrder: '70126002', customer: '汕尾新港', product: '门座起重机', status: '生产' },
+            { id: 'recProj4', name: '70126010 - 青岛港 - 岸桥1号', workOrder: '70126010', customer: '青岛港', product: '岸桥1号', status: '生产' },
+            { id: 'recProj5', name: '70126011 - 青岛港 - 岸桥2号', workOrder: '70126011', customer: '青岛港', product: '岸桥2号', status: '生产' },
           ],
+          projectsUpdatedAt: '2026-12-24T08:00:00.000Z',
+          projectLoadError: null,
+          intranetConfigExists: true,
         }
       }
       return {}
@@ -385,5 +403,33 @@ describe('ProductionMessageEntryWorkbench', () => {
     root = createRoot(container)
     await renderPage()
     expect(container.querySelector<HTMLInputElement>('input[aria-label="重量"]')?.value).toBe('22')
+  })
+
+  it('auto-resolves 汕尾门座 and pins 推荐匹配 candidates in Combobox when ambiguous', async () => {
+    await renderPage()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(
+        textarea,
+        [
+          '12.18下料双班切割汕尾门座项目2张16吨',
+          '12.19下料单班切割青岛岸桥项目3张24吨',
+        ].join('\n'),
+      )
+      vi.advanceTimersByTime(260)
+    })
+
+    const comboboxes = container.querySelectorAll<HTMLButtonElement>('button[role="combobox"][aria-label="项目"]')
+    expect(comboboxes).toHaveLength(2)
+    expect(comboboxes[0].textContent).toContain('70126002 - 汕尾新港 - 门座起重机')
+    expect(comboboxes[0].getAttribute('data-match-confidence')).toBe('auto')
+    expect(comboboxes[1].getAttribute('data-match-confidence')).toBe('ambiguous')
+
+    // Open ambiguous combobox and verify 推荐匹配 group is pinned at top
+    await act(async () => {
+      comboboxes[1].click()
+    })
+    const headings = [...document.querySelectorAll<HTMLElement>('[cmdk-group-heading]')].map((el) => el.textContent)
+    expect(headings).toContain('推荐匹配')
   })
 })

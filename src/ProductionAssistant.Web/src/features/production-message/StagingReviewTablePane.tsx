@@ -34,6 +34,7 @@ export interface StagingReviewTablePaneProps {
   rows: StagingRow[]
   projects: ProjectOption[]
   projectsLoading: boolean
+  projectLoadError?: string
   projectMasterBound: boolean
   config: ProductionMsgConfig
   filterMode: WorkbenchFilterMode
@@ -51,6 +52,7 @@ export interface StagingReviewTablePaneProps {
   onCopyRowSource: (row: StagingRow) => void
   onDeleteRow: (rowId: string) => void
   onOpenConfig: () => void
+  onRetryProjects?: () => void
   onSubmitReadyRows: (readyRows: StagingRow[]) => void
   submitting?: boolean
 }
@@ -61,6 +63,7 @@ export function StagingReviewTablePane({
   rows,
   projects,
   projectsLoading,
+  projectLoadError,
   projectMasterBound,
   config,
   filterMode,
@@ -77,6 +80,7 @@ export function StagingReviewTablePane({
   onCopyRowSource,
   onDeleteRow,
   onOpenConfig,
+  onRetryProjects,
   onSubmitReadyRows,
   submitting = false,
 }: StagingReviewTablePaneProps) {
@@ -249,25 +253,48 @@ export function StagingReviewTablePane({
         </div>
       </div>
 
-      {!projectMasterBound && !projectsLoading && (
+      {projectLoadError ? (
         <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 bg-warning/12 px-3.5 py-2 text-xs text-warn-text"
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3.5 py-2 text-xs text-danger-text"
         >
-          <span className="flex items-center gap-1.5">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>尚未绑定项目主表，无法匹配项目与同步内网。</span>
+            <span className="truncate">{projectLoadError}</span>
           </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-6 px-2 text-xs"
-            onClick={onOpenConfig}
-          >
-            前往配置
-          </Button>
+          {onRetryProjects && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 shrink-0 px-2 text-xs"
+              onClick={onRetryProjects}
+            >
+              重试
+            </Button>
+          )}
         </div>
+      ) : (
+        !projectMasterBound && !projectsLoading && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 bg-warning/12 px-3.5 py-2 text-xs text-warn-text"
+          >
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>尚未关联项目主表，无法匹配项目与同步内网。</span>
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 px-2 text-xs"
+              onClick={onOpenConfig}
+            >
+              前往配置
+            </Button>
+          </div>
+        )
       )}
 
       <div
@@ -279,15 +306,15 @@ export function StagingReviewTablePane({
         }}
         className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background"
       >
-        <table className="w-full min-w-[580px] table-fixed border-collapse text-xs">
+        <table className="w-full min-w-[600px] table-fixed border-collapse text-xs">
           <colgroup>
             <col className="w-[42px]" />
-            <col className="w-[110px]" />
-            <col className="w-[58px]" />
-            <col className="w-[62px]" />
+            <col className="w-[108px]" />
+            <col className="w-[54px]" />
+            <col className="w-[78px]" />
             <col />
-            <col className="w-[70px]" />
-            <col className="w-[88px]" />
+            <col className="w-[68px]" />
+            <col className="w-[86px]" />
           </colgroup>
           <thead className="sticky top-0 z-10 border-b border-border bg-surface-group text-muted-foreground">
             <tr className="h-8">
@@ -417,7 +444,7 @@ export function StagingReviewTablePane({
                               data-cell-key={`${row.id}:shift`}
                               onFocus={() => onFocusCell(row.id, 'shift')}
                               className={cn(
-                                'h-7 w-full rounded-md px-1.5 text-xs shadow-none data-[size=sm]:h-7',
+                                'h-7 w-full gap-1 rounded-md px-2 text-xs shadow-none data-[size=sm]:h-7',
                                 diag.shift
                                   ? 'border-warning/60 bg-warning/12 text-warn-text'
                                   : 'border-transparent bg-transparent hover:border-border hover:bg-input',
@@ -435,17 +462,21 @@ export function StagingReviewTablePane({
                           </Select>
                         </td>
 
-                        <td className="px-1">
+                        <td className="min-w-0 max-w-0 overflow-hidden px-1">
                           <ProjectComboboxCell
                             rowId={row.id}
                             value={row.proj}
                             projId={row.projId}
                             projects={projects}
+                            candidateProjectIds={row.candidateProjectIds}
+                            matchConfidence={row.matchConfidence}
                             error={diag.proj}
                             onFocusCell={() => onFocusCell(row.id, 'proj')}
                             onSelectProject={(project) =>
                               onUpdateField(row.id, 'proj', project.name, {
                                 projId: project.id,
+                                matchConfidence: 'manual',
+                                candidateProjectIds: undefined,
                               })
                             }
                           />

@@ -1,6 +1,7 @@
+import { resolveProjectCandidates } from './entity-resolution'
 import { extractPayloadLines, parseCuttingLine } from './parser'
-import type { EditableFieldKey, ProjectOption, StagingRow } from './types'
-import { EDITABLE_FIELD_KEYS } from './validation'
+import type { EditableFieldKey, MatchConfidence, ProjectOption, StagingRow } from './types'
+import { EDITABLE_FIELD_KEYS, resolveProjectId } from './validation'
 
 let rowSequence = 0
 
@@ -48,9 +49,11 @@ export function reconcileStagingRows(
     stripChatHeader: boolean
     now?: Date
     projectMap?: Map<string, ProjectOption>
+    projects?: ProjectOption[]
   },
 ): StagingRow[] {
   const now = options.now ?? new Date()
+  const projectList = options.projects ?? (options.projectMap ? [...options.projectMap.values()] : [])
   const extracted = extractPayloadLines(text, { stripChatHeader: options.stripChatHeader })
   const prevManual = prevRows.filter(r => r.manual)
   const prevParsed = prevRows.filter(r => !r.manual)
@@ -114,10 +117,33 @@ export function reconcileStagingRows(
     const date = pickValue('date', parsed.date)
     const biz = pickValue('biz', parsed.biz)
     const shift = pickValue('shift', parsed.shift)
-    const proj = pickValue('proj', parsed.proj)
+    const rawProj = pickValue('proj', parsed.proj)
     const n = pickValue('n', parsed.n)
     const w = pickValue('w', parsed.w)
-    const projId = options.projectMap?.get(proj.trim())?.id
+
+    let proj = rawProj
+    let projId: string | undefined
+    let matchConfidence: MatchConfidence | undefined
+    let candidateProjectIds: string[] | undefined
+
+    if (prev && dirtyFields.proj) {
+      projId = resolveProjectId(rawProj, projectList, prev.projId)
+      matchConfidence = projId ? 'manual' : 'unmatched'
+    } else {
+      const resolution = resolveProjectCandidates(rawProj, projectList)
+      if (resolution.status === 'auto' && resolution.matched) {
+        proj = resolution.matched.name
+        projId = resolution.matched.id
+        matchConfidence = 'auto'
+      } else if (resolution.status === 'ambiguous') {
+        proj = parsed.proj
+        matchConfidence = 'ambiguous'
+        candidateProjectIds = resolution.candidates.map((c) => c.id)
+      } else {
+        proj = parsed.proj
+        matchConfidence = 'unmatched'
+      }
+    }
 
     return {
       id: prev ? prev.id : nextRowId(),
@@ -131,6 +157,8 @@ export function reconcileStagingRows(
       shift,
       proj,
       projId,
+      matchConfidence,
+      candidateProjectIds,
       n,
       w,
       dirtyFields,
@@ -138,12 +166,56 @@ export function reconcileStagingRows(
     }
   })
 
-  const updatedManual: StagingRow[] = prevManual.map(row => ({
-    ...row,
-    projId: options.projectMap?.get(row.proj.trim())?.id ?? row.projId,
-  }))
+  const updatedManual: StagingRow[] = prevManual.map((row) => {
+    const resolvedId = resolveProjectId(row.proj, projectList, row.projId)
+    return {
+      ...row,
+      projId: resolvedId,
+      matchConfidence: resolvedId ? 'manual' : row.matchConfidence,
+    }
+  })
 
   return [...nextParsed, ...updatedManual]
+}
+
+export function applyProjectResolutionToRows(
+  rows: StagingRow[],
+  projects: ProjectOption[],
+): StagingRow[] {
+  return rows.map((row) => {
+    if (row.manual || row.dirtyFields.proj) {
+      const resolvedId = resolveProjectId(row.proj, projects, row.projId)
+      return {
+        ...row,
+        projId: resolvedId,
+        matchConfidence: resolvedId ? 'manual' : row.matchConfidence,
+      }
+    }
+    const resolution = resolveProjectCandidates(row.proj, projects)
+    if (resolution.status === 'auto' && resolution.matched) {
+      return {
+        ...row,
+        proj: resolution.matched.name,
+        projId: resolution.matched.id,
+        matchConfidence: 'auto',
+        candidateProjectIds: undefined,
+      }
+    }
+    if (resolution.status === 'ambiguous') {
+      return {
+        ...row,
+        projId: undefined,
+        matchConfidence: 'ambiguous',
+        candidateProjectIds: resolution.candidates.map((c) => c.id),
+      }
+    }
+    return {
+      ...row,
+      projId: undefined,
+      matchConfidence: 'unmatched',
+      candidateProjectIds: undefined,
+    }
+  })
 }
 
 export function resetDirtyField(row: StagingRow, key: EditableFieldKey, parsedValue: string): StagingRow {

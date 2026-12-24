@@ -148,15 +148,13 @@ public sealed class ProductionMessageSchemaAndBindingsTests : IDisposable
             await dispatcher.CheckProductionSchemaAsync(CancellationToken.None, registry, syncConfigPath: syncPath));
         Assert.Equal("unbound", unbound.GetProperty("state").GetString());
 
-        // Bind cutting + project master in same base
+        // Bind cutting only (project master is auto-discovered via foreignTableId)
         await dispatcher.SaveProductionBindingsAsync(JsonSerializer.SerializeToElement(new
         {
-            cutting = "tblCut",
-            projectMasterTableId = "tblProj",
-            projectMasterTableName = "项目"
+            cutting = "tblCut"
         }), CancellationToken.None, registry);
 
-        // 3. ready when all 10 cutting columns + 3 project master roles exist
+        // 3. ready when all 10 cutting columns + 5 project master roles exist via FK discovery
         var ready = JsonSerializer.SerializeToElement(
             await dispatcher.CheckProductionSchemaAsync(
                 CancellationToken.None,
@@ -165,7 +163,10 @@ public sealed class ProductionMessageSchemaAndBindingsTests : IDisposable
                 syncPath));
         Assert.Equal("ready", ready.GetProperty("state").GetString());
         Assert.Equal(10, ready.GetProperty("cuttingColumns").GetArrayLength());
-        Assert.Equal(3, ready.GetProperty("projectColumns").GetArrayLength());
+        Assert.Equal(5, ready.GetProperty("projectColumns").GetArrayLength());
+        Assert.Equal("tblProj", ready.GetProperty("derivedProjectTable").GetProperty("tableId").GetString());
+        Assert.Equal("项目", ready.GetProperty("derivedProjectTable").GetProperty("tableName").GetString());
+        Assert.Equal(5, ready.GetProperty("syncRuleSummary").GetProperty("fields").GetArrayLength());
         Assert.All(ready.GetProperty("cuttingColumns").EnumerateArray(),
             col => Assert.Equal("ready", col.GetProperty("status").GetString()));
 
@@ -188,7 +189,11 @@ public sealed class ProductionMessageSchemaAndBindingsTests : IDisposable
         // 5. visibility_or_base_limited when project master is in a different base
         var crossBaseRegistry = new DataProviderRegistry([new StubTeableProvider(CreateCatalog(sameBase: false))]);
         var crossBase = JsonSerializer.SerializeToElement(
-            await dispatcher.CheckProductionSchemaAsync(CancellationToken.None, crossBaseRegistry, syncConfigPath: syncPath));
+            await dispatcher.CheckProductionSchemaAsync(
+                CancellationToken.None,
+                crossBaseRegistry,
+                (_, tableId, _) => Task.FromResult(tableId == "tblCut" ? CreateCompleteCuttingFields("tblProj") : CreateProjectFields()),
+                syncPath));
         Assert.Equal("visibility_or_base_limited", crossBase.GetProperty("state").GetString());
     }
 
@@ -235,11 +240,107 @@ public sealed class ProductionMessageSchemaAndBindingsTests : IDisposable
                     ])
                 ]);
 
+    [Fact]
+    public async Task CheckSchema_with_includeProjects_paginates_all_records_and_fails_fast_on_error()
+    {
+        TeableSettingsStore.Save(new TeableSettings
+        {
+            ServerUrl = "https://teable.test",
+            Token = "pm25-test-token"
+        });
+
+        var dispatcher = new OperationDispatcher(new NoopBridgeHost());
+        var syncPath = Path.Combine(_folder, "intranet-sync.yaml");
+        var registry = new DataProviderRegistry([new StubTeableProvider(CreateCatalog(sameBase: true))]);
+
+        await dispatcher.SaveProductionBindingsAsync(JsonSerializer.SerializeToElement(new
+        {
+            cutting = "tblCut"
+        }), CancellationToken.None, registry);
+
+        var pageCalls = new List<(int Take, int Skip)>();
+        var payload = JsonSerializer.SerializeToElement(new { includeProjects = true });
+
+        var result = JsonSerializer.SerializeToElement(
+            await dispatcher.CheckProductionSchemaAsync(
+                payload,
+                CancellationToken.None,
+                registry,
+                (_, tableId, _) => Task.FromResult(tableId == "tblCut" ? CreateCompleteCuttingFields("tblProj") : CreateProjectFields()),
+                syncPath,
+                (_, tableId, fieldIds, take, skip, _) =>
+                {
+                    Assert.Equal("tblProj", tableId);
+                    pageCalls.Add((take, skip));
+                    var records = new JsonArray();
+                    if (skip == 0)
+                    {
+                        for (var i = 0; i < 200; i++)
+                        {
+                            records.Add(new JsonObject
+                            {
+                                ["id"] = $"recProj{i:D3}",
+                                ["fields"] = new JsonObject
+                                {
+                                    ["fldProj"] = $"70126{i:D3} - 客户{i}",
+                                    ["fldWo"] = $"70126{i:D3}",
+                                    ["fldCust"] = $"客户{i}",
+                                    ["fldProd"] = "门座起重机",
+                                    ["fldStatus"] = new JsonObject { ["name"] = "生产" }
+                                }
+                            });
+                        }
+                    }
+                    else if (skip == 200)
+                    {
+                        records.Add(new JsonObject
+                        {
+                            ["id"] = "recProj200",
+                            ["fields"] = new JsonObject
+                            {
+                                ["fldProj"] = "70126200 - 汕尾新港 - 门座起重机",
+                                ["fldWo"] = "70126200",
+                                ["fldCust"] = "汕尾新港",
+                                ["fldProd"] = "门座起重机",
+                                ["fldStatus"] = "生产"
+                            }
+                        });
+                    }
+                    return Task.FromResult(new JsonObject { ["records"] = records });
+                }));
+
+        Assert.Equal([(200, 0), (200, 200)], pageCalls);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("projectLoadError").ValueKind);
+        var projects = result.GetProperty("projects");
+        Assert.Equal(201, projects.GetArrayLength());
+        var last = projects[200];
+        Assert.Equal("recProj200", last.GetProperty("id").GetString());
+        Assert.Equal("70126200", last.GetProperty("workOrder").GetString());
+        Assert.Equal("汕尾新港", last.GetProperty("customer").GetString());
+        Assert.Equal("门座起重机", last.GetProperty("product").GetString());
+        Assert.Equal("生产", last.GetProperty("status").GetString());
+
+        // Fail-Fast on record load error
+        var failed = JsonSerializer.SerializeToElement(
+            await dispatcher.CheckProductionSchemaAsync(
+                payload,
+                CancellationToken.None,
+                registry,
+                (_, tableId, _) => Task.FromResult(tableId == "tblCut" ? CreateCompleteCuttingFields("tblProj") : CreateProjectFields()),
+                syncPath,
+                (_, _, _, _, _, _) => throw new HttpRequestException("Teable HTTP 403")));
+
+        Assert.Equal(JsonValueKind.Null, failed.GetProperty("projects").ValueKind);
+        Assert.Contains("Teable HTTP 403", failed.GetProperty("projectLoadError").GetString());
+    }
+
     private static JsonArray CreateProjectFields() =>
         new(
             new JsonObject { ["id"] = "fldProj", ["name"] = "项目", ["type"] = "formula" },
             new JsonObject { ["id"] = "fldWo", ["name"] = "工作令", ["type"] = "singleLineText" },
-            new JsonObject { ["id"] = "fldCust", ["name"] = "用户", ["type"] = "singleLineText" });
+            new JsonObject { ["id"] = "fldCust", ["name"] = "用户", ["type"] = "singleLineText" },
+            new JsonObject { ["id"] = "fldProd", ["name"] = "产品", ["type"] = "singleLineText" },
+            new JsonObject { ["id"] = "fldStatus", ["name"] = "状态", ["type"] = "singleSelect" });
 
     private static JsonArray CreateCompleteCuttingFields(string foreignTableId) =>
         new(

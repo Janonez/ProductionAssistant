@@ -17,7 +17,11 @@ export interface ProjectOption {
   name: string
   workOrder?: string
   customer?: string
+  product?: string
+  status?: string
 }
+
+export type MatchConfidence = 'auto' | 'ambiguous' | 'unmatched' | 'manual'
 
 export interface StagingRow {
   id: string
@@ -31,6 +35,8 @@ export interface StagingRow {
   shift: string
   proj: string
   projId?: string
+  matchConfidence?: MatchConfidence
+  candidateProjectIds?: string[]
   n: string
   w: string
   dirtyFields: Partial<Record<EditableFieldKey, boolean>>
@@ -130,6 +136,42 @@ export interface ProjectMasterResolvedFields {
   projectName?: string
   workOrder?: string
   customer?: string
+  product?: string
+  status?: string
+}
+
+export interface DerivedProjectRoleRef {
+  fieldId: string
+  fieldName: string
+}
+
+export interface DerivedProjectTableInfo {
+  tableId: string
+  tableName: string
+  baseId: string
+  baseName: string
+  linkFieldId: string
+  linkFieldName: string
+  resolvedRoles: Record<string, DerivedProjectRoleRef>
+}
+
+export interface IntranetSyncRuleField {
+  cell: string
+  label: string
+  source: string
+  format?: string | null
+  onEmpty: string
+}
+
+export interface IntranetSyncRuleSummary {
+  enabled: boolean
+  displayName: string
+  reportPath: string[]
+  offsetDays: number
+  skipIfUnchanged: boolean
+  fields: IntranetSyncRuleField[]
+  configPath: string
+  validationError?: string | null
 }
 
 export interface ProductionSchemaCheckResult {
@@ -139,6 +181,11 @@ export interface ProductionSchemaCheckResult {
   cuttingColumns: SchemaColumnStatus[]
   projectColumns: SchemaColumnStatus[]
   resolvedProjectFields?: ProjectMasterResolvedFields
+  derivedProjectTable?: DerivedProjectTableInfo | null
+  syncRuleSummary?: IntranetSyncRuleSummary | null
+  projects?: ProjectOption[] | null
+  projectsUpdatedAt?: string | null
+  projectLoadError?: string | null
   intranetConfigExists: boolean
   intranetConfigSummary?: string
   intranetConfigError?: string

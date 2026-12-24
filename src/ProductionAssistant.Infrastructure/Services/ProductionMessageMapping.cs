@@ -55,9 +55,14 @@ public static class ProductionMessageMapping
         public const string ProjectName = "projectName";
         public const string WorkOrder = "workOrder";
         public const string Customer = "customer";
+        public const string Product = "product";
+        public const string Status = "status";
 
         public static readonly IReadOnlyList<string> All =
-            [ProjectName, WorkOrder, Customer];
+            [ProjectName, WorkOrder, Customer, Product, Status];
+
+        public static readonly IReadOnlySet<string> Required =
+            new HashSet<string>([ProjectName, WorkOrder, Customer, Product], StringComparer.Ordinal);
     }
 
     public sealed record CuttingColumnSpec(
@@ -80,7 +85,9 @@ public static class ProductionMessageMapping
         {
             [ProjectMasterRoles.ProjectName] = ["项目", "项目名称", "项目简称", "项目名"],
             [ProjectMasterRoles.WorkOrder] = ["工作令", "工作令号", "令号"],
-            [ProjectMasterRoles.Customer] = ["用户", "用户名称", "客户名称", "客户"]
+            [ProjectMasterRoles.Customer] = ["用户", "用户名称", "客户名称", "客户"],
+            [ProjectMasterRoles.Product] = ["产品", "产品名称", "设备名称"],
+            [ProjectMasterRoles.Status] = ["状态", "项目状态"]
         };
 
     public static Dictionary<string, NotionPropertyOption> ResolveProjectMasterFields(

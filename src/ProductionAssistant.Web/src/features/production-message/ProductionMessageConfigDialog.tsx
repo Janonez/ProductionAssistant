@@ -1,9 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, FolderOpen, RefreshCw, X } from 'lucide-react'
+import { AlertTriangle, ExternalLink, RefreshCw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { isOperationAvailable } from '../../app/operationAvailability'
 import { SectionHeader } from '../../components/layout/SectionHeader'
-import { cn } from '../../components/layout/utils'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import {
@@ -25,14 +24,13 @@ import { Switch } from '../../components/ui/switch'
 import { openSettingsRoute } from '../../routes/navigation'
 import { GlobalConnectionRefs } from '../settings/GlobalConnectionRefs'
 import {
-  checkSchema,
-  fetchProjectMasterOptions,
   openSyncConfig,
   refreshDataSources,
   saveBindings,
 } from './api'
 import { loadProductionMsgConfig, saveProductionMsgConfig } from './draft-storage'
 import type {
+  IntranetSyncRuleField,
   ProductionBindingsState,
   ProductionMsgConfig,
   ProductionSchemaCheckResult,
@@ -46,12 +44,54 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function formatShortTime(date: Date): string {
+function formatShortTime(input: string | Date | undefined): string {
+  if (!input) return ''
+  const date = typeof input === 'string' ? new Date(input) : input
+  if (Number.isNaN(date.getTime())) return ''
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   const hours = String(date.getHours()).padStart(2, '0')
   const minutes = String(date.getMinutes()).padStart(2, '0')
   return `${month}/${day} ${hours}:${minutes}`
+}
+
+function formatRuleSource(source: string): string {
+  switch (source) {
+    case 'record.shift':
+      return '排班'
+    case 'project.workOrder':
+      return '关联项目 / 工作令'
+    case 'project.customer':
+      return '关联项目 / 用户'
+    case 'record.n':
+      return '数量（张）'
+    case 'record.w':
+      return '下料（吨）'
+    default:
+      return source
+  }
+}
+
+function formatRuleConstraint(field: IntranetSyncRuleField): string {
+  const parts: string[] = []
+  if (field.format === 'integer') parts.push('整数')
+  else if (field.format === 'number:2') parts.push('两位小数')
+
+  switch (field.onEmpty) {
+    case 'keep':
+      parts.push('空值保留')
+      break
+    case 'clear':
+      parts.push('空值清空')
+      break
+    case 'fail':
+      parts.push('空值拦截')
+      break
+    default:
+      if (field.onEmpty) parts.push(field.onEmpty)
+      break
+  }
+  return parts.join(' · ')
 }
 
 function TableBindingSelect({
@@ -118,7 +158,7 @@ function SchemaColumnRow({
         {ready ? (
           <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
-            <span>就绪</span>
+            <span>{item.detail && item.detail !== '就绪' ? item.detail : '就绪'}</span>
           </span>
         ) : (
           <span className="inline-flex max-w-[300px] shrink-0 items-center gap-1 rounded-md border border-warning/30 bg-warning/15 px-2 py-0.5 text-xs text-warn-text">
@@ -135,33 +175,39 @@ export interface ProductionMessageConfigDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   bindings?: ProductionBindingsState
+  schemaResult?: ProductionSchemaCheckResult
+  projects: ProjectOption[]
+  projectsUpdatedAt?: string
+  projectLoadError?: string
+  projectsLoading?: boolean
   serviceReady?: boolean
   onBindingsUpdated: () => Promise<void>
+  onRefreshSchemaAndProjects?: () => Promise<void>
   onConfigChanged?: (config: ProductionMsgConfig) => void
-  onProjectsRefreshed?: (projects: ProjectOption[]) => void
 }
 
 export function ProductionMessageConfigDialog({
   open,
   onOpenChange,
   bindings,
+  schemaResult,
+  projects,
+  projectsUpdatedAt,
+  projectLoadError,
+  projectsLoading = false,
   serviceReady = true,
   onBindingsUpdated,
+  onRefreshSchemaAndProjects,
   onConfigChanged,
-  onProjectsRefreshed,
 }: ProductionMessageConfigDialogProps) {
   const canSave = isOperationAvailable('production.saveBindings')
   const [cuttingId, setCuttingId] = useState('')
-  const [projectMasterId, setProjectMasterId] = useState('')
   const [savingBindings, setSavingBindings] = useState(false)
   const [refreshingCatalog, setRefreshingCatalog] = useState(false)
   const [checkingSchema, setCheckingSchema] = useState(false)
   const [schemaExpanded, setSchemaExpanded] = useState(false)
-  const [schemaResult, setSchemaResult] = useState<ProductionSchemaCheckResult>()
   const [bindingError, setBindingError] = useState('')
   const [refreshingProjects, setRefreshingProjects] = useState(false)
-  const [projectCount, setProjectCount] = useState(0)
-  const [projectRefreshedAt, setProjectRefreshedAt] = useState('')
   const [openingConfig, setOpeningConfig] = useState(false)
   const [config, setConfig] = useState<ProductionMsgConfig>(() => loadProductionMsgConfig())
   const [savedFlash, setSavedFlash] = useState(false)
@@ -171,7 +217,6 @@ export function ProductionMessageConfigDialog({
     if (!open) return
     setConfig(loadProductionMsgConfig())
     setCuttingId(bindings?.selected?.cutting || bindings?.cutting?.tableId || '')
-    setProjectMasterId(bindings?.projectMasterTableId || bindings?.selected?.projectMaster || '')
     setBindingError('')
   }, [open, bindings])
 
@@ -210,28 +255,33 @@ export function ProductionMessageConfigDialog({
   const effectiveBindingState = useMemo(() => {
     if (!bindings?.configured || bindings.catalogStatus === 'stale') return 'cache_stale'
     if (schemaResult?.state) return schemaResult.state
-    if (!cuttingId || !projectMasterId) return 'unbound'
+    if (!cuttingId) return 'unbound'
     return 'ready'
-  }, [bindings, schemaResult, cuttingId, projectMasterId])
+  }, [bindings, schemaResult, cuttingId])
+
+  const isHealthy = useMemo(() => {
+    if (bindings?.configured === false || bindings?.catalogStatus === 'stale') return false
+    if (!bindings?.cutting?.bound) return false
+    if (!schemaResult?.derivedProjectTable?.tableId) return false
+    return (
+      schemaResult.state !== 'cache_stale' &&
+      schemaResult.state !== 'unbound' &&
+      schemaResult.state !== 'visibility_or_base_limited'
+    )
+  }, [bindings, schemaResult])
 
   async function handleSaveBindings() {
     if (!serviceReady || !canSave || savingBindings) return
     setSavingBindings(true)
     setBindingError('')
     try {
-      const selectedProject = tableOptions.find((o) => o.value === projectMasterId)
       await saveBindings({
         cutting: cuttingId,
-        projectMasterTableId: projectMasterId,
-        projectMasterTableName: selectedProject?.rawName ?? '',
       })
       await onBindingsUpdated()
+      await onRefreshSchemaAndProjects?.()
       toast.success('数据表绑定已保存')
       triggerSavedFlash()
-      if (cuttingId && projectMasterId) {
-        const schema = await checkSchema()
-        setSchemaResult(schema)
-      }
     } catch (cause) {
       const message = errorText(cause)
       setBindingError(message)
@@ -248,6 +298,7 @@ export function ProductionMessageConfigDialog({
     try {
       await refreshDataSources()
       await onBindingsUpdated()
+      await onRefreshSchemaAndProjects?.()
       toast.success('Teable 数据源目录已刷新')
     } catch (cause) {
       const message = errorText(cause)
@@ -268,8 +319,7 @@ export function ProductionMessageConfigDialog({
     setCheckingSchema(true)
     setBindingError('')
     try {
-      const result = await checkSchema()
-      setSchemaResult(result)
+      await onRefreshSchemaAndProjects?.()
     } catch (cause) {
       const message = errorText(cause)
       setBindingError(message)
@@ -280,15 +330,12 @@ export function ProductionMessageConfigDialog({
   }
 
   async function handleRefreshProjects() {
-    if (!serviceReady || !projectMasterId || refreshingProjects) return
+    if (!serviceReady || refreshingProjects) return
     setRefreshingProjects(true)
     setBindingError('')
     try {
-      const items = await fetchProjectMasterOptions(projectMasterId, schemaResult?.resolvedProjectFields)
-      setProjectCount(items.length)
-      setProjectRefreshedAt(formatShortTime(new Date()))
-      onProjectsRefreshed?.(items)
-      toast.success(`已刷新 ${items.length} 条项目数据`)
+      await onRefreshSchemaAndProjects?.()
+      toast.success('已刷新项目缓存')
     } catch (cause) {
       const message = errorText(cause)
       setBindingError(message)
@@ -326,6 +373,11 @@ export function ProductionMessageConfigDialog({
     return [...(schemaResult.cuttingColumns ?? []), ...(schemaResult.projectColumns ?? [])]
   }, [schemaResult])
 
+  const derived = schemaResult?.derivedProjectTable
+  const cuttingTableName = bindings?.cutting?.name || '下料产量记录'
+  const refreshedTime = formatShortTime(projectsUpdatedAt)
+  const syncRule = schemaResult?.syncRuleSummary
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -340,7 +392,7 @@ export function ProductionMessageConfigDialog({
               生产消息配置
             </DialogTitle>
             <DialogDescription className="sr-only">
-              配置生产消息数据写入绑定、同步与解析行为及引用的全局连接
+              查看生产消息数据来源与外键校验、内网填报规则及引用的全局连接
             </DialogDescription>
             {savedFlash && (
               <span
@@ -365,89 +417,93 @@ export function ProductionMessageConfigDialog({
         </div>
 
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-5 py-4">
-          <section aria-label="数据写入与校验">
-            <SectionHeader as="h3" title="数据写入与校验" />
+          <section aria-label="数据来源与校验">
+            <SectionHeader as="h3" title="数据来源与校验" />
             <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
-              <TableBindingSelect
-                label="目标数据表（下料）"
-                value={cuttingId}
-                placeholder="请选择下料记录表"
-                allowEmpty
-                emptyLabel="暂不绑定下料表"
-                options={tableOptions}
-                onChange={setCuttingId}
-              />
-              <div aria-hidden="true" className="mx-4 h-px bg-border" />
-              <TableBindingSelect
-                label="项目主表"
-                value={projectMasterId}
-                placeholder="请选择项目主表"
-                allowEmpty
-                emptyLabel="暂不绑定项目主表"
-                options={tableOptions}
-                onChange={setProjectMasterId}
-              />
-
-              <div aria-hidden="true" className="mx-4 h-px bg-border" />
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-                <div className="min-w-0 flex-1 text-xs">
-                  {effectiveBindingState === 'cache_stale' ? (
-                    <span className="inline-flex items-center gap-1.5 text-warn-text">
-                      <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span>{bindings?.catalogError || schemaResult?.message || '尚未读取到最新 Teable 目录，请刷新数据源。'}</span>
-                    </span>
-                  ) : effectiveBindingState === 'visibility_or_base_limited' ? (
-                    <span className="inline-flex items-center gap-1.5 text-warn-text">
-                      <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span>{schemaResult?.message || '所选表不可访问或不在同一数据空间。'}</span>
-                    </span>
-                  ) : effectiveBindingState === 'unbound' ? (
-                    <span className="text-muted-foreground">请选择同数据空间下的下料表与项目主表后保存绑定。</span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
-                      <span>已配置绑定</span>
-                    </span>
+              {isHealthy && derived ? (
+                <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-foreground">下料数据表与关联项目</div>
+                    <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                      {cuttingTableName} → 自动关联：{derived.tableName}
+                      {derived.baseName ? `（${derived.baseName}）` : ''}
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
+                    <span>已就绪</span>
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <TableBindingSelect
+                    label="目标数据表（下料）"
+                    value={cuttingId}
+                    placeholder="请选择下料记录表"
+                    allowEmpty
+                    emptyLabel="暂不绑定下料表"
+                    options={tableOptions}
+                    onChange={setCuttingId}
+                  />
+                  <div aria-hidden="true" className="mx-4 h-px bg-border" />
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                    <div className="min-w-0 flex-1 text-xs">
+                      {effectiveBindingState === 'cache_stale' ? (
+                        <span className="inline-flex items-center gap-1.5 text-warn-text">
+                          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>{bindings?.catalogError || schemaResult?.message || '尚未读取到最新 Teable 目录，请刷新数据源。'}</span>
+                        </span>
+                      ) : effectiveBindingState === 'visibility_or_base_limited' ? (
+                        <span className="inline-flex items-center gap-1.5 text-warn-text">
+                          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>{schemaResult?.message || '所选表不可访问或自动推导的项目表不在同一数据空间。'}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-warn-text">
+                          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>{schemaResult?.message || '请选择下料目标数据表并保存绑定，系统将自动推导关联项目表。'}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {effectiveBindingState === 'cache_stale' && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={!serviceReady || refreshingCatalog}
+                          onClick={handleRefreshDataSources}
+                        >
+                          {refreshingCatalog ? <Spinner className="mr-1.5 size-3.5" /> : <RefreshCw className="mr-1.5 size-3.5" />}
+                          <span>刷新数据源</span>
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        aria-describedby={canSave ? undefined : 'binding-save-unavailable'}
+                        disabled={!canSave || !serviceReady || savingBindings || !cuttingId}
+                        onClick={handleSaveBindings}
+                      >
+                        {savingBindings && <Spinner className="mr-1.5 size-3.5" />}
+                        <span>保存绑定</span>
+                      </Button>
+                    </div>
+                  </div>
+                  {!canSave && (
+                    <div id="binding-save-unavailable" className="px-4 pb-2.5 text-xs text-muted-foreground">
+                      当前版本暂不支持在此保存绑定
+                    </div>
                   )}
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {effectiveBindingState === 'cache_stale' && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={!serviceReady || refreshingCatalog}
-                      onClick={handleRefreshDataSources}
-                    >
-                      {refreshingCatalog ? <Spinner className="mr-1.5 size-3.5" /> : <RefreshCw className="mr-1.5 size-3.5" />}
-                      <span>刷新数据源</span>
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    aria-describedby={canSave ? undefined : 'binding-save-unavailable'}
-                    disabled={!canSave || !serviceReady || savingBindings || !cuttingId}
-                    onClick={handleSaveBindings}
-                  >
-                    {savingBindings && <Spinner className="mr-1.5 size-3.5" />}
-                    <span>保存绑定</span>
-                  </Button>
-                </div>
-              </div>
-
-              {!canSave && (
-                <div id="binding-save-unavailable" className="px-4 pb-2.5 text-xs text-muted-foreground">
-                  当前版本暂不支持在此保存绑定
-                </div>
+                </>
               )}
 
               <div aria-hidden="true" className="mx-4 h-px bg-border" />
               <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-2.5">
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-foreground">核对列结构</div>
+                  <div className="text-sm font-medium text-foreground">列结构核对</div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
-                    校验下料表 10 列（含单选选项）与项目主表 3 角色列
+                    校验下料表 10 列（含单选选项）与关联项目表 5 个原子角色列
                   </div>
                 </div>
                 <Button
@@ -482,7 +538,7 @@ export function ProductionMessageConfigDialog({
                     </div>
                   ) : (
                     <div className="px-4 py-3 text-xs text-muted-foreground">
-                      {schemaResult?.message || '暂无可核对的列结构，请先完成表绑定。'}
+                      {schemaResult?.message || '暂无可核对的列结构，请先完成下料表绑定。'}
                     </div>
                   )}
                 </div>
@@ -491,20 +547,31 @@ export function ProductionMessageConfigDialog({
               <div aria-hidden="true" className="mx-4 h-px bg-border" />
               <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-2.5">
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-foreground">项目主表缓存</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                    已缓存 {projectCount} 条{projectRefreshedAt ? ` · 上次刷新 ${projectRefreshedAt}` : ''}
-                  </div>
+                  <div className="text-sm font-medium text-foreground">项目数据缓存</div>
+                  {projectLoadError ? (
+                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-danger-text" role="alert">
+                      <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{projectLoadError}</span>
+                    </div>
+                  ) : (
+                    <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                      已缓存 {projects.length} 个项目{refreshedTime ? ` · 上次刷新 ${refreshedTime}` : ''}
+                    </div>
+                  )}
                 </div>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={!serviceReady || !projectMasterId || refreshingProjects}
+                  disabled={!serviceReady || refreshingProjects || projectsLoading}
                   onClick={handleRefreshProjects}
                 >
-                  {refreshingProjects ? <Spinner className="mr-1.5 size-3.5" /> : <RefreshCw className="mr-1.5 size-3.5" />}
-                  <span>刷新项目表</span>
+                  {refreshingProjects || projectsLoading ? (
+                    <Spinner className="mr-1.5 size-3.5" />
+                  ) : (
+                    <RefreshCw className="mr-1.5 size-3.5" />
+                  )}
+                  <span>刷新项目缓存</span>
                 </Button>
               </div>
             </div>
@@ -516,8 +583,8 @@ export function ProductionMessageConfigDialog({
             )}
           </section>
 
-          <section aria-label="同步与解析行为">
-            <SectionHeader as="h3" title="同步与解析行为" />
+          <section aria-label="内网填报与解析规则">
+            <SectionHeader as="h3" title="内网填报与解析规则" />
             <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
               <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-3">
                 <div className="min-w-0 flex-1">
@@ -536,26 +603,6 @@ export function ProductionMessageConfigDialog({
               <div aria-hidden="true" className="mx-4 h-px bg-border" />
               <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-3">
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-foreground">内网同步规则</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
-                    适用范围：{schemaResult?.intranetConfigSummary || '滨海公司 · 下料'} · 规则配置文件
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!serviceReady || openingConfig}
-                  onClick={handleOpenSyncConfig}
-                >
-                  {openingConfig ? <Spinner className="mr-1.5 size-3.5" /> : <FolderOpen className="mr-1.5 size-3.5" />}
-                  <span>打开文件</span>
-                </Button>
-              </div>
-
-              <div aria-hidden="true" className="mx-4 h-px bg-border" />
-              <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-3">
-                <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-foreground">自动剥离聊天记录头</div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     粘贴多条企微/微信聊天记录时，自动忽略发件人时间头与空行
@@ -566,6 +613,82 @@ export function ProductionMessageConfigDialog({
                   checked={config.stripChatHeader}
                   onCheckedChange={(checked) => handleToggleConfig('stripChatHeader', checked)}
                 />
+              </div>
+
+              <div aria-hidden="true" className="mx-4 h-px bg-border" />
+              <div className="px-4 py-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-foreground">
+                      填报规则 · {syncRule?.displayName || schemaResult?.intranetConfigSummary || '滨海公司-下料'}
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {(syncRule?.reportPath?.length ? syncRule.reportPath.join(' / ') : '制造部日报管理 / 滨海公司 / 下料')}
+                      {' · '}
+                      {!syncRule || syncRule.offsetDays === 0
+                        ? '按数据库日期（不偏移）'
+                        : `日期偏移 ${syncRule.offsetDays} 天`}
+                      {' · '}
+                      {syncRule?.skipIfUnchanged === false ? '全量覆写' : '一致跳过，差异覆写'}
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <span
+                      aria-hidden="true"
+                      className={
+                        syncRule?.validationError
+                          ? 'size-1.5 shrink-0 rounded-full bg-warning'
+                          : 'size-1.5 shrink-0 rounded-full bg-success'
+                      }
+                    />
+                    <span>{syncRule?.validationError ? '规则异常' : '已启用'}</span>
+                  </span>
+                </div>
+                {syncRule?.validationError && (
+                  <div className="mt-2 text-xs text-warn-text">{syncRule.validationError}</div>
+                )}
+              </div>
+
+              {syncRule && syncRule.fields.length > 0 && (
+                <div>
+                  {syncRule.fields.map((field) => (
+                    <div key={field.cell}>
+                      <div aria-hidden="true" className="mx-4 h-px bg-border" />
+                      <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="font-mono font-medium text-foreground tabular-nums">
+                            {field.cell}
+                          </span>
+                          <span className="text-foreground">{field.label}</span>
+                          <span className="text-muted-foreground">← {formatRuleSource(field.source)}</span>
+                        </div>
+                        <span className="shrink-0 text-muted-foreground tabular-nums">
+                          {formatRuleConstraint(field)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div aria-hidden="true" className="mx-4 h-px bg-border" />
+              <div className="flex items-center justify-between px-4 py-2">
+                <span className="text-xs text-muted-foreground">目标单元格与日期规则</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={!serviceReady || openingConfig}
+                  onClick={handleOpenSyncConfig}
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  {openingConfig ? (
+                    <Spinner className="mr-1.5 size-3" />
+                  ) : (
+                    <ExternalLink className="mr-1.5 size-3" aria-hidden="true" />
+                  )}
+                  <span>查看底层规则文件</span>
+                </Button>
               </div>
             </div>
           </section>

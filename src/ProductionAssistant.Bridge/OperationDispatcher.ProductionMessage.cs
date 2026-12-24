@@ -259,24 +259,45 @@ public sealed partial class OperationDispatcher
         return new { saved = true };
     }
 
-    internal async Task<object> CheckProductionSchemaAsync(
+    internal Task<object> CheckProductionSchemaAsync(
         CancellationToken cancellationToken,
         DataProviderRegistry? providers = null,
         Func<DataConnectionProfile, string, CancellationToken, Task<JsonArray>>? readFieldsOverride = null,
-        string? syncConfigPath = null)
+        string? syncConfigPath = null,
+        Func<DataConnectionProfile, string, IReadOnlyList<string>, int, int, CancellationToken, Task<JsonObject>>? readRecordsOverride = null) =>
+        CheckProductionSchemaAsync(
+            default,
+            cancellationToken,
+            providers,
+            readFieldsOverride,
+            syncConfigPath,
+            readRecordsOverride);
+
+    internal async Task<object> CheckProductionSchemaAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken,
+        DataProviderRegistry? providers = null,
+        Func<DataConnectionProfile, string, CancellationToken, Task<JsonArray>>? readFieldsOverride = null,
+        string? syncConfigPath = null,
+        Func<DataConnectionProfile, string, IReadOnlyList<string>, int, int, CancellationToken, Task<JsonObject>>? readRecordsOverride = null)
     {
+        var includeProjects = payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("includeProjects", out var includeEl) &&
+            includeEl.ValueKind == JsonValueKind.True;
+
         var resolvedSyncPath = string.IsNullOrWhiteSpace(syncConfigPath)
             ? IntranetSyncConfigStore.ConfigPath
             : syncConfigPath;
         var intranetConfigExists = File.Exists(resolvedSyncPath);
         string? intranetConfigSummary = null;
         string? intranetConfigError = null;
+        IntranetSyncConfig? parsedSyncConfig = null;
         if (intranetConfigExists)
         {
             try
             {
-                var cfg = IntranetSyncConfigStore.Load(resolvedSyncPath);
-                intranetConfigSummary = cfg.Businesses.TryGetValue("cutting", out var cuttingCfg) &&
+                parsedSyncConfig = IntranetSyncConfigStore.Load(resolvedSyncPath);
+                intranetConfigSummary = parsedSyncConfig.Businesses.TryGetValue("cutting", out var cuttingCfg) &&
                     !string.IsNullOrWhiteSpace(cuttingCfg.DisplayName)
                     ? cuttingCfg.DisplayName
                     : "滨海公司-下料";
@@ -286,13 +307,63 @@ public sealed partial class OperationDispatcher
                 intranetConfigError = ex.Message;
             }
         }
+        else
+        {
+            parsedSyncConfig = IntranetSyncConfigStore.CreateDefaultConfig();
+            intranetConfigSummary = parsedSyncConfig.Businesses.TryGetValue("cutting", out var cuttingCfg) &&
+                !string.IsNullOrWhiteSpace(cuttingCfg.DisplayName)
+                ? cuttingCfg.DisplayName
+                : "滨海公司-下料";
+        }
+
+        object? syncRuleSummary = null;
+        if (parsedSyncConfig is not null &&
+            parsedSyncConfig.Businesses.TryGetValue("cutting", out var cuttingRule))
+        {
+            syncRuleSummary = new
+            {
+                enabled = cuttingRule.Enabled,
+                displayName = cuttingRule.DisplayName,
+                reportPath = cuttingRule.Target.ReportPath.ToArray(),
+                offsetDays = cuttingRule.DateRule.OffsetDays,
+                skipIfUnchanged = cuttingRule.WritePolicy.SkipIfUnchanged,
+                fields = cuttingRule.Fields.Select(f => new
+                {
+                    cell = f.Cell,
+                    label = f.Label,
+                    source = f.Source,
+                    format = f.Format,
+                    onEmpty = f.OnEmpty
+                }).ToArray(),
+                configPath = resolvedSyncPath,
+                validationError = intranetConfigError
+            };
+        }
+        else if (!string.IsNullOrWhiteSpace(intranetConfigError))
+        {
+            syncRuleSummary = new
+            {
+                enabled = false,
+                displayName = "滨海公司-下料",
+                reportPath = Array.Empty<string>(),
+                offsetDays = 0,
+                skipIfUnchanged = true,
+                fields = Array.Empty<object>(),
+                configPath = resolvedSyncPath,
+                validationError = intranetConfigError
+            };
+        }
 
         object BuildSchemaResponse(
             string state,
             string message,
             IReadOnlyList<object> cuttingColumns,
             IReadOnlyList<object> projectColumns,
-            object? resolvedProjectFields = null) => new
+            object? resolvedProjectFields = null,
+            object? derivedProjectTable = null,
+            object[]? projects = null,
+            string? projectsUpdatedAt = null,
+            string? projectLoadError = null) => new
         {
             state,
             bindingState = state,
@@ -300,6 +371,11 @@ public sealed partial class OperationDispatcher
             cuttingColumns,
             projectColumns,
             resolvedProjectFields,
+            derivedProjectTable,
+            syncRuleSummary,
+            projects,
+            projectsUpdatedAt,
+            projectLoadError,
             intranetConfigExists,
             intranetConfigSummary,
             intranetConfigError
@@ -312,7 +388,8 @@ public sealed partial class OperationDispatcher
                 "cache_stale",
                 "尚未配置 Teable 连接，请先前往设置完成连接配置。",
                 Array.Empty<object>(),
-                Array.Empty<object>());
+                Array.Empty<object>(),
+                projectLoadError: includeProjects ? "尚未配置 Teable 连接，无法加载项目列表。" : null);
         }
 
         DataCatalog catalog;
@@ -328,59 +405,120 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex)
         {
+            var errMsg = $"无法拉取 Teable 目录：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}。请点击「刷新数据源」重试。";
             return BuildSchemaResponse(
                 "cache_stale",
-                $"无法拉取 Teable 目录：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}。请点击「刷新数据源」重试。",
+                errMsg,
                 Array.Empty<object>(),
-                Array.Empty<object>());
+                Array.Empty<object>(),
+                projectLoadError: includeProjects ? errMsg : null);
         }
 
         var settings = BusinessDatabaseSettingsStore.Load();
         var cuttingTargetId = FindTarget(settings, ProductionMessageKinds.CuttingModuleKey)?.Id ?? string.Empty;
-        var projectMasterId = settings.ProjectMasterTableId?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(cuttingTargetId) || string.IsNullOrWhiteSpace(projectMasterId))
+        if (string.IsNullOrWhiteSpace(cuttingTargetId))
         {
             return BuildSchemaResponse(
                 "unbound",
-                "请先选择并绑定下料目标数据表与项目主表。",
+                "请先选择并绑定下料目标数据表。",
                 Array.Empty<object>(),
-                Array.Empty<object>());
+                Array.Empty<object>(),
+                projectLoadError: includeProjects ? "尚未绑定下料目标数据表。" : null);
         }
 
         var tables = FlattenCatalogTables(catalog);
         var cuttingEntry = tables.FirstOrDefault(t => string.Equals(t.TableId, cuttingTargetId, StringComparison.Ordinal));
-        var projectEntry = tables.FirstOrDefault(t => string.Equals(t.TableId, projectMasterId, StringComparison.Ordinal));
-        if (cuttingEntry is null || projectEntry is null)
+        if (cuttingEntry is null)
         {
+            const string msg = "已绑定的下料表在当前 Teable 目录中不可访问，请检查表权限或刷新数据源。";
             return BuildSchemaResponse(
                 "visibility_or_base_limited",
-                "已绑定的下料表或项目主表在当前 Teable 目录中不可访问，请检查表权限或刷新数据源。",
+                msg,
                 Array.Empty<object>(),
-                Array.Empty<object>());
-        }
-
-        if (!string.Equals(cuttingEntry.BaseId, projectEntry.BaseId, StringComparison.Ordinal))
-        {
-            return BuildSchemaResponse(
-                "visibility_or_base_limited",
-                $"下料表（{cuttingEntry.BaseName}）与项目主表（{projectEntry.BaseName}）不在同一数据空间，无法建立项目关联列。",
                 Array.Empty<object>(),
-                Array.Empty<object>());
+                projectLoadError: includeProjects ? msg : null);
         }
 
         JsonArray cuttingFields;
-        JsonArray projectFields;
         try
         {
             if (readFieldsOverride is not null)
             {
                 cuttingFields = await readFieldsOverride(profile, cuttingEntry.TableId, cancellationToken);
-                projectFields = await readFieldsOverride(profile, projectEntry.TableId, cancellationToken);
             }
             else
             {
                 using var client = new TeableClient(profile.Endpoint, profile.Secret);
                 cuttingFields = await client.ReadFieldsAsync(cuttingEntry.TableId, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var errMsg = $"读取下料表字段失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}";
+            return BuildSchemaResponse(
+                "cache_stale",
+                errMsg,
+                Array.Empty<object>(),
+                Array.Empty<object>(),
+                projectLoadError: includeProjects ? errMsg : null);
+        }
+
+        var linkFieldObj = FindProjectLinkField(cuttingFields);
+        var linkFieldId = linkFieldObj?["id"]?.GetValue<string>() ?? string.Empty;
+        var linkFieldName = linkFieldObj?["name"]?.GetValue<string>() ?? string.Empty;
+        var foreignTableId = linkFieldObj?["options"]?["foreignTableId"]?.GetValue<string>()?.Trim() ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(foreignTableId))
+        {
+            var partialCutting = EvaluateCuttingColumns(cuttingFields, string.Empty);
+            const string msg = "下料表缺少指向项目表的「项目」关联列（Link），无法自动推导项目表。";
+            return BuildSchemaResponse(
+                "missing_columns",
+                msg,
+                partialCutting.Select(r => (object)r.Payload).ToArray(),
+                Array.Empty<object>(),
+                projectLoadError: includeProjects ? msg : null);
+        }
+
+        var projectEntry = tables.FirstOrDefault(t => string.Equals(t.TableId, foreignTableId, StringComparison.Ordinal));
+        if (projectEntry is null)
+        {
+            var partialCutting = EvaluateCuttingColumns(cuttingFields, foreignTableId);
+            var msg = $"自动推导的关联项目表（{foreignTableId}）在当前 Teable 目录中不可访问，请检查表权限或刷新数据源。";
+            return BuildSchemaResponse(
+                "visibility_or_base_limited",
+                msg,
+                partialCutting.Select(r => (object)r.Payload).ToArray(),
+                Array.Empty<object>(),
+                projectLoadError: includeProjects ? msg : null);
+        }
+
+        if (!string.Equals(cuttingEntry.BaseId, projectEntry.BaseId, StringComparison.Ordinal))
+        {
+            var partialCutting = EvaluateCuttingColumns(cuttingFields, foreignTableId);
+            var msg = $"下料表（{cuttingEntry.BaseName}）与自动推导的项目表（{projectEntry.BaseName}）不在同一数据空间，无法建立项目关联。";
+            return BuildSchemaResponse(
+                "visibility_or_base_limited",
+                msg,
+                partialCutting.Select(r => (object)r.Payload).ToArray(),
+                Array.Empty<object>(),
+                projectLoadError: includeProjects ? msg : null);
+        }
+
+        JsonArray projectFields;
+        try
+        {
+            if (readFieldsOverride is not null)
+            {
+                projectFields = await readFieldsOverride(profile, projectEntry.TableId, cancellationToken);
+            }
+            else
+            {
+                using var client = new TeableClient(profile.Endpoint, profile.Secret);
                 projectFields = await client.ReadFieldsAsync(projectEntry.TableId, cancellationToken);
             }
         }
@@ -390,20 +528,50 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex)
         {
+            var errMsg = $"读取关联项目表字段失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}";
             return BuildSchemaResponse(
                 "cache_stale",
-                $"读取表字段失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}",
+                errMsg,
                 Array.Empty<object>(),
-                Array.Empty<object>());
+                Array.Empty<object>(),
+                projectLoadError: includeProjects ? errMsg : null);
         }
 
         var cuttingResults = EvaluateCuttingColumns(cuttingFields, projectEntry.TableId);
-        var projectResults = EvaluateProjectMasterRoles(projectFields, settings.ProjectFieldMappings, out var resolvedProjectFields);
+        var projectResults = EvaluateProjectMasterRoles(
+            projectFields,
+            settings.ProjectFieldMappings,
+            out var resolvedProjectFields,
+            out var resolvedRoleRefs);
+
+        var derivedProjectTable = new
+        {
+            tableId = projectEntry.TableId,
+            tableName = projectEntry.Name,
+            baseId = projectEntry.BaseId,
+            baseName = projectEntry.BaseName,
+            linkFieldId,
+            linkFieldName,
+            resolvedRoles = resolvedRoleRefs
+        };
+
+        object[]? projectedProjects = null;
+        string? projectsUpdatedAt = null;
+        string? projectLoadError = null;
+        if (includeProjects)
+        {
+            (projectedProjects, projectsUpdatedAt, projectLoadError) = await LoadAllProjectsFromTeableAsync(
+                profile,
+                projectEntry.TableId,
+                resolvedRoleRefs,
+                readRecordsOverride,
+                cancellationToken);
+        }
 
         var allReady = cuttingResults.All(item => item.Ready) && projectResults.All(item => item.Ready);
         var finalState = allReady ? "ready" : "missing_columns";
         var finalMessage = allReady
-            ? "下料表 10 列与项目主表 3 角色列全部就绪。"
+            ? "下料表 10 列与关联项目表原子列全部就绪。"
             : "部分列缺失、类型不符或单选选项不全，请核对下方明细。";
 
         return BuildSchemaResponse(
@@ -411,7 +579,11 @@ public sealed partial class OperationDispatcher
             finalMessage,
             cuttingResults.Select(r => (object)r.Payload).ToArray(),
             projectResults.Select(r => (object)r.Payload).ToArray(),
-            resolvedProjectFields);
+            resolvedProjectFields,
+            derivedProjectTable,
+            projectedProjects,
+            projectsUpdatedAt,
+            projectLoadError);
     }
 
     internal object OpenIntranetSyncConfig(
@@ -731,10 +903,172 @@ public sealed partial class OperationDispatcher
         return results;
     }
 
+    private sealed record ResolvedProjectRoleRef(string fieldId, string fieldName);
+
+    private static JsonObject? FindProjectLinkField(JsonArray cuttingFields)
+    {
+        foreach (var node in cuttingFields)
+        {
+            if (node is not JsonObject obj) continue;
+            var name = obj["name"]?.GetValue<string>();
+            var type = obj["type"]?.GetValue<string>();
+            if (string.Equals(name, "项目", StringComparison.Ordinal) &&
+                string.Equals(type, "link", StringComparison.Ordinal))
+            {
+                return obj;
+            }
+        }
+        return null;
+    }
+
+    private static async Task<(object[]? Projects, string? UpdatedAt, string? Error)> LoadAllProjectsFromTeableAsync(
+        DataConnectionProfile profile,
+        string projectTableId,
+        IReadOnlyDictionary<string, ResolvedProjectRoleRef> resolvedRoles,
+        Func<DataConnectionProfile, string, IReadOnlyList<string>, int, int, CancellationToken, Task<JsonObject>>? readRecordsOverride,
+        CancellationToken cancellationToken)
+    {
+        if (!resolvedRoles.TryGetValue(ProductionMessageMapping.ProjectMasterRoles.ProjectName, out var nameRole) ||
+            string.IsNullOrWhiteSpace(nameRole.fieldId))
+        {
+            return (null, null, "项目表缺少「项目」主字段，无法加载项目列表。");
+        }
+
+        var workOrderFieldId = resolvedRoles.TryGetValue(ProductionMessageMapping.ProjectMasterRoles.WorkOrder, out var wo) ? wo.fieldId : null;
+        var customerFieldId = resolvedRoles.TryGetValue(ProductionMessageMapping.ProjectMasterRoles.Customer, out var cust) ? cust.fieldId : null;
+        var productFieldId = resolvedRoles.TryGetValue(ProductionMessageMapping.ProjectMasterRoles.Product, out var prod) ? prod.fieldId : null;
+        var statusFieldId = resolvedRoles.TryGetValue(ProductionMessageMapping.ProjectMasterRoles.Status, out var st) ? st.fieldId : null;
+
+        var fieldIds = new[] { nameRole.fieldId, workOrderFieldId, customerFieldId, productFieldId, statusFieldId }
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        const int pageSize = 200;
+        const int maxRecords = 50000;
+        var results = new List<object>();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        try
+        {
+            using var client = readRecordsOverride is null
+                ? new TeableClient(profile.Endpoint, profile.Secret)
+                : null;
+
+            var skip = 0;
+            while (skip < maxRecords)
+            {
+                var page = readRecordsOverride is not null
+                    ? await readRecordsOverride(profile, projectTableId, fieldIds, pageSize, skip, cancellationToken)
+                    : await client!.ReadFilteredRecordsAsync(
+                        projectTableId,
+                        fieldIds,
+                        take: pageSize,
+                        skip: skip,
+                        cancellationToken: cancellationToken);
+
+                var records = page["records"] as JsonArray;
+                if (records is null || records.Count == 0)
+                    break;
+
+                foreach (var node in records)
+                {
+                    if (node is not JsonObject rowObj) continue;
+                    var recordId = rowObj["id"]?.GetValue<string>()?.Trim();
+                    if (string.IsNullOrWhiteSpace(recordId) || !recordId.StartsWith("rec", StringComparison.Ordinal))
+                        continue;
+
+                    if (rowObj["fields"] is not JsonObject fieldsObj)
+                        continue;
+
+                    var name = ExtractTeableScalarText(fieldsObj[nameRole.fieldId]);
+                    if (string.IsNullOrWhiteSpace(name))
+                        continue;
+
+                    if (!seenIds.Add(recordId))
+                        continue;
+
+                    var workOrder = !string.IsNullOrWhiteSpace(workOrderFieldId)
+                        ? ExtractTeableScalarText(fieldsObj[workOrderFieldId])
+                        : string.Empty;
+                    var customer = !string.IsNullOrWhiteSpace(customerFieldId)
+                        ? ExtractTeableScalarText(fieldsObj[customerFieldId])
+                        : string.Empty;
+                    var product = !string.IsNullOrWhiteSpace(productFieldId)
+                        ? ExtractTeableScalarText(fieldsObj[productFieldId])
+                        : string.Empty;
+                    var status = !string.IsNullOrWhiteSpace(statusFieldId)
+                        ? ExtractTeableScalarText(fieldsObj[statusFieldId])
+                        : string.Empty;
+
+                    results.Add(new
+                    {
+                        id = recordId,
+                        name,
+                        workOrder = string.IsNullOrWhiteSpace(workOrder) ? null : workOrder,
+                        customer = string.IsNullOrWhiteSpace(customer) ? null : customer,
+                        product = string.IsNullOrWhiteSpace(product) ? null : product,
+                        status = string.IsNullOrWhiteSpace(status) ? null : status
+                    });
+                }
+
+                if (records.Count < pageSize)
+                    break;
+
+                skip += records.Count;
+            }
+
+            return (results.ToArray(), DateTime.UtcNow.ToString("O"), null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (null, null, $"读取项目表失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}");
+        }
+    }
+
+    private static string ExtractTeableScalarText(JsonNode? node)
+    {
+        if (node is null) return string.Empty;
+        if (node is JsonValue val)
+        {
+            if (val.TryGetValue<string>(out var s)) return s.Trim();
+            if (val.TryGetValue<double>(out var d)) return d.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (val.TryGetValue<bool>(out var b)) return b ? "true" : "false";
+            return val.ToString().Trim();
+        }
+        if (node is JsonArray arr)
+        {
+            foreach (var item in arr)
+            {
+                var text = ExtractTeableScalarText(item);
+                if (!string.IsNullOrWhiteSpace(text)) return text;
+            }
+            return string.Empty;
+        }
+        if (node is JsonObject obj)
+        {
+            foreach (var key in new[] { "title", "name", "label", "value" })
+            {
+                if (obj.TryGetPropertyValue(key, out var prop))
+                {
+                    var text = ExtractTeableScalarText(prop);
+                    if (!string.IsNullOrWhiteSpace(text)) return text;
+                }
+            }
+        }
+        return string.Empty;
+    }
+
     private static List<ColumnCheckEvaluation> EvaluateProjectMasterRoles(
         JsonArray fields,
         IReadOnlyDictionary<string, string>? explicitOverrides,
-        out Dictionary<string, string> resolvedFields)
+        out Dictionary<string, string> resolvedFields,
+        out Dictionary<string, ResolvedProjectRoleRef> resolvedRoleRefs)
     {
         var options = new List<NotionPropertyOption>(fields.Count);
         foreach (var node in fields)
@@ -749,21 +1083,26 @@ public sealed partial class OperationDispatcher
 
         var matched = ProductionMessageMapping.ResolveProjectMasterFields(options, explicitOverrides);
         resolvedFields = new Dictionary<string, string>(StringComparer.Ordinal);
-        var results = new List<ColumnCheckEvaluation>(3);
+        resolvedRoleRefs = new Dictionary<string, ResolvedProjectRoleRef>(StringComparer.Ordinal);
+        var results = new List<ColumnCheckEvaluation>(ProductionMessageMapping.ProjectMasterRoles.All.Count);
 
         var roleLabels = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [ProductionMessageMapping.ProjectMasterRoles.ProjectName] = "项目名称（项目）",
             [ProductionMessageMapping.ProjectMasterRoles.WorkOrder] = "工作令",
-            [ProductionMessageMapping.ProjectMasterRoles.Customer] = "用户名称（用户）"
+            [ProductionMessageMapping.ProjectMasterRoles.Customer] = "用户名称（用户）",
+            [ProductionMessageMapping.ProjectMasterRoles.Product] = "产品名称（产品）",
+            [ProductionMessageMapping.ProjectMasterRoles.Status] = "项目状态（状态）"
         };
 
         foreach (var role in ProductionMessageMapping.ProjectMasterRoles.All)
         {
             var label = roleLabels[role];
+            var isRequired = ProductionMessageMapping.ProjectMasterRoles.Required.Contains(role);
             if (matched.TryGetValue(role, out var field))
             {
                 resolvedFields[role] = field.Name;
+                resolvedRoleRefs[role] = new ResolvedProjectRoleRef(field.Id, field.Name);
                 results.Add(new ColumnCheckEvaluation(true, new
                 {
                     role,
@@ -778,6 +1117,24 @@ public sealed partial class OperationDispatcher
                     actualType = field.Type,
                     missingOptions = Array.Empty<string>(),
                     detail = $"已映射「{field.Name}」"
+                }));
+            }
+            else if (!isRequired)
+            {
+                results.Add(new ColumnCheckEvaluation(true, new
+                {
+                    role,
+                    name = label,
+                    column = label,
+                    fieldId = (string?)null,
+                    fieldName = (string?)null,
+                    group = "project",
+                    status = "ready",
+                    present = false,
+                    expectedType = "singleSelect",
+                    actualType = (string?)null,
+                    missingOptions = Array.Empty<string>(),
+                    detail = "可选加权列（未配置）"
                 }));
             }
             else

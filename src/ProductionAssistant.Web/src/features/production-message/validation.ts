@@ -9,7 +9,14 @@ function isValidIsoDate(value: string): boolean {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
 }
 
-export function resolveProjectId(projName: string, projects: ProjectOption[]): string | undefined {
+export function resolveProjectId(
+  projName: string,
+  projects: ProjectOption[],
+  explicitProjId?: string,
+): string | undefined {
+  if (explicitProjId && projects.some(p => p.id === explicitProjId)) {
+    return explicitProjId
+  }
   const normalized = projName.trim()
   if (!normalized) return undefined
   return projects.find(p => p.name.trim() === normalized)?.id
@@ -45,8 +52,13 @@ export function validateField(
       return ''
     case 'shift':
       return (SHIFT_OPTIONS as readonly string[]).includes(raw) ? '' : '仅支持双班、单班或无'
-    case 'proj':
-      return resolveProjectId(raw, projects) ? '' : '数据库未匹配'
+    case 'proj': {
+      if (resolveProjectId(raw, projects, row.projId)) return ''
+      if (row.matchConfidence === 'ambiguous' && (row.candidateProjectIds?.length ?? 0) > 0) {
+        return `命中 ${row.candidateProjectIds!.length} 个相似项目，请点击选择确认`
+      }
+      return '数据库未匹配'
+    }
     case 'n': {
       const val = Number(raw)
       return Number.isFinite(val) && val > 0 ? '' : '张数须大于 0'

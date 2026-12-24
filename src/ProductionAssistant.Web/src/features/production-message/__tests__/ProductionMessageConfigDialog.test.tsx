@@ -66,6 +66,21 @@ describe('ProductionMessagePage shell & ProductionMessageConfigDialog', () => {
         return {
           state: 'missing_columns',
           message: '部分列缺失',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLinkProj',
+            linkFieldName: '项目',
+            resolvedRoles: {
+              projectName: { fieldId: 'fldProj', fieldName: '项目' },
+              workOrder: { fieldId: 'fldWo', fieldName: '工作令' },
+              customer: { fieldId: 'fldCust', fieldName: '用户' },
+              product: { fieldId: 'fldProd', fieldName: '产品' },
+              status: { fieldId: 'fldStatus', fieldName: '状态' },
+            },
+          },
           cuttingColumns: [
             { name: '业务', column: '业务', group: 'business', status: 'ready', present: true, expectedType: 'singleLineText', detail: '就绪' },
             { name: '同步状态', column: '同步状态', group: 'metadata', status: 'options_missing', present: true, expectedType: 'singleSelect', missingOptions: ['状态未知'], detail: '缺少选项：状态未知' },
@@ -73,17 +88,29 @@ describe('ProductionMessagePage shell & ProductionMessageConfigDialog', () => {
           projectColumns: [
             { role: 'projectName', name: '项目名称（项目）', column: '项目', group: 'project', status: 'ready', present: true, expectedType: 'formula', detail: '已映射「项目」' },
           ],
-          resolvedProjectFields: { projectName: '项目', workOrder: '工作令', customer: '用户' },
+          resolvedProjectFields: { projectName: '项目', workOrder: '工作令', customer: '用户', product: '产品', status: '状态' },
+          projects: [
+            { id: 'rec1', name: '滨海项目A', workOrder: 'WO-001', customer: '某客户', product: '门座起重机', status: '生产' },
+          ],
+          projectsUpdatedAt: '2026-12-24T08:00:00.000Z',
+          projectLoadError: null,
+          syncRuleSummary: {
+            enabled: true,
+            displayName: '滨海公司-下料',
+            reportPath: ['制造部日报管理', '滨海公司', '下料'],
+            offsetDays: 0,
+            skipIfUnchanged: true,
+            fields: [
+              { cell: 'L1', label: '班次', source: 'record.shift', onEmpty: 'keep' },
+              { cell: 'E7', label: '工作令', source: 'project.workOrder', onEmpty: 'keep' },
+              { cell: 'F7', label: '用户', source: 'project.customer', onEmpty: 'keep' },
+              { cell: 'G7', label: '张数', source: 'record.n', format: 'integer', onEmpty: 'keep' },
+              { cell: 'H7', label: '重量', source: 'record.w', format: 'number:2', onEmpty: 'fail' },
+            ],
+            configPath: 'C:\\data\\intranet-sync.yaml',
+          },
           intranetConfigExists: true,
           intranetConfigSummary: '滨海公司-下料',
-        }
-      }
-      if (op === 'data.queryTable') {
-        return {
-          succeeded: true,
-          records: [
-            { recordId: 'rec1', fields: { 项目: '滨海项目A', 工作令: 'WO-001', 用户: '某客户' } },
-          ],
         }
       }
       if (op === 'intranet.openSyncConfig') {
@@ -137,7 +164,7 @@ describe('ProductionMessagePage shell & ProductionMessageConfigDialog', () => {
     expect(document.querySelector('[role="dialog"][aria-labelledby="pm-config-title"]')).toBeNull()
   })
 
-  it('renders flat schema check, persists switch toggles, refreshes projects, opens sync config, and deep-links settings', async () => {
+  it('hides manual table selects in healthy state, renders 5-cell rules UI, refreshes projects, and deep-links settings', async () => {
     const openSettingsSpy = vi.spyOn(navigation, 'openSettingsRoute').mockImplementation(() => true)
 
     await act(async () => {
@@ -151,12 +178,25 @@ describe('ProductionMessagePage shell & ProductionMessageConfigDialog', () => {
         </LocalDataProvider>,
       )
     })
+    await act(async () => { await Promise.resolve() })
 
     await act(async () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="配置"]')!.click()
     })
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-labelledby="pm-config-title"]')!
+    // Healthy state hides manual binding dropdowns & save button
+    expect(dialog.textContent).not.toContain('保存绑定')
+    expect(dialog.textContent).toContain('自动关联：项目（生产管理）')
+    expect(dialog.textContent).toContain('已缓存 1 个项目')
+    // 5-cell business rules UI
+    expect(dialog.textContent).toContain('填报规则 · 滨海公司-下料')
+    expect(dialog.textContent).toContain('L1')
+    expect(dialog.textContent).toContain('E7')
+    expect(dialog.textContent).toContain('关联项目 / 工作令')
+    expect(dialog.textContent).toContain('H7')
+    expect(dialog.textContent).toContain('空值拦截')
+
     const checkBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('核对列结构'))!
     await act(async () => { checkBtn.click(); await Promise.resolve() })
 
@@ -171,11 +211,11 @@ describe('ProductionMessagePage shell & ProductionMessageConfigDialog', () => {
     expect(JSON.parse(localStorage.getItem('pa.production-message.config.v1') || '{}').autoSyncFineReport).toBe(true)
     expect(dialog.textContent).toContain('已保存')
 
-    const refreshProjBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('刷新项目表'))!
+    const refreshProjBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('刷新项目缓存'))!
     await act(async () => { refreshProjBtn.click(); await Promise.resolve() })
-    expect(toastMock.success).toHaveBeenCalledWith('已刷新 1 条项目数据')
+    expect(toastMock.success).toHaveBeenCalledWith('已刷新项目缓存')
 
-    const openFileBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('打开文件'))!
+    const openFileBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('查看底层规则文件'))!
     await act(async () => { openFileBtn.click(); await Promise.resolve() })
     expect(invokeMock).toHaveBeenCalledWith('intranet.openSyncConfig', {})
     expect(toastMock.success).toHaveBeenCalledWith('已在资源管理器中定位同步规则文件')
@@ -185,5 +225,63 @@ describe('ProductionMessagePage shell & ProductionMessageConfigDialog', () => {
     await act(async () => { manageBtns[1].click() })
     expect(document.querySelector('[role="dialog"][aria-labelledby="pm-config-title"]')).toBeNull()
     expect(openSettingsSpy).toHaveBeenCalledWith({ item: 'intranet' })
+  })
+
+  it('displays explicit error instead of silent 0 count when project loading fails', async () => {
+    invokeMock.mockImplementation(async (op: string) => {
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          usesBusinessSections: false,
+          businessSections: [],
+          sources: [],
+          selected: { cutting: 'tblCut' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLinkProj',
+            linkFieldName: '项目',
+            resolvedRoles: {},
+          },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: null,
+          projectLoadError: '读取项目表失败：Teable HTTP 403',
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    await act(async () => {
+      root.render(
+        <LocalDataProvider>
+          <PageActiveProvider active={true}>
+            <RouteParamsProvider params={{}}>
+              <ProductionMessagePage />
+            </RouteParamsProvider>
+          </PageActiveProvider>
+        </LocalDataProvider>,
+      )
+    })
+    await act(async () => { await Promise.resolve() })
+
+    expect(container.textContent).toContain('读取项目表失败：Teable HTTP 403')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="配置"]')!.click()
+    })
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-labelledby="pm-config-title"]')!
+    expect(dialog.textContent).toContain('读取项目表失败：Teable HTTP 403')
+    expect(dialog.textContent).not.toContain('已缓存 0 个项目')
   })
 })
