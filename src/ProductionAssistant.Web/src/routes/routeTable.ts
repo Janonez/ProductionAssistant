@@ -104,7 +104,7 @@ export const NAVIGATION_PLAN: { category: string; items: NavigationEntry[] }[] =
 export type GlobalConnectionId = 'tencent' | 'intranet' | 'teable'
 
 export const MODULE_CONNECTIONS: Partial<Record<string, readonly GlobalConnectionId[]>> = {
-  'production-message': ['teable'],
+  'production-message': ['teable', 'intranet'],
   'daily-weld': ['teable'],
   'daily-report:notion_fill': ['teable'],
   'daily-report:daily_report': ['teable'],
