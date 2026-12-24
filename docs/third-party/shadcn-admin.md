@@ -123,3 +123,8 @@ Tailwind CSS / Vite 插件锁定 `4.2.2`；插件声明支持 Vite `^5.2.0 || ^6
 
 - 新增 `components/ui/checkbox.tsx`，保留 shadcn/ui 固定提交 `8ab27715521cbd4f87ae6886cd989cbb678f6de7` 的结构、样式和键盘交互。沿用既有 Label，并将 Checkbox 的聚合 Radix 导入换成独立包，适配本地 `cn` 路径。 [官方 Checkbox 源码](https://github.com/shadcn-ui/ui/blob/8ab27715521cbd4f87ae6886cd989cbb678f6de7/apps/v4/registry/new-york-v4/ui/checkbox.tsx) · [MIT 许可](shadcn-ui-LICENSE.txt)
 - 新增固定依赖 `@radix-ui/react-checkbox@1.3.3`，支持项目现有 React 19。继续使用已有 Lucide、Button、Dialog、Label 和 Skeleton。 [Checkbox 文档](https://ui.shadcn.com/docs/components/radix/checkbox) · [Label 文档](https://ui.shadcn.com/docs/components/radix/label)
+
+## 生产消息工作台 Command 与 ContextMenu（PM2）
+
+- 新增 `components/ui/{command,context-menu}.tsx`，取自 shadcn/ui 固定提交 `8ab27715521cbd4f87ae6886cd989cbb678f6de7` 的 `apps/v4/registry/new-york-v4/ui/{command,context-menu}.tsx`，保留官方导出、结构、键盘导航与样式。仅将 `cn` / `Dialog` 改为本地相对导入，将 `context-menu.tsx` 的聚合 `radix-ui` 替换为 `@radix-ui/react-context-menu`，并在 `ContextMenuContent` 的 `Portal` 内包裹既有 `PortalSurface` 以维持主题与纯实底表面边界（零 `backdrop-filter`）。[MIT 许可](shadcn-ui-LICENSE.txt)
+- 新增锁定直接依赖 `cmdk@1.1.1` 与 `@radix-ui/react-context-menu@2.5.1`，均原生声明支持 React 19，未升级 React / Vite / TypeScript / Tailwind 等既有框架。
