@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138），以及生产消息重构切片 **PM0**（契约与纯解析引擎）、**PM1**（`PageShell` `workspace` 1440px 全宽锁高壳层、实时目录绑定、`C1.1c` 保活接参、纯实底居中配置 Dialog 与 `production.checkSchema` / `intranet.openSyncConfig`，白名单 `M = 94`）与 **PM2**（「录入」页 3:7 解耦双面工作台、shadcn `command` / `context-menu`、IME 门控、Combobox、右键删行与 Sonner 4.5s 撤销、草稿持久化，白名单维持 `M = 94`）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138），以及生产消息重构切片 **PM0**（契约与纯解析引擎）、**PM1**（`PageShell` `workspace` 1440px 全宽锁高壳层、实时目录绑定、`C1.1c` 保活接参、纯实底居中配置 Dialog 与 `production.checkSchema` / `intranet.openSyncConfig`，白名单 `M = 94`）、**PM2**（「录入」页 3:7 解耦双面工作台、shadcn `command` / `context-menu`、IME 门控、Combobox、右键删行与 Sonner 4.5s 撤销、草稿持久化，白名单维持 `M = 94`）与 **PM2.5**（下料表 `项目` Link 元数据 `options.foreignTableId` 自动推导项目表、BFF 全量分页投影 5 原子列与 Fail-Fast 项目缓存共享、多字段简称实体消歧与 Combobox 置顶候选裁决、右栏 78px 排班防裁切与项目单行截断 Tooltip、配置弹窗隐式绑定与业务化 5 格填报规则 UI，白名单维持 `M = 94`）。
 - **数据层重构**：切片 1–5 已完成并验收（详见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **推进生产消息重构下一顺位切片 PM2.5（架构与布局纠偏）与 PM3**：在 `main` 切出 `codex/production-message-pm2.5`，修复 `data.queryTable` `fieldId` 列名映射与 `recordId` 透传、共享项目主表缓存计数及 7 项布局与交互细节，验收合入后再推进 PM3（`Write-Then-Patch` 与 FineReport 5 步差量同步）。
+1. **推进生产消息重构下一顺位切片 PM3**：在 `main` 切出 `codex/production-message-pm3`，落地 `Write-Then-Patch`、`manyOne/manyMany` Link 区分写入、`FineReportSessionGate` 跨操作锁与 FineReport 5 步差量同步（`L1/E7/F7/G7/H7`）。
 2. **老业务模块数据层迁移与生产消息方案调整（按需）**：按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、生产消息、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
@@ -22,6 +22,7 @@
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
 
+- `2026-12-24`：完成生产消息重构切片 **PM2.5**：通过下料表 `项目` Link 元数据 `options.foreignTableId` 自动推导关联项目表，扩展 `production.checkSchema({ includeProjects?: boolean })` 实现 BFF 全量分页投影真实 `recXXXX` id 与 5 原子列（`项目/工作令/用户/产品/状态`）及结构化 `syncRuleSummary`；移除前端 `.catch(() => {})` 并共享项目缓存与 Fail-Fast 报错状态；落地 `entity-resolution.ts` 多字段实体消歧与 Combobox 置顶候选裁决；修复右栏 78px 排班裁切与项目单行截断 Tooltip；配置弹窗健康态隐藏内部绑定表单并改为类集团填报的结构化 5 格规则 UI；白名单维持 `M = 94`。
 - `2026-12-24`：完成生产消息重构切片 **PM2**：安装并规范化纯实底 shadcn `command` 与 `context-menu`（零毛玻璃），落地「录入」页 3:7 解耦双面工作台（左栏活态输入槽 + `Backdrop` + IME 门控 + 尾随换行哨兵、右栏固定 38px 核对表、排班受控 3 选项、项目列 Combobox、Hover-to-Select、右键菜单 + Sonner 4.5s 撤销、仅滚左栏内层的聚焦溯源、草稿持久化，生产态去除示例按钮），守护 `C1.1c` 保活接参并迁移 `App.test.tsx`，白名单维持 `M = 94`。
 - `2026-12-24`：完成生产消息重构切片 **PM1**：扩展 `PageShell` `workspace` 全宽锁高变体（豁免 800px 限制，最大 1440px，不影响 `default` 变体）；改造 `production.getBindings / saveBindings` 接入 `TeableDataProvider.GetCatalogAsync` 实时完整目录与离线降级；新增只读操作 `production.checkSchema`（五态诊断、下料表 10 列及 `singleSelect` 选项校验与项目主表 3 角色校验）与 `intranet.openSyncConfig`（补建默认 `intranet-sync.yaml` 并资源管理器定位）；落地持久顶栏（「录入 | 记录」分段器 + `⚙`）与纯实底居中配置 Dialog，保留 `C1.1c` 保活接参并更新 `routeTable` 与 3 处白名单断言（`M = 94`）。
 - `2026-12-24`：完成生产消息重构切片 **PM0**：交付前端 TypeScript 数据契约、纯函数解析/跨年推断/校验/LCS 行身份锚定/精准删块与草稿持久化引擎，扩展后端 `NotionSettings` 与 `ProductionMessageMapping`（支持存量项目主表映射与下料表增量 5 列枚举规格），并新增 `IntranetSyncConfigStore`（`intranet-sync.yaml` 零依赖读写与校验）；白名单维持 `N = 92`。

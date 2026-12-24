@@ -8,21 +8,28 @@ import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import { SettingsDeepLinkHint } from '../settings/SettingsDeepLinkHint'
-import { fetchProjectMasterOptions } from './api'
+import { checkSchema, loadProductionSchemaAndProjects } from './api'
 import {
   loadProductionDraft,
   loadProductionMsgConfig,
   saveProductionDraft,
 } from './draft-storage'
+import { resolveProjectCandidates } from './entity-resolution'
 import { parseCuttingLine } from './parser'
 import { ProductionMessageConfigDialog } from './ProductionMessageConfigDialog'
 import { RawMessageEditorPane, type WorkbenchFilterMode } from './RawMessageEditorPane'
 import { StagingReviewTablePane } from './StagingReviewTablePane'
-import { markDirtyField, reconcileStagingRows, removeRowsFromText } from './staging-sync'
+import {
+  applyProjectResolutionToRows,
+  markDirtyField,
+  reconcileStagingRows,
+  removeRowsFromText,
+} from './staging-sync'
 import type {
   EditableFieldKey,
   ProductionBindingsState,
   ProductionMsgConfig,
+  ProductionSchemaCheckResult,
   ProjectOption,
   StagingRow,
 } from './types'
@@ -56,7 +63,10 @@ export default function ProductionMessagePage({
 
   const [bindings, setBindings] = useState<ProductionBindingsState>()
   const [bindingError, setBindingError] = useState('')
+  const [schemaResult, setSchemaResult] = useState<ProductionSchemaCheckResult>()
   const [projects, setProjects] = useState<ProjectOption[]>([])
+  const [projectsUpdatedAt, setProjectsUpdatedAt] = useState('')
+  const [projectLoadError, setProjectLoadError] = useState('')
   const [projectsLoading, setProjectsLoading] = useState(false)
 
   const initialDraftRef = useRef(loadProductionDraft())
@@ -88,6 +98,35 @@ export default function ProductionMessagePage({
   const projectMapRef = useRef(projectMap)
   projectMapRef.current = projectMap
 
+  const projectsRef = useRef(projects)
+  projectsRef.current = projects
+
+  const refreshSchemaAndProjects = useCallback(async (includeProjects = true) => {
+    if (!serviceReady) return
+    setProjectsLoading(true)
+    try {
+      const result = includeProjects
+        ? await loadProductionSchemaAndProjects()
+        : await checkSchema({ includeProjects: false })
+      setSchemaResult(result)
+      if (result.projectLoadError) {
+        setProjectLoadError(result.projectLoadError)
+      } else {
+        setProjectLoadError('')
+      }
+      if (Array.isArray(result.projects)) {
+        const nextProjects = result.projects
+        setProjects(nextProjects)
+        setProjectsUpdatedAt(result.projectsUpdatedAt || new Date().toISOString())
+        setRows((current) => applyProjectResolutionToRows(current, nextProjects))
+      }
+    } catch (cause) {
+      setProjectLoadError(errorText(cause))
+    } finally {
+      setProjectsLoading(false)
+    }
+  }, [serviceReady])
+
   const refreshBindings = useCallback(async (force = false) => {
     if (!serviceReady) return
     try {
@@ -116,47 +155,10 @@ export default function ProductionMessagePage({
     }
   }, [local, serviceReady])
 
-  const projectMasterTableId =
-    bindings?.projectMasterTableId || bindings?.selected?.projectMaster || bindings?.projectMaster?.tableId || ''
-
-  const resolvedProjectFields = useMemo(() => {
-    const mappings = bindings?.projectFieldMappings
-    if (!mappings) return undefined
-    return {
-      projectName: mappings.projectName,
-      workOrder: mappings.workOrder,
-      customer: mappings.customer,
-    }
-  }, [bindings?.projectFieldMappings])
-
   useEffect(() => {
-    if (!serviceReady || !projectMasterTableId) {
-      setProjectsLoading(false)
-      return
-    }
-    let active = true
-    setProjectsLoading(true)
-    fetchProjectMasterOptions(projectMasterTableId, resolvedProjectFields)
-      .then((items) => {
-        if (!active) return
-        setProjects(items)
-        setRows((current) =>
-          current.map((row) => ({
-            ...row,
-            projId: resolveProjectId(row.proj, items) ?? row.projId,
-          })),
-        )
-      })
-      .catch(() => {
-        // Keep previously cached project options if fetch fails.
-      })
-      .finally(() => {
-        if (active) setProjectsLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [serviceReady, projectMasterTableId, resolvedProjectFields])
+    if (!serviceReady || !bindings) return
+    void refreshSchemaAndProjects(Boolean(bindings.cutting?.bound))
+  }, [serviceReady, bindings, refreshSchemaAndProjects])
 
   // C1.1c keep-alive parameter handoff: never overwrite uncommitted draft.
   useEffect(() => {
@@ -187,7 +189,7 @@ export default function ProductionMessagePage({
       setRows((prevRows) =>
         reconcileStagingRows(nextText, prevRows, {
           stripChatHeader,
-          projectMap: projectMapRef.current,
+          projects: projectsRef.current,
         }),
       )
     },
@@ -318,13 +320,25 @@ export default function ProductionMessagePage({
       current.map((row) => {
         if (row.id !== rowId || row.manual) return row
         const parsed = parseCuttingLine(row.src)
+        const resolution = resolveProjectCandidates(parsed.proj, projects)
+        const resolvedProj = resolution.status === 'auto' && resolution.matched
+          ? resolution.matched.name
+          : parsed.proj
+        const resolvedProjId = resolution.status === 'auto' && resolution.matched
+          ? resolution.matched.id
+          : undefined
+        const candidateProjectIds = resolution.status === 'ambiguous'
+          ? resolution.candidates.map((c) => c.id)
+          : undefined
         return {
           ...row,
           date: parsed.date,
           biz: parsed.biz,
           shift: parsed.shift,
-          proj: parsed.proj,
-          projId: resolveProjectId(parsed.proj, projects),
+          proj: resolvedProj,
+          projId: resolvedProjId,
+          matchConfidence: resolution.status,
+          candidateProjectIds,
           n: parsed.n,
           w: parsed.w,
           dirtyFields: {},
@@ -360,7 +374,7 @@ export default function ProductionMessagePage({
         ? remainingRows
         : reconcileStagingRows(nextText, remainingRows, {
             stripChatHeader: config.stripChatHeader,
-            projectMap: projectMapRef.current,
+            projects: projectsRef.current,
           }),
     )
 
@@ -401,7 +415,12 @@ export default function ProductionMessagePage({
     }
   }
 
-  const projectMasterBound = Boolean(projectMasterTableId)
+  const projectMasterBound = Boolean(
+    schemaResult?.derivedProjectTable?.tableId ||
+    bindings?.projectMasterTableId ||
+    bindings?.selected?.projectMaster ||
+    bindings?.projectMaster?.tableId,
+  )
 
   return (
     <PageShell variant="workspace" data-shadcn-surface="">
@@ -478,6 +497,7 @@ export default function ProductionMessagePage({
               rows={rows}
               projects={projects}
               projectsLoading={projectsLoading}
+              projectLoadError={projectLoadError}
               projectMasterBound={projectMasterBound}
               config={config}
               filterMode={filterMode}
@@ -498,6 +518,7 @@ export default function ProductionMessagePage({
               onCopyRowSource={handleCopyRowSource}
               onDeleteRow={handleDeleteRow}
               onOpenConfig={() => setConfigOpen(true)}
+              onRetryProjects={() => refreshSchemaAndProjects(true)}
               onSubmitReadyRows={handleSubmitReadyRows}
               submitting={submitting}
             />
@@ -521,10 +542,15 @@ export default function ProductionMessagePage({
         open={configOpen}
         onOpenChange={setConfigOpen}
         bindings={bindings}
+        schemaResult={schemaResult}
+        projects={projects}
+        projectsUpdatedAt={projectsUpdatedAt}
+        projectLoadError={projectLoadError}
+        projectsLoading={projectsLoading}
         serviceReady={serviceReady}
         onBindingsUpdated={() => refreshBindings(true)}
+        onRefreshSchemaAndProjects={() => refreshSchemaAndProjects(Boolean(bindings?.cutting?.bound))}
         onConfigChanged={handleConfigChanged}
-        onProjectsRefreshed={handleProjectsRefreshed}
       />
     </PageShell>
   )

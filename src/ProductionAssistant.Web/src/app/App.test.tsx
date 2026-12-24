@@ -48,13 +48,28 @@ describe('connected production message workflow', () => {
           selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
         })
       }
-      if (operation === 'data.queryTable') {
+      if (operation === 'production.checkSchema') {
         return Promise.resolve({
-          succeeded: true,
-          records: [
-            { recordId: 'recProj1', fields: { 项目: '新疆新业气化炉', 工作令: 'WO-001', 用户: '新疆新业' } },
-            { recordId: 'recProj2', fields: { 项目: '青岛海湾合成气', 工作令: 'WO-002', 用户: '青岛海湾' } },
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLinkProj',
+            linkFieldName: '项目',
+            resolvedRoles: {},
+          },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+            { id: 'recProj2', name: '青岛海湾合成气', workOrder: 'WO-002', customer: '青岛海湾', product: '合成气', status: '生产' },
           ],
+          projectsUpdatedAt: '2026-12-24T08:00:00.000Z',
+          projectLoadError: null,
+          intranetConfigExists: true,
         })
       }
       return Promise.resolve({})
@@ -164,15 +179,12 @@ describe('production message Demo UI', () => {
       await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.startsWith(value))!.click() })
     }
     await choose('目标数据表（下料）', '下料数据库')
-    await choose('项目主表', '项目')
     const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === '保存绑定')!
     expect(save.disabled).toBe(false)
     expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('当前版本暂不支持在此保存绑定')
     await act(async () => { save.click(); await Promise.resolve() })
     expect(invoke).toHaveBeenCalledWith('production.saveBindings', {
       cutting: 'cutting',
-      projectMasterTableId: 'proj',
-      projectMasterTableName: '项目',
     }, 120000)
 
     await act(async () => { root.unmount() })
@@ -202,7 +214,7 @@ describe('production message Demo UI', () => {
     await act(async () => { await vi.dynamicImportSettled() })
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="配置"]')!.click() })
 
-    expect(document.querySelectorAll('.pm-config-dialog [data-slot="select-trigger"]')).toHaveLength(2)
+    expect(document.querySelectorAll('.pm-config-dialog [data-slot="select-trigger"]')).toHaveLength(1)
     const cutting = document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="目标数据表（下料）"]')!
     await act(async () => { cutting.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
     expect(document.body.textContent).toContain('本地生产表')
