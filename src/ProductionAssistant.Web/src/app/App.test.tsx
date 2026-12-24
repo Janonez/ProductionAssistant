@@ -311,10 +311,10 @@ describe('connected production message workflow', () => {
     expect(container.textContent).toContain('入库完成')
     const progress = container.querySelector('[data-slot="badge"][role="status"][aria-label="生产消息入库进度"]')
     expect(progress?.textContent).toBe('第 3 步 · 完成')
-    const binding = button('数据库绑定')
+    const binding = container.querySelector<HTMLButtonElement>('button[aria-label="配置"]')!
     expect(binding.disabled).toBe(false)
     await act(async () => { binding.click() })
-    expect(document.querySelector('[role="dialog"][aria-labelledby="binding-title"]')).toBeTruthy()
+    expect(document.querySelector('[role="dialog"][aria-labelledby="pm-config-title"]')).toBeTruthy()
     expect(container.querySelector('.complete-icon svg')).toBeTruthy()
   })
 
@@ -370,7 +370,21 @@ describe('production message Demo UI', () => {
     const container = document.createElement('div')
     document.body.append(container)
     invoke.mockReset().mockImplementation((operation: string) => operation === 'production.getBindings'
-      ? Promise.resolve({ configured: true, cutting: { bound: false, name: '', path: '' }, towerDaily: { bound: false, name: '', path: '' }, usesBusinessSections: true, businessSections: ['下料数据库', '塔筒产线数据库'], sources: [{ id: 'cutting', name: '下料数据库', path: '数据库/下料数据库/下料数据库', businessSection: '下料数据库' }, { id: 'tower', name: '塔筒产线数据库', path: '数据库/塔筒产线数据库/塔筒产线数据库', businessSection: '塔筒产线数据库' }], selected: {} })
+      ? Promise.resolve({
+        configured: true,
+        catalogStatus: 'live',
+        cutting: { bound: false, name: '', path: '' },
+        towerDaily: { bound: false, name: '', path: '' },
+        projectMaster: { bound: false, tableId: '', name: '' },
+        tables: [
+          { tableId: 'cutting', name: '下料数据库', baseId: 'bse1', baseName: '生产管理', path: '生产管理/下料数据库' },
+          { tableId: 'proj', name: '项目', baseId: 'bse1', baseName: '生产管理', path: '生产管理/项目' },
+        ],
+        usesBusinessSections: false,
+        businessSections: [],
+        sources: [],
+        selected: {},
+      })
       : Promise.resolve({}))
     const { App } = await import('./App')
     const root = createRoot(container)
@@ -386,55 +400,62 @@ describe('production message Demo UI', () => {
     expect(route?.querySelector('[data-slot=card] [data-slot=separator]')).toBeTruthy()
     const progress = container.querySelector('[data-slot="badge"][role="status"][aria-label="生产消息入库进度"]')
     expect(progress?.textContent).toBe('第 1 步 · 录入消息')
-    const templateConfig = [...container.querySelectorAll('main button')].find(button => button.textContent === '数据库绑定') as HTMLButtonElement
-    expect(templateConfig.getAttribute('aria-haspopup')).toBe('dialog')
-    expect(templateConfig.disabled).toBe(false)
+    const configButton = container.querySelector<HTMLButtonElement>('button[aria-label="配置"]')!
+    expect(configButton.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(configButton.disabled).toBe(false)
     expect(container.querySelector<HTMLTextAreaElement>('textarea[data-slot="textarea"][aria-label="原始消息"]')?.value).toBe('')
     expect(invoke).toHaveBeenCalledWith('production.getBindings')
 
-    await act(async () => { templateConfig.click() })
+    await act(async () => { configButton.click() })
     async function choose(label: string, value: string) {
       const trigger = document.querySelector<HTMLButtonElement>(`[role="dialog"] [role="combobox"][aria-label="${label}"]`)!
       await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
-      await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent === value)!.click() })
+      await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.startsWith(value))!.click() })
     }
-    await choose('下料业务板块', '下料数据库')
-    await choose('塔筒业务板块', '塔筒产线数据库')
-    await choose('下料主数据库', '下料数据库')
-    await choose('塔筒产线主数据库', '塔筒产线数据库')
+    await choose('目标数据表（下料）', '下料数据库')
+    await choose('项目主表', '项目')
     const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === '保存绑定')!
     expect(save.disabled).toBe(false)
     expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('当前版本暂不支持在此保存绑定')
     await act(async () => { save.click(); await Promise.resolve() })
-    expect(invoke).toHaveBeenCalledWith('production.saveBindings', { cutting: 'cutting', towerDaily: 'tower' }, 120000)
+    expect(invoke).toHaveBeenCalledWith('production.saveBindings', {
+      cutting: 'cutting',
+      projectMasterTableId: 'proj',
+      projectMasterTableName: '项目',
+    }, 120000)
 
     await act(async () => { root.unmount() })
     container.remove()
   })
 
   it('allows choosing databases but blocks saving when the operation is unavailable', async () => {
+    vi.spyOn(operationAvailability, 'isOperationAvailable').mockReturnValue(false)
     history.replaceState({}, '', '?route=production-message')
     const container = document.createElement('div')
     document.body.append(container)
     invoke.mockReset().mockImplementation((operation: string) => operation === 'production.getBindings'
-      ? Promise.resolve({ configured: true, cutting: { bound: false, name: '', path: '' }, towerDaily: { bound: false, name: '', path: '' }, usesBusinessSections: false, businessSections: [], sources: [{ id: 'local', name: '本地生产表', path: '本地生产表', businessSection: '' }], selected: {} })
+      ? Promise.resolve({
+        configured: true,
+        catalogStatus: 'live',
+        cutting: { bound: false, name: '', path: '' },
+        towerDaily: { bound: false, name: '', path: '' },
+        usesBusinessSections: false,
+        businessSections: [],
+        sources: [{ id: 'local', name: '本地生产表', path: '本地生产表', businessSection: '' }],
+        selected: {},
+      })
       : Promise.resolve({}))
     const { App } = await import('./App')
     const root = createRoot(container)
     await act(async () => { root.render(<App />) })
     await act(async () => { await vi.dynamicImportSettled() })
-    await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('main button')].find(button => button.textContent === '数据库绑定')!.click() })
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="配置"]')!.click() })
 
-    expect(document.querySelectorAll('.pm-binding-dialog [data-slot="select-trigger"]')).toHaveLength(2)
-    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('下料业务板块')
-    const cutting = document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="下料主数据库"]')!
+    expect(document.querySelectorAll('.pm-config-dialog [data-slot="select-trigger"]')).toHaveLength(2)
+    const cutting = document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="目标数据表（下料）"]')!
     await act(async () => { cutting.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
     expect(document.body.textContent).toContain('本地生产表')
-    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-    const tower = document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="塔筒产线主数据库"]')!
-    await act(async () => { tower.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
     await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent === '本地生产表')!.click() })
-    expect(tower.textContent).toContain('本地生产表')
     const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === '保存绑定')!
     expect(save.disabled).toBe(true)
     const hint = document.querySelector('#binding-save-unavailable')

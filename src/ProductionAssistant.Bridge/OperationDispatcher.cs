@@ -129,8 +129,10 @@ public sealed partial class OperationDispatcher
             "production.parse" => await ParseAsync(payload, cancellationToken),
             "production.check" => await ImportAsync(payload, checkOnly: true, cancellationToken),
             "production.write" => await ImportAsync(payload, checkOnly: false, cancellationToken),
-            "production.getBindings" => GetBindings(),
-            "production.saveBindings" => await SaveBindingsAsync(payload, cancellationToken),
+            "production.getBindings" => await GetProductionBindingsAsync(cancellationToken),
+            "production.saveBindings" => await SaveProductionBindingsAsync(payload, cancellationToken),
+            "production.checkSchema" => await CheckProductionSchemaAsync(cancellationToken),
+            "intranet.openSyncConfig" => OpenIntranetSyncConfig(),
             "weld.getState" => GetWeldState(),
             "weld.generate" => GenerateWeld(payload),
             "weld.saveBinding" => await SaveWeldBindingAsync(payload, cancellationToken),
@@ -359,72 +361,6 @@ public sealed partial class OperationDispatcher
             }),
             requiredMonths
         };
-    }
-
-    private static object GetBindings()
-    {
-        var settings = BusinessDatabaseSettingsStore.Load();
-        var catalog = DatabaseSourceCatalog.Create(AppServices.DatabaseProvider.GetSources());
-        return new
-        {
-            configured = settings.ConnectionConfigured,
-            cutting = ToBindingTarget(FindTarget(settings, ProductionMessageKinds.CuttingModuleKey), settings.CachedDataSources),
-            towerDaily = ToBindingTarget(FindTarget(settings, ProductionMessageKinds.TowerDailyModuleKey), settings.CachedDataSources),
-            usesBusinessSections = catalog.UsesBusinessSections,
-            businessSections = catalog.BusinessSections,
-            sources = catalog.Sources.Select(source => new { source.Id, source.Name, source.Path, businessSection = source.BusinessSection }),
-            selected = new Dictionary<string, string>
-            {
-                ["cutting"] = CurrentTargetId(settings, ProductionMessageKinds.CuttingModuleKey),
-                ["towerDaily"] = CurrentTargetId(settings, ProductionMessageKinds.TowerDailyModuleKey)
-            }
-        };
-    }
-
-    private static string CurrentTargetId(NotionSettings settings, string key)
-    {
-        var id = FindTarget(settings, key)?.Id ?? string.Empty;
-        return settings.CachedDataSources.Any(source => source.Id == id) ? id : string.Empty;
-    }
-
-    private static object ToBindingTarget(
-        NotionTargetSettings? target,
-        IReadOnlyList<NotionDataSourceOption> sources) => new
-    {
-        bound = target is not null && sources.Any(source => source.Id == target.Id),
-        name = target?.Name ?? string.Empty,
-        path = target?.Path ?? string.Empty
-    };
-
-    private static async Task<object> SaveBindingsAsync(JsonElement payload, CancellationToken cancellationToken)
-    {
-        var settings = BusinessDatabaseSettingsStore.Load();
-        if (!settings.ConnectionConfigured) throw new InvalidOperationException("请先在原版设置页配置 Teable 连接。");
-        var selections = new Dictionary<string, string>
-        {
-            ["cutting"] = ReadString(payload, "cutting"),
-            ["towerDaily"] = ReadString(payload, "towerDaily")
-        };
-        if (string.IsNullOrWhiteSpace(selections["towerDaily"]))
-            throw new InvalidOperationException("请选择塔筒产线主数据库。");
-        var sources = selections.ToDictionary(pair => pair.Key,
-            pair => string.IsNullOrWhiteSpace(pair.Value) ? null : settings.CachedDataSources.FirstOrDefault(source => source.Id == pair.Value));
-        if (sources.Where(pair => !string.IsNullOrWhiteSpace(selections[pair.Key])).Any(pair => pair.Value is null))
-            throw new InvalidOperationException("选择的数据源已不在缓存中，请先刷新 Teable 数据源。");
-
-        var bindings = new List<NotionTargetSettings>();
-        if (sources["cutting"] is not null)
-            bindings.Add(await BuildBindingAsync(settings.Token, sources["cutting"]!, ProductionMessageKinds.CuttingModuleKey, "生产消息 · 下料日报库", ProductionMessageKind.MaterialCutting, cancellationToken));
-        bindings.Add(await BuildBindingAsync(settings.Token, sources["towerDaily"]!, ProductionMessageKinds.TowerDailyModuleKey, "生产消息 · 塔筒产线日报库", ProductionMessageKind.TowerLineDaily, cancellationToken));
-        settings.Targets.RemoveAll(target => target.ModuleKey == ProductionMessageKinds.CuttingModuleKey && sources["cutting"] is null);
-        settings.Targets.RemoveAll(target => target.ModuleKey is ProductionMessageKinds.TowerMonthlyModuleKey or ProductionMessageKinds.TowerYearlyModuleKey);
-        foreach (var binding in bindings)
-        {
-            var index = settings.Targets.FindIndex(target => target.ModuleKey == binding.ModuleKey);
-            if (index < 0) settings.Targets.Add(binding); else settings.Targets[index] = binding;
-        }
-        BusinessDatabaseSettingsStore.Save(settings);
-        return new { saved = true };
     }
 
     private static async Task<NotionTargetSettings> BuildBindingAsync(

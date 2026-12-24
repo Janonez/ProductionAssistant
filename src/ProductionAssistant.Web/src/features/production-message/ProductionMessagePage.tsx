@@ -1,8 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { CalendarIcon, Check, Plus, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { CalendarIcon, Check, FileText, Plus, RefreshCw, Settings } from "lucide-react";
 import { zhCN } from "date-fns/locale/zh-CN";
 import { invoke } from "../../bridge/index";
-import { isOperationAvailable } from "../../app/operationAvailability";
 import { useLocalData } from "../../app/LocalData";
 import { useActiveRouteParams, usePageActive } from "../../components/layout/HeaderActionsContext";
 import { PageShell } from "../../components/layout/PageShell";
@@ -18,19 +17,18 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "..
 import { Label } from "../../components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "../../components/ui/radio-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Separator } from "../../components/ui/separator";
 import { Spinner } from "../../components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { Textarea } from "../../components/ui/textarea";
 import { formatDate } from "../../lib/calendar";
-import type { BindingState, Draft, ImportField, ImportResult } from "../../lib/types";
-import { openSettingsRoute } from "../../routes/navigation";
-import { GlobalConnectionRefs } from "../settings/GlobalConnectionRefs";
+import type { Draft, ImportField, ImportResult } from "../../lib/types";
 import { SettingsDeepLinkHint } from "../settings/SettingsDeepLinkHint";
+import { ProductionMessageConfigDialog } from "./ProductionMessageConfigDialog";
+import type { ProductionBindingsState } from "./types";
 
 const PRODUCTION_STEPS = ["录入消息", "解析确认", "完成"] as const;
-const NONE_OPTION = "__none__";
 
 type BusyState = "parse" | "check" | "write";
 type ConflictChoice = "keep" | "use";
@@ -100,24 +98,34 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
   const [error, setError] = useState("");
   const [conflictChoices, setConflictChoices] = useState<Record<string, ConflictChoice>>({});
   const [completed, setCompleted] = useState(false);
-  const [bindings, setBindings] = useState<BindingState>();
+  const [bindings, setBindings] = useState<ProductionBindingsState>();
   const [bindingError, setBindingError] = useState("");
   const [requiredMonths, setRequiredMonths] = useState<string[]>([]);
   const [monthlyPlans, setMonthlyPlans] = useState<Record<string, string>>({});
-  const [bindingOpen, setBindingOpen] = useState(false);
-  const [bindingSelections, setBindingSelections] = useState({ cutting: "", towerDaily: "" });
+  const [configOpen, setConfigOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"entry" | "records">("entry");
 
   const parsed = drafts.length > 0;
   const needsReparse = parsed && rawMessage !== parsedMessage;
   const locked = Boolean(busy) || !serviceReady;
-  const canSaveBindings = isOperationAvailable("production.saveBindings");
+
+  const refreshBindings = useCallback(async (force = false) => {
+    if (!serviceReady) return;
+    try {
+      const value = await local.read<ProductionBindingsState>("production.getBindings", undefined, force);
+      setBindings(value);
+      setBindingError("");
+    } catch (cause) {
+      setBindingError(errorText(cause));
+    }
+  }, [local, serviceReady]);
+
   useEffect(() => {
     if (!serviceReady) return;
     let active = true;
-    local.read<BindingState>("production.getBindings").then((value) => {
+    local.read<ProductionBindingsState>("production.getBindings").then((value) => {
       if (!active) return;
       setBindings(value);
-      setBindingSelections({ cutting: value.selected.cutting || "", towerDaily: value.selected.towerDaily || "" });
     }).catch((cause) => { if (active) setBindingError(errorText(cause)); });
     return () => { active = false; };
   }, [local, serviceReady]);
@@ -127,28 +135,13 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
     const navKey = routeParams.navToken || routeParams.date;
     if (lastConsumedNavRef.current === navKey) return;
     lastConsumedNavRef.current = navKey;
+    setActiveTab("entry");
     setTargetDate(routeParams.date);
     setTargetMetric(routeParams.metric || "");
     if (completed && !rawMessage.trim()) {
       handleNext();
     }
   }, [pageActive, routeParams.date, routeParams.metric, routeParams.navToken, completed, rawMessage]);
-
-  function openBindings() {
-    if (bindings) setBindingSelections({ cutting: bindings.selected.cutting || "", towerDaily: bindings.selected.towerDaily || "" });
-    setBindingError("");
-    setBindingOpen(true);
-  }
-
-  async function saveBindings() {
-    if (!serviceReady || !canSaveBindings) return;
-    setBindingError("");
-    try {
-      await invoke("production.saveBindings", bindingSelections, 120000);
-      const value = await local.read<BindingState>("production.getBindings", undefined, true);
-      setBindings(value); setBindingOpen(false);
-    } catch (cause) { setBindingError(errorText(cause)); }
-  }
 
   async function check(nextDrafts: Draft[]) {
     setBusy("check"); setError("");
@@ -245,13 +238,37 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
 
   const step = completed ? 3 : parsed ? 2 : 1;
 
-  return <PageShell data-shadcn-surface="">
-    <div className="flex flex-wrap items-center justify-end gap-2">
-      <Badge variant="secondary" role="status" aria-label="生产消息入库进度" className="font-normal tabular-nums">第 {step} 步 · {PRODUCTION_STEPS[step - 1]}</Badge>
-      <Button type="button" variant="outline" size="sm" aria-haspopup="dialog" disabled={locked} onClick={openBindings}>数据库绑定</Button>
-    </div>
+  return <PageShell variant="workspace" data-shadcn-surface="">
+    <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "entry" | "records")} className="flex min-h-0 flex-1 flex-col gap-0">
+      <header className="flex shrink-0 items-center justify-between gap-4 pb-4">
+        <h1 className="pl-1 text-xl font-semibold tracking-tight text-foreground">生产消息</h1>
+        <div className="flex shrink-0 items-center gap-2">
+          <TabsList className="h-[30px]" aria-label="生产消息视图切换">
+            <TabsTrigger value="entry" className="h-[26px] px-3 text-xs">录入</TabsTrigger>
+            <TabsTrigger value="records" className="h-[26px] px-3 text-xs">记录</TabsTrigger>
+          </TabsList>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label="配置"
+            aria-haspopup="dialog"
+            disabled={locked}
+            className="size-[30px] shrink-0"
+            onClick={() => setConfigOpen(true)}
+          >
+            <Settings className="size-4" />
+          </Button>
+        </div>
+      </header>
 
-    {completed ? <Card className="w-full max-w-3xl border-border/80 py-6 text-center shadow-xs">
+      <TabsContent value="entry" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Badge variant="secondary" role="status" aria-label="生产消息入库进度" className="font-normal tabular-nums">第 {step} 步 · {PRODUCTION_STEPS[step - 1]}</Badge>
+          </div>
+
+          {completed ? <Card className="w-full max-w-3xl border-border/80 py-6 text-center shadow-xs">
       <CardHeader>
         <div className="complete-icon mx-auto mb-1 flex size-11 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
           <Check aria-hidden="true" className="size-5" />
@@ -309,9 +326,9 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
                   message="尚未配置 Teable 数据库连接，请先在设置中完成配置。"
                 />
               )}
-              {(bindingError || (bindings && bindings.configured !== false && (!bindings.cutting.bound || !bindings.towerDaily.bound))) && (
+              {(bindingError || (bindings && bindings.configured !== false && bindings.cutting && !bindings.cutting.bound)) && (
                 <Alert variant={bindingError ? "destructive" : "default"} className="pm-notice" role="alert">
-                  <AlertDescription>{bindingError || "数据库已变更，请点击右上角“数据库绑定”重新选择下料和塔筒主数据库。"}</AlertDescription>
+                  <AlertDescription>{bindingError || "请点击右上角「配置」选择下料目标数据表与项目主表。"}</AlertDescription>
                 </Alert>
               )}
             </div>
@@ -437,6 +454,21 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
         </section>
       </CardContent>
     </Card>}
+        </div>
+      </TabsContent>
+
+      <TabsContent value="records" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface-group px-6 py-12 text-center">
+          <div className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            <FileText className="size-5" aria-hidden="true" />
+          </div>
+          <p className="text-sm text-muted-foreground">已提交的生产消息记录将展示在此处</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => setActiveTab("entry")}>
+            前往录入
+          </Button>
+        </div>
+      </TabsContent>
+    </Tabs>
 
     <MonthlyPlanDialog
       months={requiredMonths}
@@ -445,16 +477,13 @@ export default function ProductionMessagePage({ serviceReady = true }: { service
       close={() => setRequiredMonths([])}
       submit={(plans) => { setRequiredMonths([]); write(plans); }}
     />
-    {bindingOpen && bindings && <BindingDialog
-      open={bindingOpen}
-      state={bindings}
-      selections={bindingSelections}
-      setSelections={setBindingSelections}
-      error={bindingError}
-      canSave={canSaveBindings}
-      close={() => setBindingOpen(false)}
-      save={saveBindings}
-    />}
+    <ProductionMessageConfigDialog
+      open={configOpen}
+      onOpenChange={setConfigOpen}
+      bindings={bindings}
+      serviceReady={serviceReady}
+      onBindingsUpdated={() => refreshBindings(true)}
+    />
   </PageShell>;
 }
 
@@ -562,101 +591,6 @@ function MonthlyPlanDialog({ months, values, setValues, close, submit }: { month
       <DialogFooter>
         <Button variant="outline" onClick={close}>取消</Button>
         <Button disabled={!valid} onClick={() => submit(parsed)}>创建并继续</Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>;
-}
-
-function BindingSelect({ label, value, options, placeholder, disabled, allowEmpty, emptyLabel, onChange }: {
-  label: string;
-  value: string;
-  options: { value: string; label: string }[];
-  placeholder: string;
-  disabled?: boolean;
-  allowEmpty?: boolean;
-  emptyLabel?: string;
-  onChange: (value: string) => void;
-}) {
-  const id = useId();
-  const selectValue = allowEmpty ? (value || NONE_OPTION) : value;
-  return <div className="grid min-w-0 gap-2">
-    <Label htmlFor={id}>{label}</Label>
-    <Select
-      value={selectValue}
-      onValueChange={(next) => onChange(allowEmpty && next === NONE_OPTION ? "" : next)}
-      disabled={disabled}
-    >
-      <SelectTrigger id={id} aria-label={label} className="w-full">
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent position="popper" className="min-w-(--radix-select-trigger-width)">
-        {allowEmpty && <SelectItem value={NONE_OPTION}>{emptyLabel ?? placeholder}</SelectItem>}
-        {options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
-      </SelectContent>
-    </Select>
-  </div>;
-}
-
-function BindingDialog({ open, state, selections, setSelections, error, canSave, close, save }: { open: boolean; state: BindingState; selections: { cutting: string; towerDaily: string }; setSelections: (value: { cutting: string; towerDaily: string }) => void; error: string; canSave: boolean; close: () => void; save: () => void }) {
-  const sources = state.sources ?? [];
-  const businessSections = state.businessSections ?? [];
-  const [cuttingBusiness, setCuttingBusiness] = useState(sources.find((source) => source.id === selections.cutting)?.businessSection || "");
-  const [towerBusiness, setTowerBusiness] = useState(sources.find((source) => source.id === selections.towerDaily)?.businessSection || "");
-  const sourcesFor = (business: string) => state.usesBusinessSections ? sources.filter((source) => source.businessSection === business) : sources;
-  return <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) close(); }}>
-    <DialogContent aria-modal="true" aria-labelledby="binding-title" className="pm-binding-dialog sm:max-w-md">
-      <DialogHeader>
-        <DialogTitle id="binding-title">数据库绑定</DialogTitle>
-        <DialogDescription>只绑定每日主数据库。月累计和年累计由软件查询计算；下料月计划库通过主库的 Relation 自动识别。</DialogDescription>
-      </DialogHeader>
-      <div className="grid gap-4 py-1">
-        {state.usesBusinessSections && <BindingSelect
-          label="下料业务板块"
-          value={cuttingBusiness}
-          placeholder="不处理下料消息"
-          allowEmpty
-          emptyLabel="不处理下料消息"
-          options={businessSections.map((value) => ({ value, label: value }))}
-          onChange={(value) => { setCuttingBusiness(value); setSelections({ ...selections, cutting: "" }); }}
-        />}
-        <BindingSelect
-          label="下料主数据库"
-          value={selections.cutting}
-          placeholder="不处理下料消息"
-          allowEmpty
-          emptyLabel="不处理下料消息"
-          disabled={state.usesBusinessSections && !cuttingBusiness}
-          options={sourcesFor(cuttingBusiness).map((source) => ({ value: source.id, label: source.name }))}
-          onChange={(value) => setSelections({ ...selections, cutting: value })}
-        />
-        {state.usesBusinessSections && <BindingSelect
-          label="塔筒业务板块"
-          value={towerBusiness}
-          placeholder="请选择业务板块"
-          options={businessSections.map((value) => ({ value, label: value }))}
-          onChange={(value) => { setTowerBusiness(value); setSelections({ ...selections, towerDaily: "" }); }}
-        />}
-        <BindingSelect
-          label="塔筒产线主数据库"
-          value={selections.towerDaily}
-          placeholder="请选择具体数据库"
-          disabled={state.usesBusinessSections && !towerBusiness}
-          options={sourcesFor(towerBusiness).map((source) => ({ value: source.id, label: source.name }))}
-          onChange={(value) => setSelections({ ...selections, towerDaily: value })}
-        />
-        {error && <Alert variant="destructive" className="pm-notice" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
-        <GlobalConnectionRefs
-          connectionIds={["teable"]}
-          onOpenSettings={(item) => {
-            close();
-            openSettingsRoute({ item });
-          }}
-        />
-      </div>
-      <DialogFooter className="items-center">
-        {!canSave && <span id="binding-save-unavailable" className="mr-auto min-w-0 text-sm text-muted-foreground">当前版本暂不支持在此保存绑定</span>}
-        <Button variant="outline" onClick={close}>取消</Button>
-        <Button aria-describedby={canSave ? undefined : "binding-save-unavailable"} disabled={!canSave || !selections.towerDaily} onClick={save}>保存绑定</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

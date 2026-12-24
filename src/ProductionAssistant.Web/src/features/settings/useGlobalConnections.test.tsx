@@ -85,7 +85,7 @@ describe('useGlobalConnections', () => {
     expect(MODULE_DECLARED_CONNECTIONS['group-submission']).toBeUndefined()
     expect(MODULE_DECLARED_CONNECTIONS['daily-report:tencent_sheet_fill']).toEqual(['tencent', 'teable'])
     expect(GLOBAL_CONNECTION_MODULES.tencent.map(m => m.routeTag)).toEqual(['daily-report:tencent_sheet_fill'])
-    expect(GLOBAL_CONNECTION_MODULES.intranet.map(m => m.routeTag)).toEqual(['report-center'])
+    expect(GLOBAL_CONNECTION_MODULES.intranet.map(m => m.routeTag)).toEqual(['production-message', 'report-center'])
     expect(GLOBAL_CONNECTION_MODULES.teable.map(m => m.routeTag)).toContain('daily-report:tencent_sheet_fill')
     expect(GLOBAL_CONNECTION_MODULES.teable.map(m => m.routeTag)).toContain('database-viewer')
   })

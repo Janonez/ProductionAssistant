@@ -62,6 +62,45 @@ export interface ProjectMasterFieldMapping {
   customerField?: string
 }
 
+export interface ProductionTableOption {
+  tableId: string
+  name: string
+  baseId: string
+  baseName: string
+  path: string
+}
+
+export interface ProductionBindingsState {
+  configured: boolean
+  catalogStatus?: 'live' | 'stale' | 'unconfigured'
+  catalogError?: string
+  cutting: { bound: boolean; tableId?: string; name: string; path: string }
+  towerDaily?: { bound: boolean; tableId?: string; name: string; path: string }
+  projectMaster?: {
+    bound: boolean
+    tableId: string
+    name: string
+    baseId?: string
+    baseName?: string
+  }
+  projectMasterTableId?: string
+  projectMasterTableName?: string
+  projectFieldMappings?: Record<string, string>
+  tables?: ProductionTableOption[]
+  usesBusinessSections: boolean
+  businessSections: string[]
+  sources: Array<{ id: string; name: string; path: string; businessSection: string }>
+  selected: Record<string, string>
+}
+
+export interface SaveProductionBindingsPayload {
+  cutting?: string
+  towerDaily?: string
+  projectMasterTableId?: string
+  projectMasterTableName?: string
+  projectFieldMappings?: Record<string, string>
+}
+
 export type SchemaBindingState =
   | 'cache_stale'
   | 'unbound'
@@ -69,20 +108,43 @@ export type SchemaBindingState =
   | 'missing_columns'
   | 'ready'
 
+export type SchemaColumnCheckStatus = 'ready' | 'missing' | 'type_mismatch' | 'options_missing'
+
 export interface SchemaColumnStatus {
+  name: string
   column: string
-  expectedType: string
+  group?: 'business' | 'metadata' | 'project'
+  status: SchemaColumnCheckStatus
   present: boolean
-  actualType?: string
+  expectedType: string
+  actualType?: string | null
   missingOptions?: string[]
+  detail: string
   message?: string
+  role?: string
+  fieldId?: string | null
+  fieldName?: string | null
+}
+
+export interface ProjectMasterResolvedFields {
+  projectName?: string
+  workOrder?: string
+  customer?: string
 }
 
 export interface ProductionSchemaCheckResult {
   state: SchemaBindingState
+  bindingState?: SchemaBindingState
   message: string
   cuttingColumns: SchemaColumnStatus[]
   projectColumns: SchemaColumnStatus[]
+  resolvedProjectFields?: ProjectMasterResolvedFields
   intranetConfigExists: boolean
   intranetConfigSummary?: string
+  intranetConfigError?: string
+}
+
+export interface OpenSyncConfigResult {
+  ok: boolean
+  path: string
 }
