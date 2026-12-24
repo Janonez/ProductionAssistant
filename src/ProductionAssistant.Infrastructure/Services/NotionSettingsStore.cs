@@ -17,6 +17,9 @@ public sealed class NotionSettings
     public string EncryptedToken { get; set; } = string.Empty;
     public string RootPageId { get; set; } = string.Empty;
     public string ActiveTargetId { get; set; } = string.Empty;
+    public string ProjectMasterTableId { get; set; } = string.Empty;
+    public string ProjectMasterTableName { get; set; } = string.Empty;
+    public Dictionary<string, string> ProjectFieldMappings { get; set; } = new(StringComparer.Ordinal);
     public List<NotionTargetSettings> Targets { get; set; } = [];
     public List<NotionDataSourceOption> CachedDataSources { get; set; } = [];
     public DateTime? DataSourcesCachedAtUtc { get; set; }

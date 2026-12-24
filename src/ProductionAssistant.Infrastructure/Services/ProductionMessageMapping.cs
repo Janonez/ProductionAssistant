@@ -49,4 +49,87 @@ public static class ProductionMessageMapping
         }
         return mapping;
     }
+
+    public static class ProjectMasterRoles
+    {
+        public const string ProjectName = "projectName";
+        public const string WorkOrder = "workOrder";
+        public const string Customer = "customer";
+
+        public static readonly IReadOnlyList<string> All =
+            [ProjectName, WorkOrder, Customer];
+    }
+
+    public sealed record CuttingColumnSpec(
+        string ColumnName,
+        IReadOnlyList<string> AcceptedRawTypes,
+        string? ExpectedRelationship = null,
+        IReadOnlyList<string>? RequiredSelectOptions = null);
+
+    public static readonly IReadOnlyList<CuttingColumnSpec> CuttingIncrementalColumnSpecs =
+    [
+        new("项目", ["link"], ExpectedRelationship: "manyOne"),
+        new("排班", ["singleSelect"], RequiredSelectOptions: ["双班", "单班", "无"]),
+        new("原始消息", ["longText", "singleLineText"]),
+        new("同步状态", ["singleSelect"], RequiredSelectOptions: ["未同步", "已同步", "同步失败", "状态未知"]),
+        new("同步说明", ["singleLineText", "longText"])
+    ];
+
+    private static readonly IReadOnlyDictionary<string, string[]> ProjectMasterAliases =
+        new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            [ProjectMasterRoles.ProjectName] = ["项目", "项目名称", "项目简称", "项目名"],
+            [ProjectMasterRoles.WorkOrder] = ["工作令", "工作令号", "令号"],
+            [ProjectMasterRoles.Customer] = ["用户", "用户名称", "客户名称", "客户"]
+        };
+
+    public static Dictionary<string, NotionPropertyOption> ResolveProjectMasterFields(
+        IReadOnlyList<NotionPropertyOption> properties,
+        IReadOnlyDictionary<string, string>? explicitOverrides = null)
+    {
+        var resolved = new Dictionary<string, NotionPropertyOption>(StringComparer.Ordinal);
+        var used = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var role in ProjectMasterRoles.All)
+        {
+            if (explicitOverrides is null ||
+                !explicitOverrides.TryGetValue(role, out var overrideKey) ||
+                string.IsNullOrWhiteSpace(overrideKey))
+            {
+                continue;
+            }
+
+            var trimmed = overrideKey.Trim();
+            var matched = properties.FirstOrDefault(p =>
+                !used.Contains(p.Name) &&
+                (string.Equals(p.Id, trimmed, StringComparison.Ordinal) ||
+                 string.Equals(p.Name, trimmed, StringComparison.Ordinal)));
+            if (matched is not null)
+            {
+                resolved[role] = matched;
+                used.Add(matched.Name);
+            }
+        }
+
+        foreach (var role in ProjectMasterRoles.All)
+        {
+            if (resolved.ContainsKey(role) || !ProjectMasterAliases.TryGetValue(role, out var aliases))
+                continue;
+
+            var matched = properties.FirstOrDefault(p =>
+                !used.Contains(p.Name) &&
+                aliases.Any(alias => string.Equals(p.Name, alias, StringComparison.Ordinal)));
+            matched ??= properties.FirstOrDefault(p =>
+                !used.Contains(p.Name) &&
+                aliases.Any(alias => p.Name.Contains(alias, StringComparison.OrdinalIgnoreCase)));
+
+            if (matched is not null)
+            {
+                resolved[role] = matched;
+                used.Add(matched.Name);
+            }
+        }
+
+        return resolved;
+    }
 }
