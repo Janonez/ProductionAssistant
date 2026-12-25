@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.Sockets;
@@ -52,12 +53,31 @@ public interface IFineReportWriteRunner
         CancellationToken cancellationToken = default);
 }
 
-public sealed class NodeFineReportWriteRunner : IFineReportWriteRunner
+public sealed class NodeFineReportWriteRunner : IFineReportWriteRunner, IAsyncDisposable
 {
+    public static NodeFineReportWriteRunner Shared { get; } = new();
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly Func<string>? _runnerPathResolver;
     private readonly Func<string>? _nodeModulesResolver;
     private readonly TimeSpan? _watchdogTimeout;
+    private readonly TimeSpan _idleTimeout;
+    private readonly TimeSpan _shutdownTimeout;
+    private readonly Func<string>? _authStatePathResolver;
+    private readonly Func<string?>? _reportUrlResolver;
+    private readonly Func<(string Username, string Password)>? _credentialsResolver;
+    private readonly Func<int>? _queryTimeoutSecondsResolver;
+    private readonly Func<string>? _browserCacheDirResolver;
+    private readonly Func<string>? _directUrlCachePathResolver;
+
+    private readonly SemaphoreSlim _workerLock = new(1, 1);
+    private Process? _workerProcess;
+    private Task? _stderrDrainTask;
+    private ConcurrentQueue<string> _stderrLines = new();
+    private DateTime _workerAuthStateWriteUtc = DateTime.MinValue;
+    private CancellationTokenSource? _idleCts;
+    private long _activityVersion;
+    private bool _disposed;
 
     public NodeFineReportWriteRunner()
         : this(null, null, null)
@@ -67,20 +87,38 @@ public sealed class NodeFineReportWriteRunner : IFineReportWriteRunner
     internal NodeFineReportWriteRunner(
         Func<string>? runnerPathResolver = null,
         Func<string>? nodeModulesResolver = null,
-        TimeSpan? watchdogTimeout = null)
+        TimeSpan? watchdogTimeout = null,
+        TimeSpan? idleTimeout = null,
+        TimeSpan? shutdownTimeout = null,
+        Func<string>? authStatePathResolver = null,
+        Func<string?>? reportUrlResolver = null,
+        Func<(string Username, string Password)>? credentialsResolver = null,
+        Func<int>? queryTimeoutSecondsResolver = null,
+        Func<string>? browserCacheDirResolver = null,
+        Func<string>? directUrlCachePathResolver = null)
     {
         _runnerPathResolver = runnerPathResolver;
         _nodeModulesResolver = nodeModulesResolver;
         _watchdogTimeout = watchdogTimeout;
+        _idleTimeout = idleTimeout ?? TimeSpan.FromMinutes(5);
+        _shutdownTimeout = shutdownTimeout ?? TimeSpan.FromSeconds(2);
+        _authStatePathResolver = authStatePathResolver;
+        _reportUrlResolver = reportUrlResolver;
+        _credentialsResolver = credentialsResolver;
+        _queryTimeoutSecondsResolver = queryTimeoutSecondsResolver;
+        _browserCacheDirResolver = browserCacheDirResolver;
+        _directUrlCachePathResolver = directUrlCachePathResolver;
     }
 
     public async Task<FineReportWriteRunnerResult> WriteAsync(
         FineReportWriteRequest request,
         CancellationToken cancellationToken = default)
     {
-        var config = ReportCenterConfigStore.Load();
-        var credentials = ReportCenterCredentialsStore.Load();
-        if (string.IsNullOrWhiteSpace(config.ReportUrl))
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var (reportUrl, queryTimeoutSeconds) = ResolveReportConfig();
+        var credentials = ResolveCredentials();
+        if (string.IsNullOrWhiteSpace(reportUrl))
         {
             return new FineReportWriteRunnerResult(
                 false,
@@ -92,6 +130,298 @@ public sealed class NodeFineReportWriteRunner : IFineReportWriteRunner
                 [],
                 []);
         }
+
+        var authStatePath = (_authStatePathResolver ?? (() => ReportCenterConfigStore.AuthStatePath))();
+        var browserCacheDir = (_browserCacheDirResolver ?? (() => ReportCenterConfigStore.WriteBrowserCacheDirectory))();
+        var directUrlCachePath = (_directUrlCachePathResolver ?? (() => ReportCenterConfigStore.WriteDirectUrlCachePath))();
+        var effectiveWatchdog = _watchdogTimeout ?? TimeSpan.FromSeconds(Math.Max(60, queryTimeoutSeconds * 4));
+
+        await _workerLock.WaitAsync(cancellationToken);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            CancelIdleTimer();
+
+            var currentAuthWriteUtc = ReadAuthStateWriteUtc(authStatePath);
+            if (_workerProcess is { HasExited: false } && currentAuthWriteUtc != _workerAuthStateWriteUtc)
+            {
+                await ShutdownWorkerCoreAsync(cancellationToken);
+            }
+
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var requestId = Guid.NewGuid().ToString("N");
+                var commandLine = JsonSerializer.Serialize(new
+                {
+                    type = "write",
+                    requestId,
+                    payload = new
+                    {
+                        mode = "write",
+                        reportUrl,
+                        headless = true,
+                        queryTimeoutSeconds = Math.Max(15, queryTimeoutSeconds),
+                        authStatePath,
+                        browserCacheDir,
+                        directUrlCachePath,
+                        username = credentials.Username,
+                        password = credentials.Password,
+                        reportDate = request.ReportDate,
+                        skipIfUnchanged = request.SkipIfUnchanged,
+                        target = new
+                        {
+                            reportPath = request.Target.ReportPath,
+                            entryId = request.Target.EntryId,
+                            dateWidget = request.Target.DateWidget,
+                            queryButton = request.Target.QueryButton,
+                            submitButton = request.Target.SubmitButton
+                        },
+                        fields = request.Fields.Select(f => new
+                        {
+                            cell = f.Cell,
+                            label = f.Label,
+                            value = f.Value,
+                            format = f.Format,
+                            onEmpty = f.OnEmpty
+                        })
+                    }
+                }, JsonOptions);
+
+                EnsureWorkerStarted(reportUrl, currentAuthWriteUtc);
+                var process = _workerProcess!;
+                var submitDispatched = false;
+
+                using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                watchdogCts.CancelAfter(effectiveWatchdog);
+                var processToken = watchdogCts.Token;
+
+                using var cancellation = processToken.Register(() =>
+                {
+                    ForceKillWorkerCore();
+                });
+
+                try
+                {
+                    await process.StandardInput.WriteLineAsync(commandLine.AsMemory(), processToken);
+                    await process.StandardInput.FlushAsync(processToken);
+
+                    string? resultJson = null;
+                    while (await process.StandardOutput.ReadLineAsync(processToken) is { } line)
+                    {
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(line);
+                            var root = doc.RootElement;
+                            var msgReqId = root.TryGetProperty("requestId", out var reqEl) ? reqEl.GetString() : null;
+                            if (!string.IsNullOrEmpty(msgReqId) && !string.Equals(msgReqId, requestId, StringComparison.Ordinal))
+                                continue;
+
+                            var type = root.TryGetProperty("type", out var typeEl) ? typeEl.GetString() : null;
+                            if (type == "stage")
+                            {
+                                var stage = root.TryGetProperty("stage", out var stageEl) ? stageEl.GetString() : null;
+                                if (string.Equals(stage, "submitting", StringComparison.Ordinal))
+                                    submitDispatched = true;
+                            }
+                            else if (type == "result" && root.TryGetProperty("data", out var dataEl))
+                            {
+                                resultJson = dataEl.GetRawText();
+                                break;
+                            }
+                        }
+                        catch (JsonException)
+                        {
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(resultJson))
+                    {
+                        var parsed = JsonSerializer.Deserialize<FineReportWriteRunnerResult>(resultJson, JsonOptions);
+                        if (parsed is not null)
+                        {
+                            _workerAuthStateWriteUtc = ReadAuthStateWriteUtc(authStatePath);
+                            if (string.Equals(parsed.ErrorCode, "SessionExpired", StringComparison.Ordinal))
+                            {
+                                await ShutdownWorkerCoreAsync(CancellationToken.None);
+                            }
+                            return parsed;
+                        }
+                    }
+
+                    // Worker exited or closed stdout without returning a result.
+                    var stderrSnapshot = DrainStderrSnapshot(credentials.Password);
+                    var exitCode = process.HasExited ? process.ExitCode : -1;
+                    ForceKillWorkerCore();
+
+                    if (!submitDispatched && attempt == 0)
+                        continue;
+
+                    if (submitDispatched)
+                    {
+                        return new FineReportWriteRunnerResult(
+                            false,
+                            "uncertain",
+                            "WorkerCrashedAfterSubmit",
+                            "提交请求已发出但后台进程异常中断，请到内网核对。",
+                            false,
+                            [],
+                            [],
+                            []);
+                    }
+
+                    var fallbackMessage = string.IsNullOrWhiteSpace(stderrSnapshot)
+                        ? $"内网同步执行失败（退出码 {exitCode}）。"
+                        : stderrSnapshot;
+                    return new FineReportWriteRunnerResult(
+                        false,
+                        "failed",
+                        "RunnerError",
+                        fallbackMessage,
+                        false,
+                        [],
+                        [],
+                        []);
+                }
+                catch (IOException) when (!submitDispatched && attempt == 0)
+                {
+                    ForceKillWorkerCore();
+                }
+                catch (IOException ex)
+                {
+                    ForceKillWorkerCore();
+                    if (submitDispatched)
+                    {
+                        return new FineReportWriteRunnerResult(
+                            false,
+                            "uncertain",
+                            "WorkerCrashedAfterSubmit",
+                            "提交请求已发出但后台进程异常中断，请到内网核对。",
+                            false,
+                            [],
+                            [],
+                            []);
+                    }
+                    return new FineReportWriteRunnerResult(
+                        false,
+                        "failed",
+                        "RunnerError",
+                        $"内网同步管道通信失败：{ex.Message}",
+                        false,
+                        [],
+                        [],
+                        []);
+                }
+                catch (OperationCanceledException) when (watchdogCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    ForceKillWorkerCore();
+                    if (submitDispatched)
+                    {
+                        return new FineReportWriteRunnerResult(
+                            false,
+                            "uncertain",
+                            "RunnerTimeout",
+                            $"内网提交已发出但等待回执超时（>{effectiveWatchdog.TotalSeconds:0}秒），已强制终止后台进程，请到内网核对。",
+                            false,
+                            [],
+                            [],
+                            []);
+                    }
+                    return new FineReportWriteRunnerResult(
+                        false,
+                        "failed",
+                        "RunnerTimeout",
+                        $"内网同步执行超时（>{effectiveWatchdog.TotalSeconds:0}秒），已强制终止后台进程。",
+                        false,
+                        [],
+                        [],
+                        []);
+                }
+                catch (OperationCanceledException)
+                {
+                    ForceKillWorkerCore();
+                    throw;
+                }
+            }
+
+            return new FineReportWriteRunnerResult(
+                false,
+                "failed",
+                "RunnerError",
+                "内网同步后台进程连续中断，请重试。",
+                false,
+                [],
+                [],
+                []);
+        }
+        finally
+        {
+            if (!_disposed && _workerProcess is { HasExited: false })
+            {
+                ScheduleIdleRecycle();
+            }
+            _workerLock.Release();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        CancelIdleTimer();
+        await _workerLock.WaitAsync();
+        try
+        {
+            await ShutdownWorkerCoreAsync(CancellationToken.None);
+        }
+        finally
+        {
+            _workerLock.Release();
+        }
+    }
+
+    private (string ReportUrl, int QueryTimeoutSeconds) ResolveReportConfig()
+    {
+        if (_reportUrlResolver is not null || _queryTimeoutSecondsResolver is not null)
+        {
+            var url = _reportUrlResolver?.Invoke() ?? string.Empty;
+            var timeout = _queryTimeoutSecondsResolver?.Invoke() ?? 30;
+            return (url, timeout);
+        }
+
+        var cfg = ReportCenterConfigStore.Load();
+        return (cfg.ReportUrl, cfg.QueryTimeoutSeconds);
+    }
+
+    private (string Username, string Password) ResolveCredentials()
+    {
+        if (_credentialsResolver is not null)
+            return _credentialsResolver();
+
+        var creds = ReportCenterCredentialsStore.Load();
+        return (creds.Username, creds.Password);
+    }
+
+    private static DateTime ReadAuthStateWriteUtc(string authStatePath)
+    {
+        try
+        {
+            return !string.IsNullOrWhiteSpace(authStatePath) && File.Exists(authStatePath)
+                ? File.GetLastWriteTimeUtc(authStatePath)
+                : DateTime.MinValue;
+        }
+        catch
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    private void EnsureWorkerStarted(string reportUrl, DateTime authWriteUtc)
+    {
+        if (_workerProcess is { HasExited: false })
+            return;
+
+        ForceKillWorkerCore();
 
         var info = new ProcessStartInfo("node")
         {
@@ -105,125 +435,145 @@ public sealed class NodeFineReportWriteRunner : IFineReportWriteRunner
             CreateNoWindow = true
         };
         info.ArgumentList.Add((_runnerPathResolver ?? FineReportCollector.ResolveRunner)());
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            mode = "write",
-            reportUrl = config.ReportUrl,
-            headless = true,
-            queryTimeoutSeconds = Math.Max(15, config.QueryTimeoutSeconds),
-            authStatePath = ReportCenterConfigStore.AuthStatePath,
-            username = credentials.Username,
-            password = credentials.Password,
-            reportDate = request.ReportDate,
-            skipIfUnchanged = request.SkipIfUnchanged,
-            target = new
-            {
-                reportPath = request.Target.ReportPath,
-                entryId = request.Target.EntryId,
-                dateWidget = request.Target.DateWidget,
-                queryButton = request.Target.QueryButton,
-                submitButton = request.Target.SubmitButton
-            },
-            fields = request.Fields.Select(f => new
-            {
-                cell = f.Cell,
-                label = f.Label,
-                value = f.Value,
-                format = f.Format,
-                onEmpty = f.OnEmpty
-            })
-        }, JsonOptions);
-
-        FineReportCollector.ConfigureProcessEnvironment(info, config.ReportUrl);
+        info.ArgumentList.Add("--write-worker");
+        FineReportCollector.ConfigureProcessEnvironment(info, reportUrl);
         info.Environment["NODE_PATH"] = (_nodeModulesResolver ?? FineReportCollector.ResolveNodeModules)();
 
-        var effectiveWatchdog = _watchdogTimeout ?? TimeSpan.FromSeconds(Math.Max(60, config.QueryTimeoutSeconds * 4));
-        using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        watchdogCts.CancelAfter(effectiveWatchdog);
-        var processToken = watchdogCts.Token;
-
-        using var process = Process.Start(info)
+        var process = Process.Start(info)
             ?? throw new InvalidOperationException("无法启动 Node.js，请确认已安装 Node.js。");
-        using var cancellation = processToken.Register(() =>
+        _workerProcess = process;
+        _workerAuthStateWriteUtc = authWriteUtc;
+        _stderrLines = new ConcurrentQueue<string>();
+        _stderrDrainTask = Task.Run(async () =>
         {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            try
+            {
+                while (await process.StandardError.ReadLineAsync() is { } errLine)
+                {
+                    if (string.IsNullOrWhiteSpace(errLine)) continue;
+                    _stderrLines.Enqueue(errLine);
+                    while (_stderrLines.Count > 20)
+                        _stderrLines.TryDequeue(out _);
+                }
+            }
+            catch
+            {
+            }
         });
+    }
+
+    private string DrainStderrSnapshot(string password)
+    {
+        var lines = new List<string>();
+        while (_stderrLines.TryDequeue(out var line))
+            lines.Add(line);
+        return FineReportCollector.SanitizeDiagnosticText(string.Join(Environment.NewLine, lines), password);
+    }
+
+    private void CancelIdleTimer()
+    {
+        Interlocked.Increment(ref _activityVersion);
+        var cts = _idleCts;
+        _idleCts = null;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch { }
+            cts.Dispose();
+        }
+    }
+
+    private void ScheduleIdleRecycle()
+    {
+        if (_idleTimeout <= TimeSpan.Zero || _idleTimeout == Timeout.InfiniteTimeSpan)
+            return;
+
+        var version = Interlocked.Increment(ref _activityVersion);
+        var cts = new CancellationTokenSource();
+        _idleCts = cts;
+        var delay = _idleTimeout;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, cts.Token);
+                if (cts.IsCancellationRequested || _disposed) return;
+
+                await _workerLock.WaitAsync(cts.Token);
+                try
+                {
+                    if (!_disposed && Volatile.Read(ref _activityVersion) == version)
+                    {
+                        await ShutdownWorkerCoreAsync(CancellationToken.None);
+                    }
+                }
+                finally
+                {
+                    _workerLock.Release();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch
+            {
+            }
+        });
+    }
+
+    private async Task ShutdownWorkerCoreAsync(CancellationToken cancellationToken)
+    {
+        var process = _workerProcess;
+        _workerProcess = null;
+        _workerAuthStateWriteUtc = DateTime.MinValue;
+        if (process is null) return;
 
         try
         {
-            await process.StandardInput.WriteAsync(payload.AsMemory(), processToken);
-            process.StandardInput.Close();
-
-            var errorTask = process.StandardError.ReadToEndAsync(processToken);
-            string? resultJson = null;
-            var otherStdout = new List<string>();
-
-            while (await process.StandardOutput.ReadLineAsync(processToken) is { } line)
+            if (!process.HasExited)
             {
-                if (string.IsNullOrWhiteSpace(line)) continue;
                 try
                 {
-                    using var doc = JsonDocument.Parse(line);
-                    var root = doc.RootElement;
-                    var type = root.TryGetProperty("type", out var typeEl) ? typeEl.GetString() : null;
-                    if (type == "result" && root.TryGetProperty("data", out var dataEl))
-                    {
-                        resultJson = dataEl.GetRawText();
-                    }
-                    else
-                    {
-                        if (otherStdout.Count >= 10) otherStdout.RemoveAt(0);
-                        otherStdout.Add(line);
-                    }
+                    var reqId = Guid.NewGuid().ToString("N");
+                    var shutdownJson = JsonSerializer.Serialize(new { type = "shutdown", requestId = reqId }, JsonOptions);
+                    await process.StandardInput.WriteLineAsync(shutdownJson.AsMemory(), cancellationToken);
+                    await process.StandardInput.FlushAsync(cancellationToken);
+                    process.StandardInput.Close();
                 }
-                catch (JsonException)
+                catch
                 {
-                    if (otherStdout.Count >= 10) otherStdout.RemoveAt(0);
-                    otherStdout.Add(line);
+                }
+
+                using var exitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                exitCts.CancelAfter(_shutdownTimeout);
+                try
+                {
+                    await process.WaitForExitAsync(exitCts.Token);
+                }
+                catch
+                {
+                    try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
                 }
             }
-
-            await process.WaitForExitAsync(processToken);
-            var error = await errorTask;
-            var sanitizedError = FineReportCollector.SanitizeDiagnosticText(error, credentials.Password);
-
-            if (!string.IsNullOrWhiteSpace(resultJson))
-            {
-                var parsed = JsonSerializer.Deserialize<FineReportWriteRunnerResult>(resultJson, JsonOptions);
-                if (parsed is not null)
-                    return parsed;
-            }
-
-            var fallbackMessage = string.IsNullOrWhiteSpace(sanitizedError)
-                ? $"内网同步执行失败（退出码 {process.ExitCode}）。"
-                : sanitizedError;
-            return new FineReportWriteRunnerResult(
-                false,
-                "failed",
-                "RunnerError",
-                fallbackMessage,
-                false,
-                [],
-                [],
-                []);
-        }
-        catch (OperationCanceledException) when (watchdogCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            return new FineReportWriteRunnerResult(
-                false,
-                "failed",
-                "RunnerTimeout",
-                $"内网同步执行超时（>{effectiveWatchdog.TotalSeconds:0}秒），已强制终止后台进程。",
-                false,
-                [],
-                [],
-                []);
         }
         finally
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            process.Dispose();
+            _stderrDrainTask = null;
         }
+    }
+
+    private void ForceKillWorkerCore()
+    {
+        var process = _workerProcess;
+        _workerProcess = null;
+        _workerAuthStateWriteUtc = DateTime.MinValue;
+        if (process is null) return;
+
+        try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+        try { process.Dispose(); } catch { }
+        _stderrDrainTask = null;
     }
 }
 
@@ -277,7 +627,7 @@ public sealed class IntranetSyncService
         IReadOnlyList<TimeSpan>? patchRetryDelays = null)
     {
         _gatewayFactory = gatewayFactory ?? (profile => new TeableClientCuttingGateway(profile));
-        _runner = runner ?? new NodeFineReportWriteRunner();
+        _runner = runner ?? NodeFineReportWriteRunner.Shared;
         _sessionGate = sessionGate ?? FineReportSessionGate.Shared;
         _syncConfigPath = syncConfigPath;
         _preflightProbe = preflightProbe ?? DefaultTcpPreflightAsync;

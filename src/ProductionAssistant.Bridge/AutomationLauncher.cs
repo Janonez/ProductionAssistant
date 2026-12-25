@@ -61,5 +61,22 @@ public static class AutomationLauncher
         finally { await ShutdownAsync(); }
     }
 
-    public static Task ShutdownAsync() => AppServices.TencentSheetTasks.Service.DisposeAsync().AsTask();
+    public static async Task ShutdownAsync()
+    {
+        try
+        {
+            await AppServices.TencentSheetTasks.Service.DisposeAsync();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            await Services.NodeFineReportWriteRunner.Shared.DisposeAsync();
+        }
+        catch
+        {
+        }
+    }
 }

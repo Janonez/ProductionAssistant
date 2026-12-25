@@ -967,4 +967,269 @@ public sealed class ProductionCuttingWriteAndSyncTests : IDisposable
         {
         }
     }
+
+    private static FineReportWriteRequest CreateSampleWriteRequest(string reportDate = "2026-12-30") =>
+        new(
+            reportDate,
+            true,
+            new FineReportWriteTarget(["制造部", "滨海", "下料"], "entry-1", "REPORTDATE", "#fr-btn-Search", "#fr-btn-Submit"),
+            [new FineReportWriteCellSpec("L1", "排班", "双班", "text", "fail")]);
+
+    private string WriteFakeWorkerScript(string scriptBody)
+    {
+        var path = Path.Combine(_tempDir, $"fake-worker-{Guid.NewGuid():N}.cjs");
+        File.WriteAllText(path, scriptBody);
+        return path;
+    }
+
+    private NodeFineReportWriteRunner CreateTestRunner(
+        string scriptPath,
+        string authStatePath,
+        TimeSpan? idleTimeout = null,
+        TimeSpan? shutdownTimeout = null,
+        TimeSpan? watchdogTimeout = null) =>
+        new(
+            runnerPathResolver: () => scriptPath,
+            nodeModulesResolver: () => _tempDir,
+            watchdogTimeout: watchdogTimeout ?? TimeSpan.FromSeconds(10),
+            idleTimeout: idleTimeout ?? TimeSpan.FromMinutes(5),
+            shutdownTimeout: shutdownTimeout ?? TimeSpan.FromSeconds(2),
+            authStatePathResolver: () => authStatePath,
+            reportUrlResolver: () => "https://intranet.example.invalid:8443/webroot/decision",
+            credentialsResolver: () => ("u", "p"),
+            queryTimeoutSecondsResolver: () => 30,
+            browserCacheDirResolver: () => Path.Combine(_tempDir, "browser-cache"),
+            directUrlCachePathResolver: () => Path.Combine(_tempDir, "direct-url.json"));
+
+    [Fact]
+    public async Task HotWorker_reuses_single_process_across_batch_and_recycles_on_idle_timeout()
+    {
+        var pidLogPath = Path.Combine(_tempDir, "pids.log");
+        var authStatePath = Path.Combine(_tempDir, "finereport-state.json");
+        File.WriteAllText(authStatePath, "{}");
+
+        var scriptPath = WriteFakeWorkerScript($$"""
+const fs = require('fs');
+const readline = require('readline');
+const pidLog = {{System.Text.Json.JsonSerializer.Serialize(pidLogPath)}};
+fs.appendFileSync(pidLog, `start:${process.pid}\n`);
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  if (cmd.type === 'shutdown') {
+    fs.appendFileSync(pidLog, `shutdown:${process.pid}\n`);
+    process.stdout.write(JSON.stringify({ type: 'shutdown_ack', requestId: cmd.requestId }) + '\n');
+    process.exit(0);
+  }
+  if (cmd.type === 'write') {
+    process.stdout.write(JSON.stringify({
+      type: 'result',
+      requestId: cmd.requestId,
+      data: { ok: true, outcome: 'synced', errorCode: null, message: String(process.pid), unchanged: false, updatedCells: ['L1'], skippedCells: [], mismatches: [] }
+    }) + '\n');
+  }
+});
+""");
+
+        await using var runner = CreateTestRunner(scriptPath, authStatePath, idleTimeout: TimeSpan.FromMilliseconds(250));
+        var r1 = await runner.WriteAsync(CreateSampleWriteRequest("2026-12-30"));
+        var r2 = await runner.WriteAsync(CreateSampleWriteRequest("2026-12-31"));
+
+        Assert.True(r1.Ok);
+        Assert.True(r2.Ok);
+        Assert.Equal(r1.Message, r2.Message); // Same PID reused
+
+        await Task.Delay(600); // Wait for idle timeout recycle
+        var r3 = await runner.WriteAsync(CreateSampleWriteRequest("2027-01-01"));
+        Assert.True(r3.Ok);
+        Assert.NotEqual(r1.Message, r3.Message); // New PID after idle recycle
+
+        var lines = File.ReadAllLines(pidLogPath);
+        Assert.Contains($"shutdown:{r1.Message}", lines);
+    }
+
+    [Fact]
+    public async Task HotWorker_recycles_when_auth_state_file_changes()
+    {
+        var authStatePath = Path.Combine(_tempDir, "finereport-state.json");
+        File.WriteAllText(authStatePath, "{\"v\":1}");
+
+        var scriptPath = WriteFakeWorkerScript("""
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  if (cmd.type === 'shutdown') {
+    process.stdout.write(JSON.stringify({ type: 'shutdown_ack', requestId: cmd.requestId }) + '\n');
+    process.exit(0);
+  }
+  if (cmd.type === 'write') {
+    process.stdout.write(JSON.stringify({
+      type: 'result',
+      requestId: cmd.requestId,
+      data: { ok: true, outcome: 'synced', errorCode: null, message: String(process.pid), unchanged: false, updatedCells: ['L1'], skippedCells: [], mismatches: [] }
+    }) + '\n');
+  }
+});
+""");
+
+        await using var runner = CreateTestRunner(scriptPath, authStatePath);
+        var r1 = await runner.WriteAsync(CreateSampleWriteRequest());
+
+        File.WriteAllText(authStatePath, "{\"v\":2}");
+        File.SetLastWriteTimeUtc(authStatePath, DateTime.UtcNow.AddSeconds(5));
+
+        var r2 = await runner.WriteAsync(CreateSampleWriteRequest());
+        Assert.NotEqual(r1.Message, r2.Message);
+    }
+
+    [Fact]
+    public async Task HotWorker_destroys_process_on_session_expired()
+    {
+        var authStatePath = Path.Combine(_tempDir, "finereport-state.json");
+        File.WriteAllText(authStatePath, "{}");
+
+        var scriptPath = WriteFakeWorkerScript("""
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  if (cmd.type === 'shutdown') {
+    process.stdout.write(JSON.stringify({ type: 'shutdown_ack', requestId: cmd.requestId }) + '\n');
+    process.exit(0);
+  }
+  if (cmd.type === 'write') {
+    process.stdout.write(JSON.stringify({
+      type: 'result',
+      requestId: cmd.requestId,
+      data: { ok: false, outcome: 'failed', errorCode: 'SessionExpired', message: 'expired:' + process.pid, unchanged: false, updatedCells: [], skippedCells: [], mismatches: [] }
+    }) + '\n');
+  }
+});
+""");
+
+        await using var runner = CreateTestRunner(scriptPath, authStatePath);
+        var r1 = await runner.WriteAsync(CreateSampleWriteRequest());
+        var r2 = await runner.WriteAsync(CreateSampleWriteRequest());
+
+        Assert.Equal("SessionExpired", r1.ErrorCode);
+        Assert.Equal("SessionExpired", r2.ErrorCode);
+        Assert.NotEqual(r1.Message, r2.Message); // Destroyed after SessionExpired so next call spawns fresh worker
+    }
+
+    [Fact]
+    public async Task HotWorker_retries_once_on_pre_submit_crash_but_never_replays_after_submit()
+    {
+        var authStatePath = Path.Combine(_tempDir, "finereport-state.json");
+        File.WriteAllText(authStatePath, "{}");
+        var counterPath = Path.Combine(_tempDir, "calls.txt");
+
+        // 1. Pre-submit crash on 1st attempt -> cold restart retry succeeds
+        var preSubmitScript = WriteFakeWorkerScript($$"""
+const fs = require('fs');
+const readline = require('readline');
+const counterPath = {{System.Text.Json.JsonSerializer.Serialize(counterPath)}};
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  if (cmd.type === 'shutdown') process.exit(0);
+  if (cmd.type === 'write') {
+    const count = fs.existsSync(counterPath) ? Number(fs.readFileSync(counterPath, 'utf8')) + 1 : 1;
+    fs.writeFileSync(counterPath, String(count));
+    if (count === 1) process.exit(1);
+    process.stdout.write(JSON.stringify({
+      type: 'result',
+      requestId: cmd.requestId,
+      data: { ok: true, outcome: 'synced', errorCode: null, message: 'recovered', unchanged: false, updatedCells: ['L1'], skippedCells: [], mismatches: [] }
+    }) + '\n');
+  }
+});
+""");
+
+        await using (var runner1 = CreateTestRunner(preSubmitScript, authStatePath))
+        {
+            var res1 = await runner1.WriteAsync(CreateSampleWriteRequest());
+            Assert.True(res1.Ok);
+            Assert.Equal("recovered", res1.Message);
+            Assert.Equal("2", File.ReadAllText(counterPath));
+        }
+
+        // 2. Post-submit crash (after stage: submitting) -> NEVER replay, return uncertain
+        var postSubmitCounterPath = Path.Combine(_tempDir, "post-calls.txt");
+        var postSubmitScript = WriteFakeWorkerScript($$"""
+const fs = require('fs');
+const readline = require('readline');
+const counterPath = {{System.Text.Json.JsonSerializer.Serialize(postSubmitCounterPath)}};
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  if (cmd.type === 'shutdown') process.exit(0);
+  if (cmd.type === 'write') {
+    const count = fs.existsSync(counterPath) ? Number(fs.readFileSync(counterPath, 'utf8')) + 1 : 1;
+    fs.writeFileSync(counterPath, String(count));
+    process.stdout.write(JSON.stringify({ type: 'stage', requestId: cmd.requestId, stage: 'submitting' }) + '\n');
+    setTimeout(() => process.exit(1), 30);
+  }
+});
+""");
+
+        await using (var runner2 = CreateTestRunner(postSubmitScript, authStatePath))
+        {
+            var res2 = await runner2.WriteAsync(CreateSampleWriteRequest());
+            Assert.False(res2.Ok);
+            Assert.Equal("uncertain", res2.Outcome);
+            Assert.Equal("WorkerCrashedAfterSubmit", res2.ErrorCode);
+            Assert.Equal("1", File.ReadAllText(postSubmitCounterPath));
+        }
+    }
+
+    [Fact]
+    public async Task HotWorker_dispose_kills_unresponsive_worker_after_shutdown_timeout()
+    {
+        var authStatePath = Path.Combine(_tempDir, "finereport-state.json");
+        File.WriteAllText(authStatePath, "{}");
+
+        var stubbornScript = WriteFakeWorkerScript("""
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  if (cmd.type === 'write') {
+    process.stdout.write(JSON.stringify({
+      type: 'result',
+      requestId: cmd.requestId,
+      data: { ok: true, outcome: 'synced', errorCode: null, message: String(process.pid), unchanged: false, updatedCells: ['L1'], skippedCells: [], mismatches: [] }
+    }) + '\n');
+  }
+  // Intentionally ignore shutdown
+});
+setInterval(() => {}, 10000);
+""");
+
+        var runner = CreateTestRunner(stubbornScript, authStatePath, shutdownTimeout: TimeSpan.FromMilliseconds(200));
+        var res = await runner.WriteAsync(CreateSampleWriteRequest());
+        var pid = int.Parse(res.Message);
+
+        await runner.DisposeAsync();
+        await Task.Delay(150);
+
+        var stillAlive = true;
+        try
+        {
+            using var proc = System.Diagnostics.Process.GetProcessById(pid);
+            stillAlive = !proc.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            stillAlive = false;
+        }
+
+        Assert.False(stillAlive);
+    }
 }

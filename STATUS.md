@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138），以及生产消息重构全链路切片 **PM0–PM5**（契约与解析、全宽工作台与配置、`3:7` 解耦录入台、外键自动推导与消歧、按日 Upsert 与内网同步、记录页审计表与细节 Sheet、FineReport 回执与查询竞态修复、无蓝框输入模态焦点与 Borderless Text Canvas、`autoSyncFineReport` 默认开启与 `configVersion: 2` 迁移、5 项可靠性加固与认证/Frame 兜底，白名单最终维持 `M = 96`）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138），以及生产消息重构全链路切片 **PM0–PM6**（契约与解析、全宽工作台与配置、`3:7` 解耦录入台、外键自动推导与消歧、按日 Upsert 与内网同步、记录页审计表与细节 Sheet、FineReport 回执与查询竞态修复、无蓝框输入模态焦点与 Borderless Text Canvas、`autoSyncFineReport` 默认开启与 `configVersion: 2` 迁移、5 项可靠性加固与认证/Frame 兜底，以及 FineReport 热 Worker 长驻与 5 分钟空闲回收、环境隔离持久化缓存与保守资源拦截、5 格批量 IPC 合并、直达填报 URL 自动降级及 `timingsMs` 遥测，白名单最终维持 `M = 96`）。
 - **数据层重构**：切片 1–5 已完成并验收（详见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **老业务模块数据层迁移与生产消息方案调整（按需）**：生产消息重构切片 PM0–PM5 已全部完成并验收；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
+1. **老业务模块数据层迁移与生产消息方案调整（按需）**：生产消息重构切片 PM0–PM6 已全部完成并验收；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 2. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
 ## 待人工验收与待决策
@@ -20,6 +20,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-25`：完成生产消息性能专项切片 **PM6**：在 `finereport-runner.cjs` 新增 `--write-worker` 行级 NDJSON 长驻热 Worker 与 5 分钟空闲自动回收、认证文件 `LastWriteTimeUtc` 变更重建、`SessionExpired` 立即销毁与整批短路、提交前断管单次冷重启重试 / 提交后严禁重放及 Sidecar 退出排空强杀兜底；启用按环境隔离的 `runtime/browser-cache/finereport-write` 持久化上下文（`addCookies` + 重登 `storageState` 写回）与保守静态资源 `page.route` 拦截；将 `K1`/`A4`/5 格读值、写入与回读合并为单次 `frame.evaluate` IPC 并清理冗余 `waitForTimeout`；新增直达填报 URL 自动缓存与 3 级菜单降级及 `timingsMs` 遥测；白名单严格维持 `M = 96` 零增删，离线门禁与内网未来日期（`2026-12-30` / `2026-12-31`）冷/热写入、零差量对账及批量耗时冒烟均验证通过。
 
 - `2026-12-25`：完成生产消息重构终态切片 **PM5**：落地输入模态感知焦点（`data-input-modality`）与左栏 Borderless Text Canvas 消除鼠标聚焦蓝框，完善亮/暗双模与 `< 920px` 适配；将 `autoSyncFineReport` 默认开启并引入 `configVersion: 2` 一次性迁移，清理遗留 `sync-production-message-demo.mjs` 与死代码；落地 5 项可靠性加固（初始状态统一落 `未同步`、1.5s 内网 TCP 前置探活快速短路、Teable `PatchSyncStateAsync` 3 次退避重试、进程树强杀看门狗与模板 `K1` 锚点/只读检测及非位置选择器、Electron 与 Sidecar 关窗在途任务排空保护）及 4.2 认证防锁号单次熔断与 detached frame 自愈，白名单维持 `M = 96` 零增删并通过全链路回归与真机验收。
 
