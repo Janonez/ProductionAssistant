@@ -605,6 +605,144 @@ public sealed partial class OperationDispatcher
         return new { ok = true, path };
     }
 
+    private static async Task<object> WriteProductionAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken)
+    {
+        var isCuttingV2 = payload.ValueKind == JsonValueKind.Object &&
+            (string.Equals(ReadString(payload, "mode"), "cutting_v2", StringComparison.Ordinal) ||
+             (payload.TryGetProperty("rows", out var rowsEl) && rowsEl.ValueKind == JsonValueKind.Array));
+
+        if (!isCuttingV2)
+        {
+            return await ImportAsync(payload, checkOnly: false, cancellationToken);
+        }
+
+        var (configured, profile) = ResolveTeableProfile();
+        if (!configured || profile is null)
+            throw new InvalidOperationException("请先在设置中配置 Teable 连接。");
+
+        var settings = BusinessDatabaseSettingsStore.Load();
+        var cuttingTableId = FindTarget(settings, ProductionMessageKinds.CuttingModuleKey)?.Id ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(cuttingTableId))
+            throw new InvalidOperationException("尚未绑定下料目标数据表，请先在配置中完成设置。");
+
+        var autoSync = payload.TryGetProperty("autoSync", out var autoSyncEl) &&
+            autoSyncEl.ValueKind == JsonValueKind.True;
+
+        var rows = new List<ProductionCuttingWriteRowInput>();
+        if (payload.TryGetProperty("rows", out var rowsArray) && rowsArray.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in rowsArray.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var rowId = ReadString(item, "rowId");
+                var date = ReadString(item, "date");
+                var biz = ReadString(item, "biz");
+                var shift = ReadString(item, "shift");
+                var projId = ReadString(item, "projId");
+                var proj = ReadString(item, "proj");
+                var n = ReadInt(item, "n");
+                var w = ReadDouble(item, "w");
+                var rawMessage = item.TryGetProperty("rawMessage", out var rawEl) && rawEl.ValueKind == JsonValueKind.String
+                    ? rawEl.GetString()
+                    : null;
+                var manual = item.TryGetProperty("manual", out var manualEl) && manualEl.ValueKind == JsonValueKind.True;
+                Dictionary<string, string>? conflictResolutions = null;
+                if (item.TryGetProperty("conflictResolutions", out var resEl) && resEl.ValueKind == JsonValueKind.Object)
+                {
+                    conflictResolutions = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var prop in resEl.EnumerateObject())
+                    {
+                        if (prop.Value.ValueKind == JsonValueKind.String)
+                        {
+                            var val = prop.Value.GetString()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(val))
+                                conflictResolutions[prop.Name] = val;
+                        }
+                    }
+                }
+                rows.Add(new ProductionCuttingWriteRowInput(rowId, date, biz, shift, projId, proj, n, w, rawMessage, manual, conflictResolutions));
+            }
+        }
+
+        var service = new ProductionCuttingWriteService();
+        return await service.WriteAsync(
+            profile,
+            cuttingTableId,
+            new ProductionCuttingWriteRequest(autoSync, rows),
+            cancellationToken);
+    }
+
+    private static async Task<object> SyncIntranetRowAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken)
+    {
+        var (configured, profile) = ResolveTeableProfile();
+        if (!configured || profile is null)
+            throw new InvalidOperationException("请先在设置中配置 Teable 连接。");
+
+        var settings = BusinessDatabaseSettingsStore.Load();
+        var cuttingTableId = FindTarget(settings, ProductionMessageKinds.CuttingModuleKey)?.Id ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(cuttingTableId))
+            throw new InvalidOperationException("尚未绑定下料目标数据表，请先在配置中完成设置。");
+
+        var recordIds = new List<string>();
+        if (payload.ValueKind == JsonValueKind.Object)
+        {
+            if (payload.TryGetProperty("recordIds", out var idsEl) && idsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in idsEl.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String)
+                    {
+                        var val = item.GetString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(val)) recordIds.Add(val);
+                    }
+                }
+            }
+            var singleId = ReadString(payload, "recordId").Trim();
+            if (!string.IsNullOrWhiteSpace(singleId))
+                recordIds.Add(singleId);
+        }
+
+        var confirmUncertain = payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("confirmUncertain", out var confirmEl) &&
+            confirmEl.ValueKind == JsonValueKind.True;
+        var isAutoRelay = payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("isAutoRelay", out var relayEl) &&
+            relayEl.ValueKind == JsonValueKind.True;
+
+        var service = new IntranetSyncService();
+        return await service.SyncAsync(
+            profile,
+            cuttingTableId,
+            new IntranetSyncRequest(recordIds, confirmUncertain, isAutoRelay),
+            cancellationToken);
+    }
+
+    private static int ReadInt(JsonElement element, string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var val))
+            return 0;
+        if (val.ValueKind == JsonValueKind.Number && val.TryGetInt32(out var i))
+            return i;
+        if (val.ValueKind == JsonValueKind.String && int.TryParse(val.GetString(), out var parsed))
+            return parsed;
+        return 0;
+    }
+
+    private static double ReadDouble(JsonElement element, string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var val))
+            return 0;
+        if (val.ValueKind == JsonValueKind.Number && val.TryGetDouble(out var d))
+            return d;
+        if (val.ValueKind == JsonValueKind.String && double.TryParse(val.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+            return parsed;
+        return 0;
+    }
+
     private static (bool Configured, DataConnectionProfile? Profile) ResolveTeableProfile()
     {
         var connections = AppServices.CreateDataConnectionStore();

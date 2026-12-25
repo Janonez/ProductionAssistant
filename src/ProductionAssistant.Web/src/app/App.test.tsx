@@ -87,7 +87,7 @@ describe('connected production message workflow', () => {
     container.remove()
   })
 
-  it('parses pasted messages live in the 3:7 workbench and protects dirty fields without calling legacy write', async () => {
+  it('parses pasted messages live in the 3:7 workbench, protects dirty fields, and submits via cutting_v2 write', async () => {
     expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent).toBe('生产消息')
     expect(container.querySelectorAll('.desktop-shell > .desktop-shell-navigation .sidebar')).toHaveLength(1)
     expect(container.querySelector('[aria-label="原始消息录入区"]')).toBeTruthy()
@@ -123,7 +123,13 @@ describe('connected production message workflow', () => {
       submitButton.click()
       await Promise.resolve()
     })
-    expect(invoke.mock.calls.some(([operation]) => operation === 'production.write')).toBe(false)
+    const writeCall = invoke.mock.calls.find(([operation]) => operation === 'production.write')
+    expect(writeCall).toBeTruthy()
+    expect(writeCall?.[1]).toMatchObject({
+      mode: 'cutting_v2',
+      autoSync: false,
+      rows: [expect.objectContaining({ w: 18.5 })],
+    })
   })
 })
 

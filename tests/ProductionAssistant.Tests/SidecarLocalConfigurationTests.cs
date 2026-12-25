@@ -21,7 +21,7 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         "data.saveVisibleTables", "data.queryTable", "data.quickLookup", "data.openConnection",
         "production.parse", "production.check", "production.write",
         "production.getBindings", "production.saveBindings", "production.checkSchema", "production.cancel",
-        "intranet.openSyncConfig",
+        "intranet.openSyncConfig", "intranet.syncRow",
         "weld.getState", "weld.generate", "weld.saveBinding", "weld.check", "weld.write",
         "database.getState", "database.getSchema", "database.inspect",
         "automation.list", "automation.setEnabled", "automation.delete",

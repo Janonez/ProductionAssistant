@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Plus, RotateCcw, Copy, Trash2, ArrowDownRight } from 'lucide-react'
+import { AlertTriangle, Loader2, Plus, RotateCcw, Copy, Trash2, ArrowDownRight } from 'lucide-react'
 import { cn } from '../../components/layout/utils'
 import { Button } from '../../components/ui/button'
 import { Checkbox } from '../../components/ui/checkbox'
@@ -598,9 +598,14 @@ export function StagingReviewTablePane({
           disabled={projectsLoading || readyRowsToSubmit.length === 0 || submitting}
           onClick={handleSubmit}
         >
-          {config.autoSyncFineReport
-            ? `写入并同步 ${readyRowsToSubmit.length} 条`
-            : `仅写入 ${readyRowsToSubmit.length} 条`}
+          {submitting && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
+          <span>
+            {submitting
+              ? '正在写入…'
+              : config.autoSyncFineReport
+                ? `写入并同步 ${readyRowsToSubmit.length} 条`
+                : `仅写入 ${readyRowsToSubmit.length} 条`}
+          </span>
         </Button>
       </div>
     </section>

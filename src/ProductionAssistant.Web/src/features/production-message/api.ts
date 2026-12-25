@@ -5,6 +5,10 @@ import type {
   ProductionSchemaCheckResult,
   ProjectOption,
   SaveProductionBindingsPayload,
+  SyncIntranetRowsPayload,
+  SyncIntranetRowsResult,
+  WriteProductionRowsPayload,
+  WriteProductionRowsResult,
 } from './types'
 
 export async function getBindings(): Promise<ProductionBindingsState> {
@@ -37,4 +41,16 @@ export async function fetchProjectMasterOptions(): Promise<ProjectOption[]> {
     throw new Error(result.projectLoadError)
   }
   return Array.isArray(result.projects) ? result.projects : []
+}
+
+export async function writeProductionRows(
+  payload: WriteProductionRowsPayload,
+): Promise<WriteProductionRowsResult> {
+  return invoke<WriteProductionRowsResult>('production.write', payload, 120000)
+}
+
+export async function syncIntranetRows(
+  payload: SyncIntranetRowsPayload,
+): Promise<SyncIntranetRowsResult> {
+  return invoke<SyncIntranetRowsResult>('intranet.syncRow', payload, 180000)
 }

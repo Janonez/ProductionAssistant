@@ -127,9 +127,11 @@ public sealed class ArchitectureTests
         Assert.True(PrototypeBridgeProtocol.IsAllowed("weld.write"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("app.navigateNative"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("automation.list"));
-        Assert.Equal(94, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Equal(95, PrototypeBridgeProtocol.AllowedOperations.Count);
         Assert.True(PrototypeBridgeProtocol.IsAllowed("production.checkSchema"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("intranet.openSyncConfig"));
+        Assert.True(PrototypeBridgeProtocol.IsAllowed("intranet.syncRow"));
+        Assert.False(PrototypeBridgeProtocol.IsAllowed("production.listRecords"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("settings.getFeishuRuntimeCredentials"));
         Assert.True(StdioHost.AllowedOperations.SetEquals(PrototypeBridgeProtocol.AllowedOperations));
         var repoRoot = new DirectoryInfo(AppContext.BaseDirectory);
@@ -191,7 +193,7 @@ public sealed class ArchitectureTests
         Assert.Contains("groupSubmission.prepareRun", PrototypeBridgeProtocol.AllowedOperations);
         Assert.Contains("groupSubmission.executeRun", PrototypeBridgeProtocol.AllowedOperations);
         Assert.Contains("groupSubmission.authorizeConflict", PrototypeBridgeProtocol.AllowedOperations);
-        Assert.Equal(94, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Equal(95, PrototypeBridgeProtocol.AllowedOperations.Count);
     }
 
     [Fact]

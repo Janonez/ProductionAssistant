@@ -8,7 +8,7 @@ import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import { SettingsDeepLinkHint } from '../settings/SettingsDeepLinkHint'
-import { checkSchema, loadProductionSchemaAndProjects } from './api'
+import { checkSchema, loadProductionSchemaAndProjects, syncIntranetRows, writeProductionRows } from './api'
 import {
   loadProductionDraft,
   loadProductionMsgConfig,
@@ -17,6 +17,10 @@ import {
 import { resolveProjectCandidates } from './entity-resolution'
 import { parseCuttingLine } from './parser'
 import { ProductionMessageConfigDialog } from './ProductionMessageConfigDialog'
+import {
+  ProductionMessageConflictDialog,
+  type ConflictRowEntry,
+} from './ProductionMessageConflictDialog'
 import { RawMessageEditorPane, type WorkbenchFilterMode } from './RawMessageEditorPane'
 import { StagingReviewTablePane } from './StagingReviewTablePane'
 import {
@@ -26,6 +30,8 @@ import {
   removeRowsFromText,
 } from './staging-sync'
 import type {
+  ConflictFieldKey,
+  ConflictResolutionChoice,
   EditableFieldKey,
   ProductionBindingsState,
   ProductionMsgConfig,
@@ -79,6 +85,8 @@ export default function ProductionMessagePage({
   const [focusedField, setFocusedField] = useState<EditableFieldKey | null>(null)
   const [hoveredRowId, setHoveredRowId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [conflictEntries, setConflictEntries] = useState<ConflictRowEntry[]>([])
+  const [resolvingConflicts, setResolvingConflicts] = useState(false)
 
   const [targetDate, setTargetDate] = useState('')
   const [targetMetric, setTargetMetric] = useState('')
@@ -395,23 +403,198 @@ export default function ProductionMessagePage({
     })
   }
 
+  async function submitRowsToTeable(
+    targetRows: StagingRow[],
+    resolutionsByRowId?: Record<string, Partial<Record<ConflictFieldKey, ConflictResolutionChoice>>>,
+  ): Promise<boolean> {
+    const payload = {
+      mode: 'cutting_v2' as const,
+      autoSync: config.autoSyncFineReport,
+      rows: targetRows.map((row) => ({
+        rowId: row.id,
+        date: row.date.trim(),
+        biz: row.biz.trim() || '下料',
+        shift: row.shift.trim(),
+        projId: (row.projId ?? '').trim(),
+        proj: row.proj.trim(),
+        n: Number.parseInt(row.n.trim(), 10),
+        w: Number.parseFloat(row.w.trim()),
+        rawMessage: row.manual ? null : row.src,
+        manual: row.manual,
+        conflictResolutions: resolutionsByRowId?.[row.id],
+      })),
+    }
+
+    const writeResult = await writeProductionRows(payload)
+    const items = Array.isArray(writeResult.items) ? writeResult.items : []
+    const succeededItems = items.filter((item) => item.ok && item.recordId)
+    const conflictItems = items.filter((item) => !item.ok && item.status === 'conflict')
+    const failedItems = items.filter((item) => !item.ok && item.status !== 'conflict')
+
+    let latestRows = targetRows
+    if (succeededItems.length > 0) {
+      const succeededRowIds = new Set(succeededItems.map((item) => item.rowId))
+      const succeededNonManual = targetRows.filter(
+        (row) => succeededRowIds.has(row.id) && !row.manual,
+      )
+      const nextText = removeRowsFromText(rawTextRef.current, succeededNonManual)
+      const remainingRows = rowsRef.current.filter(
+        (row) => !succeededRowIds.has(row.id),
+      )
+      const nextRows = reconcileStagingRows(nextText, remainingRows, {
+        stripChatHeader: config.stripChatHeader,
+        projects: projectsRef.current,
+      })
+
+      latestRows = nextRows
+      setRawText(nextText)
+      setRows(nextRows)
+      if (focusedRowId && succeededRowIds.has(focusedRowId)) {
+        setFocusedRowId(null)
+        setFocusedField(null)
+      }
+    }
+
+    const goToRecordsAction = {
+      label: '查看记录 ›',
+      onClick: () => setActiveTab('records'),
+    }
+
+    if (succeededItems.length > 0) {
+      const createdCount = succeededItems.filter((item) => item.action !== 'updated').length
+      const updatedCount = succeededItems.filter((item) => item.action === 'updated').length
+      const summaryText =
+        createdCount > 0 && updatedCount > 0
+          ? `已新增 ${createdCount} 条、更新 ${updatedCount} 条记录`
+          : updatedCount > 0
+            ? `已更新 ${updatedCount} 条记录`
+            : `已写入 ${createdCount} 条记录`
+
+      if (failedItems.length > 0) {
+        toast.warning(
+          `${summaryText}，另有 ${failedItems.length} 条写入失败并保留在暂存区`,
+          { action: goToRecordsAction },
+        )
+      } else if (!config.autoSyncFineReport) {
+        toast.success(summaryText, { action: goToRecordsAction })
+      }
+    } else if (failedItems.length > 0 && conflictItems.length === 0) {
+      toast.error(failedItems[0]?.error || '写入数据库失败，请核对后重试')
+    }
+
+    if (conflictItems.length > 0) {
+      const rowMap = new Map(latestRows.map((r) => [r.id, r]))
+      const entries = conflictItems
+        .map((res) => {
+          const row = rowMap.get(res.rowId)
+          return row ? { row, result: res } : null
+        })
+        .filter((entry): entry is ConflictRowEntry => Boolean(entry))
+      setConflictEntries(entries)
+    } else if (resolutionsByRowId) {
+      setConflictEntries([])
+    }
+
+    if (config.autoSyncFineReport && succeededItems.length > 0) {
+      const recordIds = succeededItems
+        .map((item) => item.recordId)
+        .filter((id): id is string => Boolean(id))
+
+      if (recordIds.length > 0) {
+        toast(`已写入 ${succeededItems.length} 条，正在后台同步至内网…`)
+        void syncIntranetRows({ recordIds, isAutoRelay: true })
+          .then((syncResult) => {
+            if (syncResult.failedCount === 0 && syncResult.uncertainCount === 0) {
+              toast.success(`已同步 ${syncResult.syncedCount} 条至内网`, {
+                action: goToRecordsAction,
+              })
+              return
+            }
+            if (syncResult.shortCircuited && syncResult.shortCircuitCode === 'SessionExpired') {
+              toast.error('内网会话已过期，请前往设置重新登录', {
+                action: goToRecordsAction,
+              })
+              return
+            }
+            if (syncResult.shortCircuited && syncResult.shortCircuitCode === 'NetworkUnreachable') {
+              toast.error('无法连接内网系统，请检查网络后在记录页重试', {
+                action: goToRecordsAction,
+              })
+              return
+            }
+            if (syncResult.failedCount > 0 && syncResult.uncertainCount > 0) {
+              toast.error(
+                `${syncResult.failedCount} 条同步失败，${syncResult.uncertainCount} 条结果未知，请到内网核对`,
+                { action: goToRecordsAction },
+              )
+              return
+            }
+            if (syncResult.failedCount > 0) {
+              toast.error(`${syncResult.failedCount} 条同步失败，请在记录页查看说明`, {
+                action: goToRecordsAction,
+              })
+              return
+            }
+            toast.warning(`${syncResult.uncertainCount} 条结果未知，请到内网核对`, {
+              action: goToRecordsAction,
+            })
+          })
+          .catch((cause) => {
+            const message = errorText(cause)
+            if (message.includes('OperationBusy') || message.includes('正在进行')) {
+              toast.error('内网同步任务正在进行，请稍后在记录页重试', {
+                action: goToRecordsAction,
+              })
+            } else {
+              toast.error(message || '内网同步失败，请在记录页重试', {
+                action: goToRecordsAction,
+              })
+            }
+          })
+      }
+    }
+
+    return conflictItems.length === 0
+  }
+
   async function handleSubmitReadyRows(readyRows: StagingRow[]) {
     if (readyRows.length === 0 || submitting) return
     setSubmitting(true)
     try {
       if (onSubmitReadyRows) {
         await onSubmitReadyRows(readyRows)
+        return
+      }
+      await submitRowsToTeable(readyRows)
+    } catch (cause) {
+      const message = errorText(cause)
+      if (message.includes('OperationBusy') || message.includes('正在进行')) {
+        toast.error('正在处理上一次写入，请稍候再试')
       } else {
-        const totalWeight = readyRows.reduce((sum, row) => {
-          const val = Number(row.w)
-          return sum + (Number.isFinite(val) ? val : 0)
-        }, 0)
-        const updatedAt = new Date().toISOString()
-        saveProductionDraft({ text: rawTextRef.current, rows: rowsRef.current, updatedAt })
-        toast.success(`已校验就绪 ${readyRows.length} 条记录（合计 ${totalWeight.toFixed(2)} 吨），草稿已保存`)
+        toast.error(message || '写入数据库失败，请稍后重试')
       }
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  async function handleConfirmConflicts(
+    resolutionsByRowId: Record<string, Partial<Record<ConflictFieldKey, ConflictResolutionChoice>>>,
+  ) {
+    if (conflictEntries.length === 0 || resolvingConflicts) return
+    setResolvingConflicts(true)
+    try {
+      const conflictRows = conflictEntries.map((entry) => entry.row)
+      await submitRowsToTeable(conflictRows, resolutionsByRowId)
+    } catch (cause) {
+      const message = errorText(cause)
+      if (message.includes('OperationBusy') || message.includes('正在进行')) {
+        toast.error('正在处理上一次写入，请稍候再试')
+      } else {
+        toast.error(message || '更新数据库失败，请稍后重试')
+      }
+    } finally {
+      setResolvingConflicts(false)
     }
   }
 
@@ -551,6 +734,14 @@ export default function ProductionMessagePage({
         onBindingsUpdated={() => refreshBindings(true)}
         onRefreshSchemaAndProjects={() => refreshSchemaAndProjects(Boolean(bindings?.cutting?.bound))}
         onConfigChanged={handleConfigChanged}
+      />
+
+      <ProductionMessageConflictDialog
+        open={conflictEntries.length > 0}
+        items={conflictEntries}
+        submitting={resolvingConflicts}
+        onCancel={() => setConflictEntries([])}
+        onConfirm={handleConfirmConflicts}
       />
     </PageShell>
   )

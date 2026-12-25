@@ -19,17 +19,21 @@ public sealed class FineReportCollector
 
     private readonly Func<string>? _runnerPathResolver;
     private readonly Func<string>? _nodeModulesResolver;
+    private readonly FineReportSessionGate _sessionGate;
 
     public FineReportCollector()
+        : this(null, null, null)
     {
     }
 
     internal FineReportCollector(
         Func<string>? runnerPathResolver = null,
-        Func<string>? nodeModulesResolver = null)
+        Func<string>? nodeModulesResolver = null,
+        FineReportSessionGate? sessionGate = null)
     {
         _runnerPathResolver = runnerPathResolver;
         _nodeModulesResolver = nodeModulesResolver;
+        _sessionGate = sessionGate ?? FineReportSessionGate.Shared;
     }
 
     public bool HasAuthenticationState => File.Exists(ReportCenterConfigStore.AuthStatePath);
@@ -83,7 +87,17 @@ public sealed class FineReportCollector
         return sanitized.Length <= maxLength ? sanitized : sanitized[..maxLength] + "...";
     }
 
-    private async Task<string> RunNodeAsync(
+    private Task<string> RunNodeAsync(
+        string mode,
+        ReportCenterConfig config,
+        IReadOnlyList<DateOnly> dates,
+        IProgress<ReportRunProgress>? progress,
+        CancellationToken cancellationToken) =>
+        _sessionGate.ExecuteAsync(
+            ct => RunNodeCoreAsync(mode, config, dates, progress, ct),
+            cancellationToken);
+
+    private async Task<string> RunNodeCoreAsync(
         string mode,
         ReportCenterConfig config,
         IReadOnlyList<DateOnly> dates,
@@ -213,7 +227,7 @@ public sealed class FineReportCollector
         return string.Join("; ", parts);
     }
 
-    private static string ResolveRunner()
+    internal static string ResolveRunner()
     {
         var root = FindRepositoryRoot();
         var candidates = new[]
@@ -224,7 +238,7 @@ public sealed class FineReportCollector
         return candidates.FirstOrDefault(File.Exists) ?? throw new InvalidOperationException("未找到 FineReport 自动化脚本。");
     }
 
-    private static string ResolveNodeModules()
+    internal static string ResolveNodeModules()
     {
         var root = FindRepositoryRoot();
         var candidates = new[]

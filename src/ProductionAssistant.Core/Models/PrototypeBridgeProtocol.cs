@@ -32,6 +32,7 @@ public static class PrototypeBridgeProtocol
         "production.checkSchema",
         "production.cancel",
         "intranet.openSyncConfig",
+        "intranet.syncRow",
         "weld.getState",
         "weld.generate",
         "weld.saveBinding",

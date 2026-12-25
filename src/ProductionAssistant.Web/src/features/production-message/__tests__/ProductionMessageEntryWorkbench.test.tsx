@@ -10,6 +10,7 @@ const { invokeMock, toastFn } = vi.hoisted(() => {
   const fn = Object.assign(vi.fn(), {
     success: vi.fn(),
     error: vi.fn(),
+    warning: vi.fn(),
   })
   return { invokeMock: vi.fn(), toastFn: fn }
 })
@@ -54,6 +55,7 @@ describe('ProductionMessageEntryWorkbench', () => {
     toastFn.mockReset()
     toastFn.success.mockReset()
     toastFn.error.mockReset()
+    toastFn.warning.mockReset()
     HTMLElement.prototype.scrollIntoView ??= vi.fn()
     Object.assign(navigator, {
       clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -431,5 +433,406 @@ describe('ProductionMessageEntryWorkbench', () => {
     })
     const headings = [...document.querySelectorAll<HTMLElement>('[cmdk-group-heading]')].map((el) => el.textContent)
     expect(headings).toContain('推荐匹配')
+  })
+
+  it('writes to Teable when autoSync is off, prunes only succeeded rows, and shows Sonner action without calling intranet.syncRow', async () => {
+    invokeMock.mockImplementation(async (op: string) => {
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          projectMasterTableId: 'tblProj',
+          projectMasterTableName: '项目',
+          tables: [
+            { tableId: 'tblCut', name: '下料产量记录', baseId: 'bse1', baseName: '生产管理', path: '生产管理/下料产量记录' },
+            { tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理', path: '生产管理/项目' },
+          ],
+          usesBusinessSections: false,
+          businessSections: [],
+          sources: [],
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLinkProj',
+            linkFieldName: '项目',
+            resolvedRoles: {},
+          },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          projectsUpdatedAt: '2026-12-24T00:00:00Z',
+          intranetConfigExists: true,
+        }
+      }
+      if (op === 'production.write') {
+        return {
+          mode: 'cutting_v2',
+          succeededCount: 1,
+          failedCount: 0,
+          items: [{ rowId: 'any', ok: true, recordId: 'recWritten1', date: '2026-12-18', error: null }],
+        }
+      }
+      return {}
+    })
+
+    // Return actual rowId passed in payload
+    invokeMock.mockImplementation(async (op: string, payload?: { rows?: Array<{ rowId: string }> }) => {
+      if (op === 'production.write') {
+        return {
+          mode: 'cutting_v2',
+          succeededCount: 1,
+          failedCount: 0,
+          items: (payload?.rows ?? []).map((r, i) => ({
+            rowId: r.rowId,
+            ok: true,
+            recordId: `recW${i + 1}`,
+            date: '2026-12-18',
+            error: null,
+          })),
+        }
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          projectMasterTableId: 'tblProj',
+          projectMasterTableName: '项目',
+          tables: [],
+          usesBusinessSections: false,
+          businessSections: [],
+          sources: [],
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLinkProj',
+            linkFieldName: '项目',
+            resolvedRoles: {},
+          },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          projectsUpdatedAt: '2026-12-24T00:00:00Z',
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    await renderPage()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(
+        textarea,
+        [
+          '张三 10:00',
+          '12.18下料双班切割新疆新业气化炉项目2张16吨',
+          '李四 10:01',
+          '12.19下料双班切割未知项目3张24吨',
+        ].join('\n'),
+      )
+      vi.advanceTimersByTime(260)
+    })
+
+    const submitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('仅写入 1 条'),
+    )!
+    await act(async () => {
+      submitBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(invokeMock.mock.calls.some(([op]) => op === 'production.write')).toBe(true)
+    expect(invokeMock.mock.calls.some(([op]) => op === 'intranet.syncRow')).toBe(false)
+    // Error row and its chat header must remain in textarea
+    expect(textarea.value).toContain('李四 10:01')
+    expect(textarea.value).toContain('12.19下料双班切割未知项目3张24吨')
+    expect(textarea.value).not.toContain('12.18下料双班切割新疆新业气化炉项目2张16吨')
+    expect(toastFn.success).toHaveBeenCalledWith(
+      '已写入 1 条记录',
+      expect.objectContaining({
+        action: expect.objectContaining({ label: '查看记录 ›' }),
+      }),
+    )
+  })
+
+  it('unlocks workbench immediately on autoSync submit while intranet.syncRow runs in background', async () => {
+    localStorage.setItem(PRODUCTION_MSG_CONFIG_KEY, JSON.stringify({ autoSyncFineReport: true, stripChatHeader: true }))
+    let resolveSync!: (value: unknown) => void
+    const syncPromise = new Promise((resolve) => {
+      resolveSync = resolve
+    })
+
+    invokeMock.mockImplementation(async (op: string, payload?: { rows?: Array<{ rowId: string }> }) => {
+      if (op === 'production.write') {
+        return {
+          mode: 'cutting_v2',
+          succeededCount: 1,
+          failedCount: 0,
+          items: (payload?.rows ?? []).map((r) => ({
+            rowId: r.rowId,
+            ok: true,
+            recordId: 'recSync1',
+            date: '2026-12-18',
+            error: null,
+          })),
+        }
+      }
+      if (op === 'intranet.syncRow') {
+        return syncPromise
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          projectMasterTableId: 'tblProj',
+          projectMasterTableName: '项目',
+          tables: [],
+          usesBusinessSections: false,
+          businessSections: [],
+          sources: [],
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLinkProj',
+            linkFieldName: '项目',
+            resolvedRoles: {},
+          },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          projectsUpdatedAt: '2026-12-24T00:00:00Z',
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    await renderPage()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(textarea, '12.18下料双班切割新疆新业气化炉项目2张16吨')
+      vi.advanceTimersByTime(260)
+    })
+
+    const submitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('写入并同步 1 条'),
+    )!
+    await act(async () => {
+      submitBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Workbench unlocked immediately while syncPromise is still pending
+    expect(textarea.value).toBe('')
+    expect(toastFn).toHaveBeenCalledWith('已写入 1 条，正在后台同步至内网…')
+
+    await act(async () => {
+      resolveSync({
+        total: 1,
+        syncedCount: 1,
+        failedCount: 0,
+        uncertainCount: 0,
+        shortCircuited: false,
+        shortCircuitCode: null,
+        items: [{ recordId: 'recSync1', ok: true, syncStatus: '已同步', syncNote: 'ok', errorCode: null, confirmationRequired: false, shortCircuited: false }],
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(toastFn.success).toHaveBeenCalledWith(
+      '已同步 1 条至内网',
+      expect.objectContaining({
+        action: expect.objectContaining({ label: '查看记录 ›' }),
+      }),
+    )
+  })
+
+  it('handles mixed created + conflict receipts, disables confirm until all fields resolved, and resubmits conflictResolutions', async () => {
+    let writeCallCount = 0
+    invokeMock.mockImplementation(async (op: string, payload?: { rows?: Array<{ rowId: string; date: string; conflictResolutions?: Record<string, string> }> }) => {
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          projectMasterTableId: 'tblProj',
+          projectMasterTableName: '项目',
+          tables: [],
+          usesBusinessSections: false,
+          businessSections: [],
+          sources: [],
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLinkProj',
+            linkFieldName: '项目',
+            resolvedRoles: {},
+          },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          projectsUpdatedAt: '2026-12-24T00:00:00Z',
+          intranetConfigExists: true,
+        }
+      }
+      if (op === 'production.write') {
+        writeCallCount += 1
+        const rows = payload?.rows ?? []
+        if (writeCallCount === 1) {
+          return {
+            mode: 'cutting_v2',
+            succeededCount: 1,
+            failedCount: 0,
+            conflictCount: 1,
+            items: [
+              { rowId: rows[0].rowId, ok: true, recordId: 'recNew1', date: rows[0].date, error: null, action: 'created', status: 'ok' },
+              {
+                rowId: rows[1].rowId,
+                ok: false,
+                recordId: null,
+                date: rows[1].date,
+                error: '数据库已有同日记录',
+                status: 'conflict',
+                existingRecordId: 'recExist2',
+                autoFillFields: ['原始消息'],
+                conflicts: [
+                  {
+                    field: 'w',
+                    label: '重量',
+                    existingValue: '42',
+                    existingDisplay: '42 吨',
+                    incomingValue: '44',
+                    incomingDisplay: '44 吨',
+                  },
+                ],
+              },
+            ],
+          }
+        }
+        return {
+          mode: 'cutting_v2',
+          succeededCount: 1,
+          failedCount: 0,
+          conflictCount: 0,
+          items: [
+            { rowId: rows[0].rowId, ok: true, recordId: 'recExist2', date: rows[0].date, error: null, action: 'updated', status: 'ok' },
+          ],
+        }
+      }
+      return {}
+    })
+
+    await renderPage()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(
+        textarea,
+        [
+          '12.18下料双班切割新疆新业气化炉项目2张16吨',
+          '12.19下料双班切割新疆新业气化炉项目4张44吨',
+        ].join('\n'),
+      )
+      vi.advanceTimersByTime(260)
+    })
+
+    const submitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('仅写入 2 条'),
+    )!
+    await act(async () => {
+      submitBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // First row pruned, second (conflict) row preserved in textarea, conflict dialog opened
+    expect(textarea.value).not.toContain('12.18下料')
+    expect(textarea.value).toContain('12.19下料')
+    expect(document.body.textContent).toContain('数据库已有同日记录')
+
+    const confirmBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('确认解决并写入 1 条'),
+    )!
+    expect(confirmBtn.disabled).toBe(true)
+
+    const useAllNewBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('全部使用新值'),
+    )!
+    await act(async () => {
+      useAllNewBtn.click()
+    })
+    expect(confirmBtn.disabled).toBe(false)
+
+    await act(async () => {
+      confirmBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(writeCallCount).toBe(2)
+    const secondWritePayload = invokeMock.mock.calls.filter(([op]) => op === 'production.write')[1]?.[1] as {
+      rows: Array<{ conflictResolutions?: Record<string, string> }>
+    }
+    expect(secondWritePayload.rows[0].conflictResolutions).toEqual({ w: 'use_incoming' })
+    expect(textarea.value).toBe('')
+    expect(toastFn.success).toHaveBeenCalledWith(
+      '已更新 1 条记录',
+      expect.objectContaining({
+        action: expect.objectContaining({ label: '查看记录 ›' }),
+      }),
+    )
   })
 })
