@@ -285,7 +285,14 @@ public sealed class ProductionCuttingWriteAndSyncTests : IDisposable
         var runner = new MockFineReportWriteRunner(_ =>
             new FineReportWriteRunnerResult(true, "synced", null, "ok", false, ["L1", "E7", "F7", "G7", "H7"], [], []));
 
-        var service = new IntranetSyncService(_ => gateway, runner, new FineReportSessionGate(), WriteTestSyncYaml());
+        var service = new IntranetSyncService(
+            _ => gateway,
+            runner,
+            new FineReportSessionGate(),
+            WriteTestSyncYaml(),
+            preflightProbe: (_, _) => Task.FromResult(true),
+            reportUrlResolver: () => "https://intranet.example.invalid:8443/webroot/decision",
+            patchRetryDelays: []);
         var result = await service.SyncAsync(
             CreateTestProfile(),
             "tblCut",
@@ -338,7 +345,14 @@ public sealed class ProductionCuttingWriteAndSyncTests : IDisposable
         var runner = new MockFineReportWriteRunner(_ =>
             new FineReportWriteRunnerResult(false, "failed", errorCode, "blocked", false, [], [], []));
 
-        var service = new IntranetSyncService(_ => gateway, runner, new FineReportSessionGate(), WriteTestSyncYaml());
+        var service = new IntranetSyncService(
+            _ => gateway,
+            runner,
+            new FineReportSessionGate(),
+            WriteTestSyncYaml(),
+            preflightProbe: (_, _) => Task.FromResult(true),
+            reportUrlResolver: () => "https://intranet.example.invalid:8443/webroot/decision",
+            patchRetryDelays: []);
         var result = await service.SyncAsync(
             CreateTestProfile(),
             "tblCut",
@@ -390,7 +404,14 @@ public sealed class ProductionCuttingWriteAndSyncTests : IDisposable
                 [],
                 [new FineReportCellMismatch("H7", "重量", "5.00", "4.00")]));
 
-        var service = new IntranetSyncService(_ => gateway, runner, new FineReportSessionGate(), WriteTestSyncYaml());
+        var service = new IntranetSyncService(
+            _ => gateway,
+            runner,
+            new FineReportSessionGate(),
+            WriteTestSyncYaml(),
+            preflightProbe: (_, _) => Task.FromResult(true),
+            reportUrlResolver: () => "https://intranet.example.invalid:8443/webroot/decision",
+            patchRetryDelays: []);
         var firstAttempt = await service.SyncAsync(
             CreateTestProfile(),
             "tblCut",
