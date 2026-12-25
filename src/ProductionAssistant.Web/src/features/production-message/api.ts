@@ -1,5 +1,6 @@
 import { invoke } from '../../bridge/index'
 import type {
+  ListProductionRecordsResult,
   OpenSyncConfigResult,
   ProductionBindingsState,
   ProductionSchemaCheckResult,
@@ -53,4 +54,10 @@ export async function syncIntranetRows(
   payload: SyncIntranetRowsPayload,
 ): Promise<SyncIntranetRowsResult> {
   return invoke<SyncIntranetRowsResult>('intranet.syncRow', payload, 180000)
+}
+
+export async function listProductionRecords(options?: {
+  limit?: number
+}): Promise<ListProductionRecordsResult> {
+  return invoke<ListProductionRecordsResult>('production.listRecords', options ?? {}, 60000)
 }

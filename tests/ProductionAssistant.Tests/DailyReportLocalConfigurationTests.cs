@@ -39,7 +39,7 @@ public sealed class DailyReportLocalConfigurationTests : IDisposable
     public async Task Real_host_only_allows_migrated_operations_and_rejects_unmigrated_and_retired_operations()
     {
         var expected = SidecarLocalConfigurationTests.ExpectedAllowedOperations;
-        Assert.Equal(95, expected.Length);
+        Assert.Equal(96, expected.Length);
         Assert.True(StdioHost.AllowedOperations.SetEquals(expected));
         Assert.Equal(expected.Length, StdioHost.AllowedOperations.Count);
         var blocked = PrototypeBridgeProtocol.AllowedOperations.Except(expected).ToArray();

@@ -721,6 +721,32 @@ public sealed partial class OperationDispatcher
             cancellationToken);
     }
 
+    private static async Task<object> ListProductionRecordsAsync(
+        JsonElement payload,
+        CancellationToken cancellationToken)
+    {
+        var (configured, profile) = ResolveTeableProfile();
+        if (!configured || profile is null)
+            throw new InvalidOperationException("请先在设置中配置 Teable 连接。");
+
+        var settings = BusinessDatabaseSettingsStore.Load();
+        var cuttingTableId = FindTarget(settings, ProductionMessageKinds.CuttingModuleKey)?.Id ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(cuttingTableId))
+            throw new InvalidOperationException("尚未绑定下料目标数据表，请先在配置中完成设置。");
+
+        int? limit = null;
+        if (payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("limit", out var limitEl))
+        {
+            var parsed = ReadInt(payload, "limit");
+            if (parsed > 0)
+                limit = parsed;
+        }
+
+        var service = new ProductionCuttingRecordsService();
+        return await service.ListAsync(profile, cuttingTableId, limit, cancellationToken);
+    }
+
     private static int ReadInt(JsonElement element, string name)
     {
         if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var val))

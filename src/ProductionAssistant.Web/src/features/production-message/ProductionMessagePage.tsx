@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileText, Settings } from 'lucide-react'
+import { Settings } from 'lucide-react'
 import { toast } from 'sonner'
 import { useLocalData } from '../../app/LocalData'
 import { useActiveRouteParams, usePageActive } from '../../components/layout/HeaderActionsContext'
@@ -8,7 +8,13 @@ import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import { SettingsDeepLinkHint } from '../settings/SettingsDeepLinkHint'
-import { checkSchema, loadProductionSchemaAndProjects, syncIntranetRows, writeProductionRows } from './api'
+import {
+  checkSchema,
+  listProductionRecords,
+  loadProductionSchemaAndProjects,
+  syncIntranetRows,
+  writeProductionRows,
+} from './api'
 import {
   loadProductionDraft,
   loadProductionMsgConfig,
@@ -21,6 +27,8 @@ import {
   ProductionMessageConflictDialog,
   type ConflictRowEntry,
 } from './ProductionMessageConflictDialog'
+import { ProductionMessageRecordDetailSheet } from './ProductionMessageRecordDetailSheet'
+import { ProductionMessageRecordsView } from './ProductionMessageRecordsView'
 import { RawMessageEditorPane, type WorkbenchFilterMode } from './RawMessageEditorPane'
 import { StagingReviewTablePane } from './StagingReviewTablePane'
 import {
@@ -34,6 +42,7 @@ import type {
   ConflictResolutionChoice,
   EditableFieldKey,
   ProductionBindingsState,
+  ProductionLogRecord,
   ProductionMsgConfig,
   ProductionSchemaCheckResult,
   ProjectOption,
@@ -48,6 +57,20 @@ function localDate(): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function formatBackfillMessage(record: ProductionLogRecord): string {
+  const raw = record.rawMessage?.trim()
+  if (raw) return raw
+
+  const dateMatch = /^\d{4}-(\d{2})-(\d{2})$/.exec(record.date.trim())
+  const datePart = dateMatch
+    ? `${Number(dateMatch[1])}.${Number(dateMatch[2])}`
+    : (record.date.trim() || '今日')
+  const shiftPart = record.shift.trim() ? `今日${record.shift.trim()}` : '今日'
+  const projPart = record.proj.trim() || '未指定'
+  const weightText = Number.isInteger(record.w) ? String(record.w) : String(Number(record.w.toFixed(2)))
+  return `${datePart}下料${shiftPart}，计划切割${projPart}项目钢板${record.n}张${weightText}吨`
 }
 
 export interface ProductionMessagePageProps {
@@ -70,6 +93,7 @@ export default function ProductionMessagePage({
   const [bindings, setBindings] = useState<ProductionBindingsState>()
   const [bindingError, setBindingError] = useState('')
   const [schemaResult, setSchemaResult] = useState<ProductionSchemaCheckResult>()
+  const [schemaStatus, setSchemaStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [projects, setProjects] = useState<ProjectOption[]>([])
   const [projectsUpdatedAt, setProjectsUpdatedAt] = useState('')
   const [projectLoadError, setProjectLoadError] = useState('')
@@ -87,6 +111,14 @@ export default function ProductionMessagePage({
   const [submitting, setSubmitting] = useState(false)
   const [conflictEntries, setConflictEntries] = useState<ConflictRowEntry[]>([])
   const [resolvingConflicts, setResolvingConflicts] = useState(false)
+
+  const [records, setRecords] = useState<ProductionLogRecord[]>([])
+  const [recordsLoading, setRecordsLoading] = useState(false)
+  const [recordsError, setRecordsError] = useState('')
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
+  const [syncingRecordIds, setSyncingRecordIds] = useState<Set<string>>(() => new Set())
+  const recordsLoadedOnceRef = useRef(false)
+  const recordsStaleRef = useRef(false)
 
   const [targetDate, setTargetDate] = useState('')
   const [targetMetric, setTargetMetric] = useState('')
@@ -111,12 +143,14 @@ export default function ProductionMessagePage({
 
   const refreshSchemaAndProjects = useCallback(async (includeProjects = true) => {
     if (!serviceReady) return
+    setSchemaStatus('loading')
     setProjectsLoading(true)
     try {
       const result = includeProjects
         ? await loadProductionSchemaAndProjects()
         : await checkSchema({ includeProjects: false })
       setSchemaResult(result)
+      setSchemaStatus('ready')
       if (result.projectLoadError) {
         setProjectLoadError(result.projectLoadError)
       } else {
@@ -129,6 +163,7 @@ export default function ProductionMessagePage({
         setRows((current) => applyProjectResolutionToRows(current, nextProjects))
       }
     } catch (cause) {
+      setSchemaStatus('error')
       setProjectLoadError(errorText(cause))
     } finally {
       setProjectsLoading(false)
@@ -145,6 +180,29 @@ export default function ProductionMessagePage({
       setBindingError(errorText(cause))
     }
   }, [local, serviceReady])
+
+  const refreshRecords = useCallback(async () => {
+    if (!serviceReady) return
+    setRecordsLoading(true)
+    setRecordsError('')
+    try {
+      const result = await listProductionRecords()
+      setRecords(Array.isArray(result.records) ? result.records : [])
+      recordsLoadedOnceRef.current = true
+      recordsStaleRef.current = false
+    } catch (cause) {
+      setRecordsError(errorText(cause))
+    } finally {
+      setRecordsLoading(false)
+    }
+  }, [serviceReady])
+
+  useEffect(() => {
+    if (!serviceReady || activeTab !== 'records') return
+    if (!recordsLoadedOnceRef.current || recordsStaleRef.current) {
+      void refreshRecords()
+    }
+  }, [serviceReady, activeTab, refreshRecords])
 
   useEffect(() => {
     if (!serviceReady) return
@@ -457,10 +515,16 @@ export default function ProductionMessagePage({
 
     const goToRecordsAction = {
       label: '查看记录 ›',
-      onClick: () => setActiveTab('records'),
+      onClick: () => {
+        setActiveTab('records')
+        if (recordsLoadedOnceRef.current) {
+          void refreshRecords()
+        }
+      },
     }
 
     if (succeededItems.length > 0) {
+      recordsStaleRef.current = true
       const createdCount = succeededItems.filter((item) => item.action !== 'updated').length
       const updatedCount = succeededItems.filter((item) => item.action === 'updated').length
       const summaryText =
@@ -504,6 +568,10 @@ export default function ProductionMessagePage({
         toast(`已写入 ${succeededItems.length} 条，正在后台同步至内网…`)
         void syncIntranetRows({ recordIds, isAutoRelay: true })
           .then((syncResult) => {
+            recordsStaleRef.current = true
+            if (activeTab === 'records') {
+              void refreshRecords()
+            }
             if (syncResult.failedCount === 0 && syncResult.uncertainCount === 0) {
               toast.success(`已同步 ${syncResult.syncedCount} 条至内网`, {
                 action: goToRecordsAction,
@@ -540,6 +608,10 @@ export default function ProductionMessagePage({
             })
           })
           .catch((cause) => {
+            recordsStaleRef.current = true
+            if (activeTab === 'records') {
+              void refreshRecords()
+            }
             const message = errorText(cause)
             if (message.includes('OperationBusy') || message.includes('正在进行')) {
               toast.error('内网同步任务正在进行，请稍后在记录页重试', {
@@ -598,12 +670,87 @@ export default function ProductionMessagePage({
     }
   }
 
-  const projectMasterBound = Boolean(
-    schemaResult?.derivedProjectTable?.tableId ||
-    bindings?.projectMasterTableId ||
-    bindings?.selected?.projectMaster ||
-    bindings?.projectMaster?.tableId,
+  async function handleRetryRecordSync(record: ProductionLogRecord, confirmUncertain = false) {
+    if (syncingRecordIds.has(record.recordId)) return
+    setSyncingRecordIds((prev) => {
+      const next = new Set(prev)
+      next.add(record.recordId)
+      return next
+    })
+
+    try {
+      const result = await syncIntranetRows({
+        recordId: record.recordId,
+        confirmUncertain,
+      })
+      const item = result.items?.[0]
+      if (item?.ok || item?.syncStatus === '已同步') {
+        toast.success('已同步至内网')
+      } else if (item?.syncStatus === '状态未知') {
+        toast.warning(item.syncNote || '结果未知，请到内网核对')
+      } else if (result.shortCircuitCode === 'SessionExpired') {
+        toast.error('内网会话已过期，请前往设置重新登录')
+      } else if (result.shortCircuitCode === 'NetworkUnreachable') {
+        toast.error('无法连接内网系统，请检查网络后重试')
+      } else {
+        toast.error(item?.syncNote || '同步失败，请查看同步说明')
+      }
+      await refreshRecords()
+    } catch (cause) {
+      const message = errorText(cause)
+      if (message.includes('OperationBusy') || message.includes('正在进行')) {
+        toast.error('内网同步任务正在进行，请稍候再试')
+      } else {
+        toast.error(message || '内网同步失败，请稍后重试')
+      }
+    } finally {
+      setSyncingRecordIds((prev) => {
+        const next = new Set(prev)
+        next.delete(record.recordId)
+        return next
+      })
+    }
+  }
+
+  function handleBackfillToEntry(record: ProductionLogRecord) {
+    const snippet = formatBackfillMessage(record)
+    const currentText = rawTextRef.current.trimEnd()
+    const nextText = currentText ? `${currentText}\n${snippet}` : snippet
+    if (parseTimerRef.current !== null) {
+      window.clearTimeout(parseTimerRef.current)
+      parseTimerRef.current = null
+    }
+    setRawText(nextText)
+    runReconcile(nextText, config.stripChatHeader)
+    setSelectedRecordId(null)
+    setActiveTab('entry')
+    toast.success('已回填至录入区')
+  }
+
+  const selectedRecord = useMemo(
+    () => records.find((item) => item.recordId === selectedRecordId) ?? null,
+    [records, selectedRecordId],
   )
+
+  const projectLinkIssue = useMemo(() => {
+    if (
+      !bindings ||
+      schemaStatus === 'idle' ||
+      schemaStatus === 'loading' ||
+      schemaStatus === 'error' ||
+      bindings.configured === false ||
+      !bindings.cutting?.bound
+    ) {
+      return null
+    }
+    if (schemaResult?.derivedProjectTable?.tableId) {
+      return null
+    }
+    return (
+      schemaResult?.message ||
+      '下料表缺少指向项目表的「项目」关联列，请前往配置核对表结构。'
+    )
+  }, [bindings, schemaStatus, schemaResult])
 
   return (
     <PageShell variant="workspace" data-shadcn-surface="">
@@ -648,7 +795,7 @@ export default function ProductionMessagePage({
           {(bindingError || (bindings && bindings.configured !== false && bindings.cutting && !bindings.cutting.bound)) && (
             <Alert variant={bindingError ? 'destructive' : 'default'} className="shrink-0" role="alert">
               <AlertDescription>
-                {bindingError || '请点击右上角「配置」选择下料目标数据表与项目主表。'}
+                {bindingError || '请点击右上角「配置」选择下料目标数据表。'}
               </AlertDescription>
             </Alert>
           )}
@@ -681,7 +828,7 @@ export default function ProductionMessagePage({
               projects={projects}
               projectsLoading={projectsLoading}
               projectLoadError={projectLoadError}
-              projectMasterBound={projectMasterBound}
+              projectLinkIssue={projectLinkIssue}
               config={config}
               filterMode={filterMode}
               onFilterModeChange={setFilterMode}
@@ -708,18 +855,30 @@ export default function ProductionMessagePage({
           </div>
         </TabsContent>
 
-        <TabsContent value="records" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface-group px-6 py-12 text-center">
-            <div className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-              <FileText className="size-5" aria-hidden="true" />
-            </div>
-            <p className="text-sm text-muted-foreground">已提交的生产消息记录将展示在此处</p>
-            <Button type="button" variant="outline" size="sm" onClick={() => setActiveTab('entry')}>
-              前往录入
-            </Button>
-          </div>
+        <TabsContent value="records" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <ProductionMessageRecordsView
+            records={records}
+            loading={recordsLoading}
+            error={recordsError}
+            syncingRecordIds={syncingRecordIds}
+            selectedRecordId={selectedRecordId}
+            onSelectRecord={(record) => setSelectedRecordId(record.recordId)}
+            onRefresh={() => void refreshRecords()}
+            onGoToEntry={() => setActiveTab('entry')}
+          />
         </TabsContent>
       </Tabs>
+
+      <ProductionMessageRecordDetailSheet
+        record={selectedRecord}
+        open={selectedRecord !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedRecordId(null)
+        }}
+        syncing={selectedRecord ? syncingRecordIds.has(selectedRecord.recordId) : false}
+        onRetrySync={handleRetryRecordSync}
+        onBackfillToEntry={handleBackfillToEntry}
+      />
 
       <ProductionMessageConfigDialog
         open={configOpen}
