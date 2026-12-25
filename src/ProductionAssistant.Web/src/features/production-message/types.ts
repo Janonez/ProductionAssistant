@@ -195,3 +195,86 @@ export interface OpenSyncConfigResult {
   ok: boolean
   path: string
 }
+
+export type ConflictFieldKey = 'proj' | 'shift' | 'n' | 'w'
+export type ConflictResolutionChoice = 'keep_existing' | 'use_incoming'
+
+export interface ProductionWriteFieldConflict {
+  field: ConflictFieldKey
+  label: string
+  existingValue: string
+  existingDisplay: string
+  incomingValue: string
+  incomingDisplay: string
+}
+
+export interface WriteProductionRowInput {
+  rowId: string
+  date: string
+  biz: string
+  shift: string
+  projId: string
+  proj: string
+  n: number
+  w: number
+  rawMessage: string | null
+  manual: boolean
+  conflictResolutions?: Partial<Record<ConflictFieldKey, ConflictResolutionChoice>>
+}
+
+export interface WriteProductionRowsPayload {
+  mode: 'cutting_v2'
+  autoSync: boolean
+  rows: WriteProductionRowInput[]
+}
+
+export interface WriteProductionRowItemResult {
+  rowId: string
+  ok: boolean
+  recordId: string | null
+  date: string
+  error: string | null
+  action?: 'created' | 'updated' | null
+  status?: 'ok' | 'conflict' | 'error' | null
+  errorCode?: string | null
+  existingRecordId?: string | null
+  conflicts?: ProductionWriteFieldConflict[] | null
+  autoFillFields?: string[] | null
+  filledFields?: string[] | null
+  overwrittenFields?: string[] | null
+}
+
+export interface WriteProductionRowsResult {
+  mode: string
+  succeededCount: number
+  failedCount: number
+  conflictCount?: number
+  items: WriteProductionRowItemResult[]
+}
+
+export interface SyncIntranetRowsPayload {
+  recordIds?: string[]
+  recordId?: string
+  confirmUncertain?: boolean
+  isAutoRelay?: boolean
+}
+
+export interface SyncIntranetRowItemResult {
+  recordId: string
+  ok: boolean
+  syncStatus: string
+  syncNote: string
+  errorCode: string | null
+  confirmationRequired: boolean
+  shortCircuited: boolean
+}
+
+export interface SyncIntranetRowsResult {
+  total: number
+  syncedCount: number
+  failedCount: number
+  uncertainCount: number
+  shortCircuited: boolean
+  shortCircuitCode: string | null
+  items: SyncIntranetRowItemResult[]
+}
