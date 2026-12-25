@@ -131,13 +131,6 @@ export default function ProductionMessagePage({
   const parseTimerRef = useRef<number | null>(null)
   const manualSeqRef = useRef(0)
 
-  const projectMap = useMemo(
-    () => new Map(projects.map((project) => [project.name.trim(), project])),
-    [projects],
-  )
-  const projectMapRef = useRef(projectMap)
-  projectMapRef.current = projectMap
-
   const projectsRef = useRef(projects)
   projectsRef.current = projects
 
@@ -312,16 +305,6 @@ export default function ProductionMessagePage({
     if (nextConfig.stripChatHeader !== config.stripChatHeader) {
       runReconcile(rawTextRef.current, nextConfig.stripChatHeader)
     }
-  }
-
-  function handleProjectsRefreshed(items: ProjectOption[]) {
-    setProjects(items)
-    setRows((current) =>
-      current.map((row) => ({
-        ...row,
-        projId: resolveProjectId(row.proj, items),
-      })),
-    )
   }
 
   function handleUpdateField(
@@ -585,7 +568,7 @@ export default function ProductionMessagePage({
               return
             }
             if (syncResult.shortCircuited && syncResult.shortCircuitCode === 'NetworkUnreachable') {
-              toast.error('无法连接内网系统，请检查网络后在记录页重试', {
+              toast.warning('当前未连接内网，数据已安全入库，切回内网后可在记录页重试', {
                 action: goToRecordsAction,
               })
               return
@@ -691,7 +674,7 @@ export default function ProductionMessagePage({
       } else if (result.shortCircuitCode === 'SessionExpired') {
         toast.error('内网会话已过期，请前往设置重新登录')
       } else if (result.shortCircuitCode === 'NetworkUnreachable') {
-        toast.error('无法连接内网系统，请检查网络后重试')
+        toast.warning('当前未连接内网，数据已安全入库，切回内网后可在记录页重试')
       } else {
         toast.error(item?.syncNote || '同步失败，请查看同步说明')
       }

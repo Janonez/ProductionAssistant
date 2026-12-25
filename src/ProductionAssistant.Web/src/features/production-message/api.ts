@@ -4,7 +4,6 @@ import type {
   OpenSyncConfigResult,
   ProductionBindingsState,
   ProductionSchemaCheckResult,
-  ProjectOption,
   SaveProductionBindingsPayload,
   SyncIntranetRowsPayload,
   SyncIntranetRowsResult,
@@ -34,14 +33,6 @@ export async function openSyncConfig(): Promise<OpenSyncConfigResult> {
 
 export async function refreshDataSources(): Promise<unknown> {
   return invoke('settings.refreshDataSources', {}, 60000)
-}
-
-export async function fetchProjectMasterOptions(): Promise<ProjectOption[]> {
-  const result = await checkSchema({ includeProjects: true })
-  if (result.projectLoadError) {
-    throw new Error(result.projectLoadError)
-  }
-  return Array.isArray(result.projects) ? result.projects : []
 }
 
 export async function writeProductionRows(

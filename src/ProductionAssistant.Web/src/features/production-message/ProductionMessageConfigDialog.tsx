@@ -590,7 +590,7 @@ export function ProductionMessageConfigDialog({
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-foreground">写入后自动同步内网</div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
-                    开启后在写入数据库的同时自动同步至内网日报；关闭时仅写入数据库
+                    默认开启，写入数据库后自动同步至内网日报；关闭时仅写入数据库
                   </div>
                 </div>
                 <Switch

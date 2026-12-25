@@ -35,6 +35,7 @@
   --hig-focus-ring-inset: inset 0 0 0 2px rgba(0, 122, 255, 0.28);
   --hig-focus-ring-input: 0 0 0 3px rgba(0, 122, 255, 0.16);
   --hig-focus-border-input: rgba(0, 122, 255, 0.60);
+  --hig-focus-border-neutral: rgba(15, 23, 42, 0.28);
   --hig-focus-ring-destructive: 0 0 0 2px rgba(255, 59, 48, 0.26);
 
   /* 4. 发丝线与实心卡片阴影（替代重边框） */
@@ -176,6 +177,7 @@
   --hig-focus-ring-inset: inset 0 0 0 2px rgba(10, 132, 255, 0.36);
   --hig-focus-ring-input: 0 0 0 3px rgba(10, 132, 255, 0.22);
   --hig-focus-border-input: rgba(10, 132, 255, 0.65);
+  --hig-focus-border-neutral: rgba(255, 255, 255, 0.28);
   --hig-focus-ring-destructive: 0 0 0 2px rgba(255, 69, 58, 0.34);
 
   --hig-hairline: rgba(255, 255, 255, 0.085);
@@ -259,6 +261,13 @@ html,
   line-height: 1.5;
 }
 
+:root[data-input-modality='pointer'] {
+  --hig-focus-ring: none;
+  --hig-focus-ring-inset: none;
+  --hig-focus-ring-input: none;
+  --hig-focus-border-input: var(--hig-focus-border-neutral);
+}
+
 :where(button, a, summary, [role='button'], [tabindex]:not([tabindex='-1'])):focus-visible {
   outline: none;
   box-shadow: var(--hig-focus-ring);
@@ -267,6 +276,11 @@ html,
   outline: none;
   border-color: var(--hig-focus-border-input);
   box-shadow: var(--hig-focus-ring-input);
+}
+:where(textarea[data-borderless-canvas='true']):focus-visible {
+  outline: none;
+  border-color: transparent;
+  box-shadow: none;
 }
 :where([tabindex='-1']):focus,
 :where([tabindex='-1']):focus-visible {

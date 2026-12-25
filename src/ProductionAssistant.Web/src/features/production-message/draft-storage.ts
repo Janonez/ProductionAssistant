@@ -2,10 +2,12 @@ import type { ProductionMsgConfig, StagingRow } from './types'
 
 export const PRODUCTION_MSG_CONFIG_KEY = 'pa.production-message.config.v1'
 export const PRODUCTION_MSG_DRAFT_KEY = 'pa.production-message.draft.v1'
+export const PRODUCTION_MSG_CONFIG_VERSION = 2
 
 export const DEFAULT_PRODUCTION_MSG_CONFIG: ProductionMsgConfig = {
-  autoSyncFineReport: false,
+  autoSyncFineReport: true,
   stripChatHeader: true,
+  configVersion: PRODUCTION_MSG_CONFIG_VERSION,
 }
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -33,15 +35,29 @@ export function loadProductionMsgConfig(storage?: StorageLike): ProductionMsgCon
     if (!raw) return { ...DEFAULT_PRODUCTION_MSG_CONFIG }
     const parsed = JSON.parse(raw) as Partial<ProductionMsgConfig> | null
     if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_PRODUCTION_MSG_CONFIG }
+    const stripChatHeader =
+      typeof parsed.stripChatHeader === 'boolean'
+        ? parsed.stripChatHeader
+        : DEFAULT_PRODUCTION_MSG_CONFIG.stripChatHeader
+    const storedVersion = typeof parsed.configVersion === 'number' ? parsed.configVersion : 0
+
+    if (storedVersion < PRODUCTION_MSG_CONFIG_VERSION) {
+      const migrated: ProductionMsgConfig = {
+        autoSyncFineReport: true,
+        stripChatHeader,
+        configVersion: PRODUCTION_MSG_CONFIG_VERSION,
+      }
+      saveProductionMsgConfig(migrated, target)
+      return migrated
+    }
+
     return {
       autoSyncFineReport:
         typeof parsed.autoSyncFineReport === 'boolean'
           ? parsed.autoSyncFineReport
           : DEFAULT_PRODUCTION_MSG_CONFIG.autoSyncFineReport,
-      stripChatHeader:
-        typeof parsed.stripChatHeader === 'boolean'
-          ? parsed.stripChatHeader
-          : DEFAULT_PRODUCTION_MSG_CONFIG.stripChatHeader,
+      stripChatHeader,
+      configVersion: PRODUCTION_MSG_CONFIG_VERSION,
     }
   } catch {
     return { ...DEFAULT_PRODUCTION_MSG_CONFIG }
@@ -52,7 +68,14 @@ export function saveProductionMsgConfig(config: ProductionMsgConfig, storage?: S
   const target = resolveStorage(storage)
   if (!target) return
   try {
-    target.setItem(PRODUCTION_MSG_CONFIG_KEY, JSON.stringify(config))
+    target.setItem(
+      PRODUCTION_MSG_CONFIG_KEY,
+      JSON.stringify({
+        autoSyncFineReport: config.autoSyncFineReport,
+        stripChatHeader: config.stripChatHeader,
+        configVersion: PRODUCTION_MSG_CONFIG_VERSION,
+      }),
+    )
   } catch {
     // Ignore storage quota / security errors.
   }

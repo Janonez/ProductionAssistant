@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -56,18 +57,21 @@ public sealed class NodeFineReportWriteRunner : IFineReportWriteRunner
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly Func<string>? _runnerPathResolver;
     private readonly Func<string>? _nodeModulesResolver;
+    private readonly TimeSpan? _watchdogTimeout;
 
     public NodeFineReportWriteRunner()
-        : this(null, null)
+        : this(null, null, null)
     {
     }
 
     internal NodeFineReportWriteRunner(
         Func<string>? runnerPathResolver = null,
-        Func<string>? nodeModulesResolver = null)
+        Func<string>? nodeModulesResolver = null,
+        TimeSpan? watchdogTimeout = null)
     {
         _runnerPathResolver = runnerPathResolver;
         _nodeModulesResolver = nodeModulesResolver;
+        _watchdogTimeout = watchdogTimeout;
     }
 
     public async Task<FineReportWriteRunnerResult> WriteAsync(
@@ -134,23 +138,28 @@ public sealed class NodeFineReportWriteRunner : IFineReportWriteRunner
         FineReportCollector.ConfigureProcessEnvironment(info, config.ReportUrl);
         info.Environment["NODE_PATH"] = (_nodeModulesResolver ?? FineReportCollector.ResolveNodeModules)();
 
+        var effectiveWatchdog = _watchdogTimeout ?? TimeSpan.FromSeconds(Math.Max(60, config.QueryTimeoutSeconds * 4));
+        using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        watchdogCts.CancelAfter(effectiveWatchdog);
+        var processToken = watchdogCts.Token;
+
         using var process = Process.Start(info)
             ?? throw new InvalidOperationException("无法启动 Node.js，请确认已安装 Node.js。");
-        using var cancellation = cancellationToken.Register(() =>
+        using var cancellation = processToken.Register(() =>
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
         });
 
         try
         {
-            await process.StandardInput.WriteAsync(payload);
+            await process.StandardInput.WriteAsync(payload.AsMemory(), processToken);
             process.StandardInput.Close();
 
-            var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            var errorTask = process.StandardError.ReadToEndAsync(processToken);
             string? resultJson = null;
             var otherStdout = new List<string>();
 
-            while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
+            while (await process.StandardOutput.ReadLineAsync(processToken) is { } line)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 try
@@ -175,7 +184,7 @@ public sealed class NodeFineReportWriteRunner : IFineReportWriteRunner
                 }
             }
 
-            await process.WaitForExitAsync(cancellationToken);
+            await process.WaitForExitAsync(processToken);
             var error = await errorTask;
             var sanitizedError = FineReportCollector.SanitizeDiagnosticText(error, credentials.Password);
 
@@ -194,6 +203,18 @@ public sealed class NodeFineReportWriteRunner : IFineReportWriteRunner
                 "failed",
                 "RunnerError",
                 fallbackMessage,
+                false,
+                [],
+                [],
+                []);
+        }
+        catch (OperationCanceledException) when (watchdogCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return new FineReportWriteRunnerResult(
+                false,
+                "failed",
+                "RunnerTimeout",
+                $"内网同步执行超时（>{effectiveWatchdog.TotalSeconds:0}秒），已强制终止后台进程。",
                 false,
                 [],
                 [],
@@ -231,21 +252,37 @@ public sealed record IntranetSyncBatchResult(
 
 public sealed class IntranetSyncService
 {
+    private static readonly IReadOnlyList<TimeSpan> DefaultPatchRetryDelays =
+    [
+        TimeSpan.FromMilliseconds(500),
+        TimeSpan.FromMilliseconds(1500),
+        TimeSpan.FromMilliseconds(3000)
+    ];
+
     private readonly Func<DataConnectionProfile, IProductionCuttingTeableGateway> _gatewayFactory;
     private readonly IFineReportWriteRunner _runner;
     private readonly FineReportSessionGate _sessionGate;
     private readonly string? _syncConfigPath;
+    private readonly Func<Uri, CancellationToken, Task<bool>> _preflightProbe;
+    private readonly Func<string?> _reportUrlResolver;
+    private readonly IReadOnlyList<TimeSpan> _patchRetryDelays;
 
     public IntranetSyncService(
         Func<DataConnectionProfile, IProductionCuttingTeableGateway>? gatewayFactory = null,
         IFineReportWriteRunner? runner = null,
         FineReportSessionGate? sessionGate = null,
-        string? syncConfigPath = null)
+        string? syncConfigPath = null,
+        Func<Uri, CancellationToken, Task<bool>>? preflightProbe = null,
+        Func<string?>? reportUrlResolver = null,
+        IReadOnlyList<TimeSpan>? patchRetryDelays = null)
     {
         _gatewayFactory = gatewayFactory ?? (profile => new TeableClientCuttingGateway(profile));
         _runner = runner ?? new NodeFineReportWriteRunner();
         _sessionGate = sessionGate ?? FineReportSessionGate.Shared;
         _syncConfigPath = syncConfigPath;
+        _preflightProbe = preflightProbe ?? DefaultTcpPreflightAsync;
+        _reportUrlResolver = reportUrlResolver ?? (() => ReportCenterConfigStore.Load().ReportUrl);
+        _patchRetryDelays = patchRetryDelays ?? DefaultPatchRetryDelays;
     }
 
     public async Task<IntranetSyncBatchResult> SyncAsync(
@@ -337,6 +374,7 @@ public sealed class IntranetSyncService
         var items = new List<IntranetSyncRowResult>(recordIds.Length);
         string? shortCircuitCode = null;
         string? shortCircuitNote = null;
+        var preflightChecked = false;
 
         foreach (var recordId in recordIds)
         {
@@ -486,6 +524,41 @@ public sealed class IntranetSyncService
                     cuttingRule.Target.SubmitButton),
                 cellSpecs);
 
+            if (!preflightChecked)
+            {
+                preflightChecked = true;
+                var rawReportUrl = (_reportUrlResolver() ?? string.Empty).Trim();
+                if (Uri.TryCreate(rawReportUrl, UriKind.Absolute, out var reportUri) &&
+                    !string.IsNullOrWhiteSpace(reportUri.Host))
+                {
+                    var reachable = await _preflightProbe(reportUri, cancellationToken);
+                    if (!reachable)
+                    {
+                        shortCircuitCode = "NetworkUnreachable";
+                        shortCircuitNote = "当前未连接内网，数据已安全入库，切回内网后可在记录页重试";
+                        await PatchSyncStateAsync(
+                            gateway,
+                            cuttingTableId,
+                            recordId,
+                            syncStatusField.FieldId,
+                            syncNoteField.FieldId,
+                            "同步失败",
+                            shortCircuitNote,
+                            cancellationToken);
+
+                        items.Add(new IntranetSyncRowResult(
+                            recordId,
+                            false,
+                            "同步失败",
+                            shortCircuitNote,
+                            shortCircuitCode,
+                            false,
+                            false));
+                        continue;
+                    }
+                }
+            }
+
             FineReportWriteRunnerResult runnerResult;
             try
             {
@@ -514,8 +587,10 @@ public sealed class IntranetSyncService
             {
                 shortCircuitCode = runnerResult.ErrorCode;
                 shortCircuitNote = runnerResult.ErrorCode == "SessionExpired"
-                    ? "内网会话已过期，请前往设置重新登录"
-                    : "无法连接内网系统，请检查网络后在记录页重试";
+                    ? (!string.IsNullOrWhiteSpace(runnerResult.Message)
+                        ? runnerResult.Message
+                        : "内网会话已过期，请前往设置重新登录")
+                    : "当前未连接内网，数据已安全入库，切回内网后可在记录页重试";
                 finalStatus = "同步失败";
                 finalNote = shortCircuitNote;
                 ok = false;
@@ -580,7 +655,7 @@ public sealed class IntranetSyncService
         return ("同步失败", failedMsg, false);
     }
 
-    private static async Task<IntranetSyncBatchResult> FailAllRecordsAsync(
+    private async Task<IntranetSyncBatchResult> FailAllRecordsAsync(
         IProductionCuttingTeableGateway gateway,
         string cuttingTableId,
         string syncStatusFieldId,
@@ -608,7 +683,7 @@ public sealed class IntranetSyncService
         return new IntranetSyncBatchResult(items.Count, 0, items.Count, 0, false, null, items);
     }
 
-    private static Task PatchSyncStateAsync(
+    private async Task PatchSyncStateAsync(
         IProductionCuttingTeableGateway gateway,
         string cuttingTableId,
         string recordId,
@@ -623,7 +698,46 @@ public sealed class IntranetSyncService
             [syncStatusFieldId] = status,
             [syncNoteFieldId] = note
         };
-        return gateway.UpdateRecordAsync(cuttingTableId, recordId, fields, cancellationToken);
+
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await gateway.UpdateRecordAsync(cuttingTableId, recordId, fields, cancellationToken);
+                return;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch when (attempt < _patchRetryDelays.Count)
+            {
+                await Task.Delay(_patchRetryDelays[attempt], cancellationToken);
+            }
+        }
+    }
+
+    private static async Task<bool> DefaultTcpPreflightAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        var port = uri.IsDefaultPort
+            ? (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? 443 : 80)
+            : uri.Port;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        try
+        {
+            using var tcp = new TcpClient();
+            await tcp.ConnectAsync(uri.Host, port, cts.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string ResolveFieldSource(

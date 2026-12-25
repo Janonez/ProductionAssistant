@@ -223,7 +223,7 @@ public sealed class ProductionCuttingWriteAndSyncTests : IDisposable
         Assert.Equal(2, gateway.CreatedRecords.Count);
         var first = gateway.CreatedRecords[0].Fields;
         Assert.Equal("2026-12-24 下料", first["fldBiz"]!.GetValue<string>());
-        Assert.Equal("状态未知", first["fldStatus"]!.GetValue<string>());
+        Assert.Equal("未同步", first["fldStatus"]!.GetValue<string>());
         Assert.Equal("12.24下料", first["fldRaw"]!.GetValue<string>());
         Assert.Equal("recProj1", first["fldProj"]!.AsObject()["id"]!.GetValue<string>()); // manyOne object
         Assert.Equal("recMonth202612", first["fldMonth"]!.AsArray()[0]!.AsObject()["id"]!.GetValue<string>()); // manyMany array
@@ -688,5 +688,262 @@ public sealed class ProductionCuttingWriteAndSyncTests : IDisposable
         var patch = Assert.Single(gateway.PatchedRecords);
         Assert.Equal("recDegradedDateOnly", patch.RecordId);
         Assert.Equal("2026-12-29 下料", patch.Fields["fldBiz"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task IntranetSync_preflight_unreachable_short_circuits_batch_without_launching_runner()
+    {
+        var configPath = Path.Combine(_tempDir, "intranet-sync.yaml");
+        IntranetSyncConfigStore.EnsureDefaultFileExists(configPath);
+
+        var gateway = new MockTeableGateway();
+        gateway.FieldsByTable["tblCut"] = BuildCuttingFields();
+        gateway.FieldsByTable["tblProj"] = BuildProjectFields();
+        gateway.SingleRecordsByKey["tblProj:recProj1"] = new JsonObject
+        {
+            ["id"] = "recProj1",
+            ["fields"] = new JsonObject
+            {
+                ["fldWo"] = "WO-001",
+                ["fldCust"] = "客户A"
+            }
+        };
+        gateway.SingleRecordsByKey["tblCut:rec1"] = new JsonObject
+        {
+            ["id"] = "rec1",
+            ["fields"] = new JsonObject
+            {
+                ["fldDate"] = "2026-12-30T00:00:00+08:00",
+                ["fldShift"] = "双班",
+                ["fldCount"] = 5,
+                ["fldWeight"] = 6.5,
+                ["fldProj"] = new JsonObject { ["id"] = "recProj1" },
+                ["fldStatus"] = "未同步"
+            }
+        };
+        gateway.SingleRecordsByKey["tblCut:rec2"] = new JsonObject
+        {
+            ["id"] = "rec2",
+            ["fields"] = new JsonObject
+            {
+                ["fldDate"] = "2026-12-31T00:00:00+08:00",
+                ["fldShift"] = "单班",
+                ["fldCount"] = 3,
+                ["fldWeight"] = 2.1,
+                ["fldProj"] = new JsonObject { ["id"] = "recProj1" },
+                ["fldStatus"] = "未同步"
+            }
+        };
+
+        var runner = new MockFineReportWriteRunner(_ =>
+            throw new InvalidOperationException("Runner should not be invoked when preflight fails."));
+
+        var preflightCalls = 0;
+        var service = new IntranetSyncService(
+            _ => gateway,
+            runner,
+            new FineReportSessionGate(),
+            configPath,
+            preflightProbe: (_, _) =>
+            {
+                preflightCalls++;
+                return Task.FromResult(false);
+            },
+            reportUrlResolver: () => "https://intranet.example.invalid:8443/webroot/decision",
+            patchRetryDelays: []);
+
+        var result = await service.SyncAsync(
+            CreateTestProfile(),
+            "tblCut",
+            new IntranetSyncRequest(["rec1", "rec2"], IsAutoRelay: true));
+
+        Assert.Equal(1, preflightCalls);
+        Assert.Empty(runner.Requests);
+        Assert.True(result.ShortCircuited);
+        Assert.Equal("NetworkUnreachable", result.ShortCircuitCode);
+        Assert.Equal(2, result.FailedCount);
+        Assert.Equal(0, result.UncertainCount);
+        Assert.All(result.Items, item =>
+        {
+            Assert.Equal("同步失败", item.SyncStatus);
+            Assert.Contains("当前未连接内网", item.SyncNote);
+        });
+    }
+
+    [Fact]
+    public async Task IntranetSync_retries_patch_sync_state_up_to_three_times()
+    {
+        var configPath = Path.Combine(_tempDir, "intranet-sync.yaml");
+        IntranetSyncConfigStore.EnsureDefaultFileExists(configPath);
+
+        var gateway = new RetryFlakyPatchGateway(failCount: 2);
+        gateway.FieldsByTable["tblCut"] = BuildCuttingFields();
+        gateway.FieldsByTable["tblProj"] = BuildProjectFields();
+        gateway.SingleRecordsByKey["tblProj:recProj1"] = new JsonObject
+        {
+            ["id"] = "recProj1",
+            ["fields"] = new JsonObject
+            {
+                ["fldWo"] = "WO-001",
+                ["fldCust"] = "客户A"
+            }
+        };
+        gateway.SingleRecordsByKey["tblCut:rec1"] = new JsonObject
+        {
+            ["id"] = "rec1",
+            ["fields"] = new JsonObject
+            {
+                ["fldDate"] = "2026-12-30T00:00:00+08:00",
+                ["fldShift"] = "双班",
+                ["fldCount"] = 5,
+                ["fldWeight"] = 6.5,
+                ["fldProj"] = new JsonObject { ["id"] = "recProj1" },
+                ["fldStatus"] = "未同步"
+            }
+        };
+
+        var runner = new MockFineReportWriteRunner(_ =>
+            new FineReportWriteRunnerResult(true, "synced", null, "ok", false, ["H7"], [], []));
+
+        var service = new IntranetSyncService(
+            _ => gateway,
+            runner,
+            new FineReportSessionGate(),
+            configPath,
+            preflightProbe: (_, _) => Task.FromResult(true),
+            reportUrlResolver: () => "https://intranet.example.invalid:8443/webroot/decision",
+            patchRetryDelays: [TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero]);
+
+        var result = await service.SyncAsync(
+            CreateTestProfile(),
+            "tblCut",
+            new IntranetSyncRequest(["rec1"]));
+
+        Assert.Equal(1, result.SyncedCount);
+        Assert.Equal(3, gateway.UpdateAttempts);
+        Assert.Equal("已同步", gateway.SingleRecordsByKey["tblCut:rec1"]["fields"]!["fldStatus"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task IntranetSync_session_expired_auth_failure_short_circuits_batch_and_preserves_message()
+    {
+        var configPath = Path.Combine(_tempDir, "intranet-sync.yaml");
+        IntranetSyncConfigStore.EnsureDefaultFileExists(configPath);
+
+        var gateway = new MockTeableGateway();
+        gateway.FieldsByTable["tblCut"] = BuildCuttingFields();
+        gateway.FieldsByTable["tblProj"] = BuildProjectFields();
+        gateway.SingleRecordsByKey["tblProj:recProj1"] = new JsonObject
+        {
+            ["id"] = "recProj1",
+            ["fields"] = new JsonObject
+            {
+                ["fldWo"] = "WO-001",
+                ["fldCust"] = "客户A"
+            }
+        };
+        gateway.SingleRecordsByKey["tblCut:rec1"] = new JsonObject
+        {
+            ["id"] = "rec1",
+            ["fields"] = new JsonObject
+            {
+                ["fldDate"] = "2026-12-30T00:00:00+08:00",
+                ["fldShift"] = "双班",
+                ["fldCount"] = 5,
+                ["fldWeight"] = 6.5,
+                ["fldProj"] = new JsonObject { ["id"] = "recProj1" },
+                ["fldStatus"] = "未同步"
+            }
+        };
+        gateway.SingleRecordsByKey["tblCut:rec2"] = new JsonObject
+        {
+            ["id"] = "rec2",
+            ["fields"] = new JsonObject
+            {
+                ["fldDate"] = "2026-12-31T00:00:00+08:00",
+                ["fldShift"] = "单班",
+                ["fldCount"] = 3,
+                ["fldWeight"] = 2.1,
+                ["fldProj"] = new JsonObject { ["id"] = "recProj1" },
+                ["fldStatus"] = "未同步"
+            }
+        };
+
+        const string authFailureMsg = "内网自动登录失败，请检查账号密码是否已变更";
+        var runner = new MockFineReportWriteRunner(_ =>
+            new FineReportWriteRunnerResult(false, "failed", "SessionExpired", authFailureMsg, false, [], [], []));
+
+        var service = new IntranetSyncService(
+            _ => gateway,
+            runner,
+            new FineReportSessionGate(),
+            configPath,
+            preflightProbe: (_, _) => Task.FromResult(true),
+            reportUrlResolver: () => "https://intranet.example.invalid:8443/webroot/decision",
+            patchRetryDelays: []);
+
+        var result = await service.SyncAsync(
+            CreateTestProfile(),
+            "tblCut",
+            new IntranetSyncRequest(["rec1", "rec2"], IsAutoRelay: true));
+
+        Assert.Single(runner.Requests);
+        Assert.True(result.ShortCircuited);
+        Assert.Equal("SessionExpired", result.ShortCircuitCode);
+        Assert.Equal(2, result.FailedCount);
+        Assert.All(result.Items, item =>
+        {
+            Assert.Equal("同步失败", item.SyncStatus);
+            Assert.Equal(authFailureMsg, item.SyncNote);
+        });
+    }
+
+    [Fact]
+    public void OperationRegistry_tracks_active_intranet_sync_operation()
+    {
+        var registry = new OperationRegistry();
+        Assert.False(registry.HasActiveOperation("intranet.syncRow"));
+        using (var lease = registry.Begin("req-1", "intranet.syncRow", exclusive: true))
+        {
+            Assert.True(registry.HasActiveOperation("intranet.syncRow"));
+            Assert.False(registry.HasActiveOperation("production.write"));
+        }
+        Assert.False(registry.HasActiveOperation("intranet.syncRow"));
+    }
+
+    private sealed class RetryFlakyPatchGateway(int failCount) : IProductionCuttingTeableGateway
+    {
+        public Dictionary<string, JsonArray> FieldsByTable { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, JsonObject> SingleRecordsByKey { get; } = new(StringComparer.Ordinal);
+        public int UpdateAttempts { get; private set; }
+
+        public Task<JsonArray> ReadFieldsAsync(string tableId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(FieldsByTable.TryGetValue(tableId, out var arr) ? arr : new JsonArray());
+
+        public Task<JsonObject> ReadFilteredRecordsAsync(string tableId, IReadOnlyList<string> fieldIds, int take, int skip, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new JsonObject { ["records"] = new JsonArray() });
+
+        public Task<JsonObject> CreateRecordAsync(string tableId, JsonObject fields, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<JsonObject> ReadRecordAsync(string tableId, string recordId, CancellationToken cancellationToken = default) =>
+            Task.FromResult((JsonObject)SingleRecordsByKey[$"{tableId}:{recordId}"].DeepClone());
+
+        public Task<JsonObject> UpdateRecordAsync(string tableId, string recordId, JsonObject fields, CancellationToken cancellationToken = default)
+        {
+            UpdateAttempts++;
+            if (UpdateAttempts <= failCount)
+                throw new HttpRequestException("Simulated transient Teable patch error");
+
+            var existing = SingleRecordsByKey[$"{tableId}:{recordId}"];
+            var existingFields = existing["fields"]!.AsObject();
+            foreach (var kv in fields)
+                existingFields[kv.Key] = kv.Value?.DeepClone();
+            return Task.FromResult(new JsonObject { ["id"] = recordId, ["fields"] = fields.DeepClone() });
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }

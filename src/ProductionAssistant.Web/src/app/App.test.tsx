@@ -116,7 +116,7 @@ describe('connected production message workflow', () => {
     expect(weightInput.value).toBe('18.5')
 
     const submitButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(item =>
-      item.textContent?.includes('仅写入 1 条'),
+      item.textContent?.includes('写入并同步 1 条'),
     )!
     expect(submitButton.disabled).toBe(false)
     await act(async () => {
@@ -127,7 +127,7 @@ describe('connected production message workflow', () => {
     expect(writeCall).toBeTruthy()
     expect(writeCall?.[1]).toMatchObject({
       mode: 'cutting_v2',
-      autoSync: false,
+      autoSync: true,
       rows: [expect.objectContaining({ w: 18.5 })],
     })
   })

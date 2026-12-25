@@ -104,6 +104,8 @@ public sealed partial class OperationDispatcher
 
     public void CancelAll() => _registry.CancelAll();
 
+    public bool HasActiveOperation(string operation) => _registry.HasActiveOperation(operation);
+
     private async Task<object?> DispatchAsync(string id, string operation, JsonElement payload, CancellationToken cancellationToken) =>
         operation switch
         {

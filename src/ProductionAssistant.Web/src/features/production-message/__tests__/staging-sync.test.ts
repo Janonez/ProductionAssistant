@@ -172,6 +172,26 @@ describe('production-message staging-sync, validation & draft-storage', () => {
     expect(loadProductionMsgConfig(storage)).toEqual({
       autoSyncFineReport: true,
       stripChatHeader: false,
+      configVersion: 2,
+    })
+
+    // Legacy v1 config (autoSyncFineReport: false without configVersion: 2) migrates once to true
+    storage.setItem(
+      PRODUCTION_MSG_CONFIG_KEY,
+      JSON.stringify({ autoSyncFineReport: false, stripChatHeader: false }),
+    )
+    expect(loadProductionMsgConfig(storage)).toEqual({
+      autoSyncFineReport: true,
+      stripChatHeader: false,
+      configVersion: 2,
+    })
+
+    // Explicit v2 user opt-out (autoSyncFineReport: false with configVersion: 2) is permanently respected
+    saveProductionMsgConfig({ autoSyncFineReport: false, stripChatHeader: true }, storage)
+    expect(loadProductionMsgConfig(storage)).toEqual({
+      autoSyncFineReport: false,
+      stripChatHeader: true,
+      configVersion: 2,
     })
 
     saveProductionDraft({ text: 'hello', rows: [], updatedAt: '2026-12-24T00:00:00Z' }, storage)

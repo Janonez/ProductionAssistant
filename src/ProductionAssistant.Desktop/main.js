@@ -122,6 +122,7 @@ function start() {
   let resourceStats = { count: 0, totalMs: 0, maxMs: 0 };
   let isQuitting = false;
   let quitting = false;
+  let quitDrainConfirmed = false;
   let rendererVerified = false;
   let feishuWsManager = null;
   let feishuWsState = { status: 'unconfigured', message: '未配置飞书长连接', detail: '', updatedAt: new Date().toISOString() };
@@ -129,6 +130,33 @@ function start() {
   const internalRequests = new Map();
   const openDialogs = new Set();
   const forwarded = new Map();
+  const drainWaiters = new Set();
+  function hasActiveIntranetSync() {
+    for (const entry of forwarded.values()) {
+      if (entry.operation === 'intranet.syncRow') return true;
+    }
+    return false;
+  }
+  function notifyDrainWaiters() {
+    if (hasActiveIntranetSync()) return;
+    for (const resolve of drainWaiters) resolve();
+    drainWaiters.clear();
+  }
+  function waitForIntranetSyncDrain(timeoutMs = 30000) {
+    if (!hasActiveIntranetSync()) return Promise.resolve();
+    return new Promise(resolve => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        drainWaiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      drainWaiters.add(done);
+    });
+  }
   const sendToRenderer = (channel, ...args) => {
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send(channel, ...args);
@@ -151,6 +179,7 @@ function start() {
       const request = forwarded.get(message.id);
       if (request) {
         forwarded.delete(message.id);
+        notifyDrainWaiters();
         log('request-done', { requestId: message.id, operation: request.operation, elapsedMs: now() - request.startedT, ok: message.ok, errorCode: message.errorCode });
         if (message.ok && (request.operation === 'settings.saveNotification' || request.operation === 'settings.testNotification')) {
           void refreshFeishuWsConnection();
@@ -300,12 +329,7 @@ function start() {
       {
         label: '彻底退出',
         click: () => {
-          isQuitting = true;
-          if (tray && !tray.isDestroyed()) {
-            tray.destroy();
-            tray = null;
-          }
-          app.quit();
+          void requestGracefulQuit();
         },
       },
     ]));
@@ -480,8 +504,53 @@ function start() {
   app.on('child-process-gone', (_event, details) => log('child-process-gone', {
     type: details.type, reason: details.reason, exitCode: details.exitCode,
   }));
+  async function requestGracefulQuit() {
+    if (quitting) return;
+    if (!hasActiveIntranetSync()) {
+      quitDrainConfirmed = true;
+      isQuitting = true;
+      if (tray && !tray.isDestroyed()) {
+        tray.destroy();
+        tray = null;
+      }
+      app.quit();
+      return;
+    }
+
+    const dialogOptions = {
+      type: 'warning',
+      title: '内网同步正在进行',
+      message: '当前有生产消息正在同步至内网日报，建议等待当前单条完成回写后再退出。',
+      buttons: ['等待完成并退出', '强制退出', '取消退出'],
+      defaultId: 0,
+      cancelId: 2,
+    };
+    const choice = mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showMessageBox(mainWindow, dialogOptions)
+      : await dialog.showMessageBox(dialogOptions);
+
+    if (choice.response === 2) return;
+    if (choice.response === 0) {
+      log('quit-drain-wait-start');
+      await waitForIntranetSyncDrain(30000);
+      log('quit-drain-wait-end');
+    }
+    quitDrainConfirmed = true;
+    isQuitting = true;
+    if (tray && !tray.isDestroyed()) {
+      tray.destroy();
+      tray = null;
+    }
+    app.quit();
+  }
+
   app.on('before-quit', event => {
     if (quitting) return;
+    if (!quitDrainConfirmed && hasActiveIntranetSync()) {
+      event.preventDefault();
+      void requestGracefulQuit();
+      return;
+    }
     quitting = true;
     isQuitting = true;
     event.preventDefault();

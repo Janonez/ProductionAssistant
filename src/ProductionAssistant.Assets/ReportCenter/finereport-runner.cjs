@@ -231,6 +231,31 @@ function emitWriteResult(result) {
   })
 }
 
+function evaluateWriteAuthOutcome({ hasAccountInput, hasCaptcha, errorText, currentUrl } = {}) {
+  if (hasCaptcha) {
+    return {
+      ok: false,
+      errorCode: 'SessionExpired',
+      message: '内网自动登录失败，登录页出现验证码，请检查账号密码是否已变更',
+    }
+  }
+  if (String(errorText || '').trim()) {
+    return {
+      ok: false,
+      errorCode: 'SessionExpired',
+      message: '内网自动登录失败，请检查账号密码是否已变更',
+    }
+  }
+  if (hasAccountInput || isSessionExpiredSignal({ url: currentUrl })) {
+    return {
+      ok: false,
+      errorCode: 'SessionExpired',
+      message: '内网自动登录失败，请检查账号密码是否已变更',
+    }
+  }
+  return { ok: true }
+}
+
 async function ensureWriteAuthenticated(page, context, timeoutMs) {
   try {
     await page.goto(config.reportUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
@@ -246,23 +271,48 @@ async function ensureWriteAuthenticated(page, context, timeoutMs) {
     if (!config.username || !config.password) {
       return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期且未配置登录凭据，请前往设置重新登录' }
     }
+    const captchaLocator = page.locator('img[src*="captcha" i], img[src*="verify" i], input[placeholder*="验证码"]')
+    if (await captchaLocator.first().isVisible().catch(() => false)) {
+      return evaluateWriteAuthOutcome({
+        hasAccountInput: true,
+        hasCaptcha: true,
+        errorText: '',
+        currentUrl: page.url(),
+      })
+    }
+
+    // Single-attempt auto-login circuit breaker: never retry login in the same process.
     await account.fill(config.username)
     await page.getByRole('textbox', { name: '请输入密码' }).fill(config.password)
     await page.getByRole('button', { name: '登录' }).click()
+    const errorLocator = page.locator('.fr-login-error, .bi-msg-toast, .error-msg, [role="alert"]').first()
     try {
-      await page.waitForURL(
-        url => url.hostname.toLowerCase().includes('fr.tz.com.cn') && !url.pathname.toLowerCase().includes('login'),
-        { timeout: timeoutMs },
-      )
-      await page.waitForTimeout(500)
-      if (await account.count()) {
-        return { ok: false, errorCode: 'SessionExpired', message: '内网登录失败，请前往设置核对账号密码' }
-      }
-      fs.mkdirSync(path.dirname(config.authStatePath), { recursive: true })
-      await context.storageState({ path: config.authStatePath })
+      await Promise.race([
+        page.waitForURL(
+          url => url.hostname.toLowerCase().includes('fr.tz.com.cn') && !url.pathname.toLowerCase().includes('login'),
+          { timeout: Math.min(timeoutMs, 15000) },
+        ),
+        errorLocator.waitFor({ state: 'visible', timeout: Math.min(timeoutMs, 15000) }).catch(() => {}),
+      ])
+      await page.waitForTimeout(300)
     } catch {
-      return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期或登录超时，请前往设置重新登录' }
+      // Fall through to structured outcome check below.
     }
+
+    const hasAccountInput = (await account.count().catch(() => 0)) > 0
+    const hasCaptcha = await captchaLocator.first().isVisible().catch(() => false)
+    const errorText = await errorLocator.innerText().catch(() => '')
+    const authOutcome = evaluateWriteAuthOutcome({
+      hasAccountInput,
+      hasCaptcha,
+      errorText,
+      currentUrl: page.url(),
+    })
+    if (!authOutcome.ok) {
+      return authOutcome
+    }
+    fs.mkdirSync(path.dirname(config.authStatePath), { recursive: true })
+    await context.storageState({ path: config.authStatePath })
   }
 
   return { ok: true }
@@ -272,20 +322,139 @@ async function findTargetWriteFrame(page, target, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     for (const frame of page.frames()) {
-      if (frame === page.mainFrame()) continue
+      if (frame === page.mainFrame() || frame.isDetached()) continue
       const url = frame.url() || ''
-      if (target.entryId && url.includes(target.entryId) && await frame.locator(target.queryButton).count()) {
+      if (target.entryId && url.includes(target.entryId) && await frame.locator(target.queryButton).count().catch(() => 0)) {
         return frame
       }
     }
     for (const frame of page.frames()) {
-      if (frame !== page.mainFrame() && await frame.locator(target.queryButton).count()) {
+      if (frame !== page.mainFrame() && !frame.isDetached() && await frame.locator(target.queryButton).count().catch(() => 0)) {
         return frame
       }
     }
     await page.waitForTimeout(200)
   }
   throw new Error('未找到 FineReport 填报 iframe')
+}
+
+function escapeRegExp(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildDateWidgetInputSelector(widgetName) {
+  const raw = String(widgetName || 'REPORTDATE').trim() || 'REPORTDATE'
+  const variants = Array.from(new Set([raw, raw.toUpperCase(), raw.toLowerCase()]))
+  const selectors = []
+  for (const name of variants) {
+    selectors.push(`[widgetname="${name}"] input`)
+    selectors.push(`input[name="${name}"]`)
+  }
+  selectors.push('.fr-trigger-editor input')
+  return selectors.join(', ')
+}
+
+async function locateDateWidgetInput(frame, widgetName) {
+  const selector = buildDateWidgetInputSelector(widgetName)
+  const scoped = frame.locator(selector).first()
+  if (await scoped.count().catch(() => 0)) {
+    return scoped
+  }
+  return frame.locator('input.fr-texteditor, input[type="text"]').first()
+}
+
+async function locateNavDirectoryItem(page, label) {
+  const pattern = new RegExp(`^${escapeRegExp(label)}$`)
+  const containerSelector = '.dec-frame-platform-directory, .bi-v-tape, .bi-tree, [role="tree"]'
+  const scoped = page.locator(containerSelector).locator('div, span').filter({ hasText: pattern }).first()
+  if (await scoped.count().catch(() => 0)) {
+    return scoped
+  }
+  return page.locator('div').filter({ hasText: pattern }).last()
+}
+
+function evaluateTemplateAnchorResult(snapshot, targetFields) {
+  const fields = Array.isArray(targetFields) ? targetFields : []
+  const hasShiftCell = fields.some(f => f && String(f.cell || '').toUpperCase() === 'L1')
+  if (hasShiftCell) {
+    const anchorK1 = snapshot && snapshot.anchorK1 != null ? String(snapshot.anchorK1).trim() : ''
+    if (!anchorK1.includes('班')) {
+      return {
+        ok: false,
+        errorCode: 'TemplateAnchorMismatch',
+        message: `内网报表模板结构异常：预期 K1 为「班」表头锚点，实际为「${anchorK1 || '空'}」，已停止写入。`,
+      }
+    }
+  }
+
+  const cellStates = (snapshot && snapshot.cells) || {}
+  for (const field of fields) {
+    if (!field || !field.cell) continue
+    const state = cellStates[field.cell]
+    if (!state || !state.found) {
+      return {
+        ok: false,
+        errorCode: 'TemplateAnchorMismatch',
+        message: `内网报表未找到目标单元格 ${field.cell}（${field.label || field.cell}），可能模板已调整，已停止写入。`,
+      }
+    }
+    if (state.readonly) {
+      return {
+        ok: false,
+        errorCode: 'TemplateCellReadonly',
+        message: `内网报表单元格 ${field.cell}（${field.label || field.cell}）当前为只读或已锁定，无法写入。`,
+      }
+    }
+  }
+
+  return { ok: true }
+}
+
+async function verifyWriteTemplateAnchor(frame, fields) {
+  const targetCells = (Array.isArray(fields) ? fields : []).map(f => f && f.cell).filter(Boolean)
+  const snapshot = await frame.evaluate(cells => {
+    const readCellText = cell => {
+      try {
+        const g = typeof _g === 'function' ? _g() : null
+        if (g && typeof g.getCellValue === 'function') {
+          const v = g.getCellValue(cell)
+          if (v !== null && v !== undefined && String(v).trim() !== '') return String(v).trim()
+        }
+        const td = document.querySelector(`td[id^="${cell}-"]`)
+        return td ? String(td.innerText || td.textContent || '').replace(/\u00a0/g, ' ').trim() : ''
+      } catch {
+        return ''
+      }
+    }
+
+    const cellStates = {}
+    for (const cell of cells) {
+      const td = document.querySelector(`td[id^="${cell}-"]`)
+      if (!td) {
+        cellStates[cell] = { found: false, readonly: false }
+        continue
+      }
+      const cls = String(td.className || '')
+      const readonlyAttr = td.getAttribute('readonly')
+      const disabledAttr = td.getAttribute('disabled')
+      const ariaReadonly = td.getAttribute('aria-readonly')
+      const isReadonly =
+        /\b(readonly|fr-readonly|x-readonly|cell-readonly)\b/i.test(cls) ||
+        readonlyAttr === 'true' ||
+        readonlyAttr === 'readonly' ||
+        disabledAttr === 'true' ||
+        disabledAttr === 'disabled' ||
+        ariaReadonly === 'true'
+      cellStates[cell] = { found: true, readonly: isReadonly }
+    }
+
+    return {
+      anchorK1: readCellText('K1'),
+      cells: cellStates,
+    }
+  }, targetCells)
+
+  return evaluateTemplateAnchorResult(snapshot, fields)
 }
 
 async function waitForInitialReportLoad(page, frame, target, initialReadPromise, timeoutMs) {
@@ -305,7 +474,8 @@ async function waitForInitialReportLoad(page, frame, target, initialReadPromise,
       }
     }, target.dateWidget).catch(() => false)
     if (widgetReady) break
-    const textboxVisible = await frame.getByRole('textbox').nth(2).isVisible().catch(() => false)
+    const dateInput = await locateDateWidgetInput(frame, target.dateWidget)
+    const textboxVisible = await dateInput.isVisible().catch(() => false)
     if (textboxVisible) break
     await page.waitForTimeout(150)
   }
@@ -342,8 +512,10 @@ async function openWriteReportFrame(page, target, timeoutMs) {
     const reportPath = Array.isArray(target.reportPath) ? target.reportPath : []
     if (reportPath.length >= 3) {
       await page.locator('.bi-basic-button.cursor-pointer.bi-node').click({ timeout: timeoutMs })
-      await page.locator('div').filter({ hasText: new RegExp(`^${reportPath[1]}$`) }).nth(1).click({ timeout: timeoutMs })
-      await page.locator('div').filter({ hasText: new RegExp(`^${reportPath[2]}$`) }).first().click({ timeout: timeoutMs })
+      const level1 = await locateNavDirectoryItem(page, reportPath[1])
+      await level1.click({ timeout: timeoutMs })
+      const level2 = await locateNavDirectoryItem(page, reportPath[2])
+      await level2.click({ timeout: timeoutMs })
     }
     const frame = await findTargetWriteFrame(page, target, timeoutMs)
     await waitForInitialReportLoad(page, frame, target, initialReadPromise, timeoutMs)
@@ -496,10 +668,11 @@ async function readCurrentDateWidgetValue(frame, widgetName) {
     return null
   }, widgetName).catch(() => null)
   if (widgetVal !== null) return widgetVal
-  return frame.getByRole('textbox').nth(2).inputValue().then(v => String(v || '').trim()).catch(() => '')
+  const dateInput = await locateDateWidgetInput(frame, widgetName)
+  return dateInput.inputValue().then(v => String(v || '').trim()).catch(() => '')
 }
 
-async function ensureActiveWriteFrame(page, currentFrame, target, timeoutMs) {
+async function ensureActiveWriteFrame(page, currentFrame, target, timeoutMs, findFrameFn = findTargetWriteFrame) {
   if (isSessionExpiredSignal({ url: page.url() })) {
     return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录', frame: null }
   }
@@ -516,7 +689,7 @@ async function ensureActiveWriteFrame(page, currentFrame, target, timeoutMs) {
   } catch {
     // re-acquire active frame below
   }
-  const refreshedFrame = await findTargetWriteFrame(page, target, timeoutMs)
+  const refreshedFrame = await findFrameFn(page, target, timeoutMs)
   if (isSessionExpiredSignal({ url: page.url() }) || isSessionExpiredSignal({ url: refreshedFrame.url() })) {
     return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录', frame: null }
   }
@@ -571,7 +744,13 @@ async function waitForReportTableReady(frame, fields, timeoutMs) {
 }
 
 async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs, fields) {
-  const dateSetByWidget = await frame.evaluate(({ widgetName, dateVal }) => {
+  const preCheck = await ensureActiveWriteFrame(page, frame, target, timeoutMs)
+  if (!preCheck.ok) {
+    return { ok: false, errorCode: preCheck.errorCode, message: preCheck.message, sessionId: null, frame: null }
+  }
+  let activeFrame = preCheck.frame
+
+  const dateSetByWidget = await activeFrame.evaluate(({ widgetName, dateVal }) => {
     try {
       const g = typeof _g === 'function' ? _g() : null
       const widget =
@@ -589,16 +768,16 @@ async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs, 
     return false
   }, { widgetName: target.dateWidget, dateVal: reportDate })
 
-  let verifiedDate = dateSetByWidget ? await readCurrentDateWidgetValue(frame, target.dateWidget) : ''
+  let verifiedDate = dateSetByWidget ? await readCurrentDateWidgetValue(activeFrame, target.dateWidget) : ''
   if (!dateSetByWidget || verifiedDate !== reportDate) {
-    const dateInput = frame.getByRole('textbox').nth(2)
+    const dateInput = await locateDateWidgetInput(activeFrame, target.dateWidget)
     await dateInput.click()
     await dateInput.press('ControlOrMeta+a')
     await dateInput.fill(reportDate)
     await dateInput.press('Enter').catch(() => {})
     await dateInput.evaluate(el => el.blur()).catch(() => {})
     await page.waitForTimeout(100)
-    verifiedDate = await readCurrentDateWidgetValue(frame, target.dateWidget)
+    verifiedDate = await readCurrentDateWidgetValue(activeFrame, target.dateWidget)
     if (verifiedDate !== reportDate) {
       throw new Error(`设置查询日期失败：目标 ${reportDate}，实际 ${verifiedDate || '空'}`)
     }
@@ -658,7 +837,7 @@ async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs, 
   page.on('request', requestHandler)
   page.on('response', responseHandler)
   try {
-    await frame.locator(target.queryButton).click({ timeout: timeoutMs })
+    await activeFrame.locator(target.queryButton).click({ timeout: timeoutMs })
     const refresh = await Promise.race([
       readDonePromise,
       new Promise((_, reject) => setTimeout(() => reject(new Error(`等待报表查询响应超时（>${timeoutMs}ms）`)), timeoutMs)),
@@ -674,6 +853,11 @@ async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs, 
     if (isSessionExpiredSignal({ status: refresh.status(), url: refresh.url(), body: bodyPreview })) {
       return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录', sessionId: querySessionId }
     }
+    const postCheck = await ensureActiveWriteFrame(page, activeFrame, target, timeoutMs)
+    if (!postCheck.ok) {
+      return { ok: false, errorCode: postCheck.errorCode, message: postCheck.message, sessionId: querySessionId, frame: null }
+    }
+    activeFrame = postCheck.frame
     if (postClickEditorRequests.size > 0 && editorDoneCount < postClickEditorRequests.size) {
       await Promise.race([
         editorDonePromise,
@@ -688,9 +872,9 @@ async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs, 
         ])
       }
     }
-    await waitForReportTableReady(frame, fields, timeoutMs)
+    await waitForReportTableReady(activeFrame, fields, timeoutMs)
     await page.waitForTimeout(250)
-    return { ok: true, sessionId: querySessionId }
+    return { ok: true, sessionId: querySessionId, frame: activeFrame }
   } finally {
     page.off('request', requestHandler)
     page.off('response', responseHandler)
@@ -1038,12 +1222,19 @@ async function writeRow() {
       recordAndEmit({ ok: false, outcome: 'failed', errorCode: queryOutcome.errorCode, message: queryOutcome.message })
       return
     }
+    frame = queryOutcome.frame || frame
     const frameCheckStep3 = await ensureActiveWriteFrame(page, frame, target, timeoutMs)
     if (!frameCheckStep3.ok) {
       recordAndEmit({ ok: false, outcome: 'failed', errorCode: frameCheckStep3.errorCode, message: frameCheckStep3.message })
       return
     }
     frame = frameCheckStep3.frame
+
+    const anchorCheck = await verifyWriteTemplateAnchor(frame, fields)
+    if (!anchorCheck.ok) {
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: anchorCheck.errorCode, message: anchorCheck.message })
+      return
+    }
 
     // Step 3: Read all target cells, diff, and apply 2-level dirty-marking
     const cellsToWrite = []
@@ -1339,6 +1530,7 @@ async function writeRow() {
       })
       return
     }
+    frame = reQueryOutcome.frame || frame
 
     const mismatches = []
     for (const item of cellsToWrite) {
@@ -1426,6 +1618,11 @@ module.exports = {
   shouldWriteDiagLog,
   isSessionExpiredSignal,
   extractSessionId,
+  escapeRegExp,
+  buildDateWidgetInputSelector,
+  evaluateTemplateAnchorResult,
+  evaluateWriteAuthOutcome,
+  ensureActiveWriteFrame,
 }
 
 if (require.main === module) {

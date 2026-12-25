@@ -208,7 +208,9 @@ describe('ProductionMessagePage shell & ProductionMessageConfigDialog', () => {
 
     const autoSyncSwitch = dialog.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="写入后自动同步内网"]')!
     await act(async () => { autoSyncSwitch.click() })
-    expect(JSON.parse(localStorage.getItem('pa.production-message.config.v1') || '{}').autoSyncFineReport).toBe(true)
+    const savedConfig = JSON.parse(localStorage.getItem('pa.production-message.config.v1') || '{}')
+    expect(savedConfig.autoSyncFineReport).toBe(false)
+    expect(savedConfig.configVersion).toBe(2)
     expect(dialog.textContent).toContain('已保存')
 
     const refreshProjBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('刷新项目缓存'))!

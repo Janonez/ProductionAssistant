@@ -295,7 +295,7 @@ export function ProductionMessageRecordsView({
               onChange={(event) => setKeyword(event.target.value)}
               placeholder="搜索项目、日期或说明…"
               aria-label="搜索生产记录"
-              className="h-8 pr-7 pl-8 text-xs"
+              className="h-8 border-border bg-input pr-7 pl-8 text-xs"
             />
             {keyword && (
               <button
