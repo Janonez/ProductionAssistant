@@ -1,4 +1,7 @@
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 const {
   normalizeCellValue,
   getReportViewParams,
@@ -16,6 +19,20 @@ const {
   evaluateTemplateAnchorResult,
   evaluateWriteAuthOutcome,
   ensureActiveWriteFrame,
+  extractCookiesFromStorageState,
+  syncCookiesToPersistentContext,
+  resolveWriteBrowserCacheDir,
+  shouldAbortWriteResourceRequest,
+  sanitizeDirectReportUrl,
+  buildDirectUrlCacheKey,
+  readDirectUrlCache,
+  writeDirectUrlCache,
+  clearDirectUrlCache,
+  planCellWrites,
+  classifyBatchWriteResults,
+  createWriteTimingsTracker,
+  parseWorkerCommandLine,
+  formatWorkerMessage,
 } = require('../../src/ProductionAssistant.Assets/ReportCenter/finereport-runner.cjs')
 
 // 1. Real-device array receipts
@@ -300,6 +317,171 @@ async function runAsyncChecks() {
   )
   assert.equal(expiredPageResult.ok, false)
   assert.equal(expiredPageResult.errorCode, 'SessionExpired')
+
+  // 12. PM6: Worker NDJSON protocol helpers
+  const parsedCmd = parseWorkerCommandLine('{"type":"write","requestId":"req-1","payload":{"reportDate":"2026-12-30"}}')
+  assert.deepEqual(parsedCmd, {
+    type: 'write',
+    requestId: 'req-1',
+    payload: { reportDate: '2026-12-30' },
+  })
+  assert.equal(parseWorkerCommandLine('   '), null)
+  assert.throws(() => parseWorkerCommandLine('{"payload":{}}'))
+  assert.equal(
+    formatWorkerMessage('stage', 'req-1', { stage: 'submitting' }),
+    '{"type":"stage","stage":"submitting","requestId":"req-1"}',
+  )
+
+  // 13. PM6: Cookie extraction & persistent context cache dir resolution
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fr-pm6-check-'))
+  try {
+    const authFile = path.join(tmpDir, 'ProductionAssistant', 'Development', 'runtime', 'auth', 'finereport-state.json')
+    fs.mkdirSync(path.dirname(authFile), { recursive: true })
+    fs.writeFileSync(
+      authFile,
+      JSON.stringify({
+        cookies: [
+          { name: 'JSESSIONID', value: 'abc', domain: 'fr.tz.com.cn', path: '/' },
+          { name: '', value: 'bad', domain: 'fr.tz.com.cn' },
+          { name: 'noDomain', value: 'bad' },
+        ],
+      }),
+      'utf8',
+    )
+    const cookies = extractCookiesFromStorageState(authFile)
+    assert.equal(cookies.length, 1)
+    assert.equal(cookies[0].name, 'JSESSIONID')
+
+    let addedCookies = null
+    const syncedCount = await syncCookiesToPersistentContext(
+      { addCookies: async list => { addedCookies = list } },
+      authFile,
+    )
+    assert.equal(syncedCount, 1)
+    assert.equal(addedCookies[0].value, 'abc')
+
+    assert.equal(
+      resolveWriteBrowserCacheDir({ authStatePath: authFile }),
+      path.join(tmpDir, 'ProductionAssistant', 'Development', 'runtime', 'browser-cache', 'finereport-write'),
+    )
+    assert.equal(
+      resolveWriteBrowserCacheDir({ browserCacheDir: 'D:\\custom-cache', authStatePath: authFile }),
+      'D:\\custom-cache',
+    )
+    assert.equal(shouldWriteDiagLog({ authStatePath: authFile }), true)
+
+    // 14. PM6: Conservative static resource interception
+    const abortUrls = [
+      'https://fr.tz.com.cn/webroot/logo.png',
+      'https://fr.tz.com.cn/webroot/anim.gif?v=1',
+      'https://fr.tz.com.cn/webroot/bg.jpg',
+      'https://fr.tz.com.cn/webroot/pic.webp',
+      'https://fr.tz.com.cn/favicon.ico',
+      'https://fr.tz.com.cn/fonts/icon.woff2',
+      'https://fr.tz.com.cn/webroot/decision/view/report?op=toolbar_icon&id=1',
+      'https://fr.tz.com.cn/webroot/decision/view/report?op=get_openVideo_settings',
+      'https://fr.tz.com.cn/webroot/decision/view/report?op=js_log&cmd=err',
+    ]
+    for (const url of abortUrls) {
+      assert.equal(shouldAbortWriteResourceRequest(url), true, `Expected abort for ${url}`)
+    }
+    const allowUrls = [
+      'https://fr.tz.com.cn/webroot/decision/view/report?op=fr_write&cmd=read_w_content',
+      'https://fr.tz.com.cn/webroot/decision/view/report?op=fr_write&cmd=submit_w_report',
+      'https://fr.tz.com.cn/webroot/decision/view/report?op=emb&resource=/com/fr/web/core/js/fr.js',
+      'https://fr.tz.com.cn/webroot/decision/view/report?op=resource&resource=/a.css',
+    ]
+    for (const url of allowUrls) {
+      assert.equal(shouldAbortWriteResourceRequest(url), false, `Expected allow for ${url}`)
+    }
+
+    // 15. PM6: Batch 5-cell planning & API vs selective DOM fallback classification
+    const batchFields = [
+      { cell: 'L1', label: '排班', value: '双班', format: 'text', onEmpty: 'fail' },
+      { cell: 'E7', label: '工作令', value: 'WO-1', format: 'text', onEmpty: 'fail' },
+      { cell: 'F7', label: '用户', value: '客户A', format: 'text', onEmpty: 'fail' },
+      { cell: 'G7', label: '数量（张）', value: '10', format: 'integer', onEmpty: 'fail' },
+      { cell: 'H7', label: '下料（吨）', value: '12.50', format: 'number:2', onEmpty: 'fail' },
+    ]
+    const unchangedSnapshot = {
+      anchorK1: '班',
+      summaryA4: '当日汇总',
+      globalIsDirty: false,
+      cells: {
+        L1: { found: true, readonly: false, value: '双班' },
+        E7: { found: true, readonly: false, value: 'WO-1' },
+        F7: { found: true, readonly: false, value: '客户A' },
+        G7: { found: true, readonly: false, value: '10' },
+        H7: { found: true, readonly: false, value: '12.5' },
+      },
+    }
+    const unchangedPlan = planCellWrites(unchangedSnapshot, batchFields, true)
+    assert.equal(unchangedPlan.ok, true)
+    assert.equal(unchangedPlan.cellsToWrite.length, 0)
+    assert.equal(unchangedPlan.skippedCells.length, 5)
+
+    const partialSnapshot = {
+      ...unchangedSnapshot,
+      cells: {
+        ...unchangedSnapshot.cells,
+        G7: { found: true, readonly: false, value: '8' },
+        H7: { found: true, readonly: false, value: '9.00' },
+      },
+    }
+    const partialPlan = planCellWrites(partialSnapshot, batchFields, true)
+    assert.equal(partialPlan.ok, true)
+    assert.deepEqual(partialPlan.cellsToWrite.map(c => c.cell), ['G7', 'H7'])
+    assert.deepEqual(partialPlan.skippedCells, ['L1', 'E7', 'F7'])
+
+    const classified = classifyBatchWriteResults(partialPlan.cellsToWrite, {
+      G7: { usedApi: true, readBack: '10', isDirty: true, afterDom: { found: true } },
+      H7: { usedApi: true, readBack: '12.5', isDirty: false, afterDom: { found: true } },
+    })
+    assert.deepEqual(classified.apiSucceeded.map(x => x.item.cell), ['G7'])
+    assert.deepEqual(classified.fallbackCells.map(x => x.cell), ['H7'])
+
+    // 16. PM6: Direct URL sanitization & cache roundtrip
+    assert.equal(
+      sanitizeDirectReportUrl('https://fr.tz.com.cn:8443/webroot/decision/view/report?viewlet=cut.cpt&op=write&sessionID=999&_=123'),
+      'https://fr.tz.com.cn:8443/webroot/decision/view/report?viewlet=cut.cpt&op=write',
+    )
+    assert.equal(sanitizeDirectReportUrl('https://fr.tz.com.cn:8443/webroot/decision/login'), null)
+
+    const cachePath = path.join(tmpDir, 'direct-url.json')
+    const cacheKey = buildDirectUrlCacheKey('https://fr.tz.com.cn:8443/webroot/decision', {
+      entryId: 'entry-1',
+      reportPath: ['制造部', '滨海', '下料'],
+    })
+    assert.equal(
+      writeDirectUrlCache(cachePath, cacheKey, 'https://fr.tz.com.cn:8443/webroot/decision/view/report?viewlet=cut.cpt&sessionID=abc'),
+      true,
+    )
+    assert.equal(
+      readDirectUrlCache(cachePath, cacheKey),
+      'https://fr.tz.com.cn:8443/webroot/decision/view/report?viewlet=cut.cpt',
+    )
+    assert.equal(clearDirectUrlCache(cachePath, cacheKey), true)
+    assert.equal(readDirectUrlCache(cachePath, cacheKey), null)
+
+    // 17. PM6: timingsMs structure
+    const tracker = createWriteTimingsTracker({ workerReused: true, directUrlUsed: true })
+    tracker.mark('queryMs', 120.4)
+    tracker.mark('totalMs', 540.6)
+    assert.deepEqual(tracker.finalize(), {
+      workerReused: true,
+      directUrlUsed: true,
+      launchMs: 0,
+      authAndNavMs: 0,
+      queryMs: 120,
+      readDiffMs: 0,
+      writeMs: 0,
+      submitMs: 0,
+      readbackMs: 0,
+      totalMs: 541,
+    })
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
 }
 
 runAsyncChecks()

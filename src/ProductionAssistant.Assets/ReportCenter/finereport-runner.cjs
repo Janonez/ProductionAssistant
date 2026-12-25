@@ -1,5 +1,7 @@
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
+const readline = require('readline')
 
 let chromiumCache = null
 function getChromium() {
@@ -215,8 +217,8 @@ function extractSessionId(params, rawUrl) {
   return null
 }
 
-function emitWriteResult(result) {
-  emit({
+function emitWriteResult(result, requestId = null) {
+  const payload = {
     type: 'result',
     data: {
       ok: Boolean(result.ok),
@@ -228,7 +230,19 @@ function emitWriteResult(result) {
       skippedCells: Array.isArray(result.skippedCells) ? result.skippedCells : [],
       mismatches: Array.isArray(result.mismatches) ? result.mismatches : [],
     },
-  })
+  }
+  if (result.timingsMs) {
+    payload.data.timingsMs = result.timingsMs
+  }
+  if (requestId) {
+    payload.requestId = requestId
+  }
+  emit(payload)
+}
+
+function emitWorkerStage(requestId, stage) {
+  if (!requestId) return
+  emit({ type: 'stage', requestId, stage })
 }
 
 function evaluateWriteAuthOutcome({ hasAccountInput, hasCaptcha, errorText, currentUrl } = {}) {
@@ -256,9 +270,9 @@ function evaluateWriteAuthOutcome({ hasAccountInput, hasCaptcha, errorText, curr
   return { ok: true }
 }
 
-async function ensureWriteAuthenticated(page, context, timeoutMs) {
+async function ensureWriteAuthenticated(page, context, timeoutMs, cfg = config) {
   try {
-    await page.goto(config.reportUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
+    await page.goto(cfg.reportUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
   } catch (error) {
     if (isNetworkError(error)) {
       return { ok: false, errorCode: 'NetworkUnreachable', message: '无法连接内网系统，请检查网络后重试' }
@@ -268,7 +282,7 @@ async function ensureWriteAuthenticated(page, context, timeoutMs) {
 
   const account = page.getByRole('textbox', { name: '请输入账号' })
   if (await account.count()) {
-    if (!config.username || !config.password) {
+    if (!cfg.username || !cfg.password) {
       return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期且未配置登录凭据，请前往设置重新登录' }
     }
     const captchaLocator = page.locator('img[src*="captcha" i], img[src*="verify" i], input[placeholder*="验证码"]')
@@ -282,8 +296,8 @@ async function ensureWriteAuthenticated(page, context, timeoutMs) {
     }
 
     // Single-attempt auto-login circuit breaker: never retry login in the same process.
-    await account.fill(config.username)
-    await page.getByRole('textbox', { name: '请输入密码' }).fill(config.password)
+    await account.fill(cfg.username)
+    await page.getByRole('textbox', { name: '请输入密码' }).fill(cfg.password)
     await page.getByRole('button', { name: '登录' }).click()
     const errorLocator = page.locator('.fr-login-error, .bi-msg-toast, .error-msg, [role="alert"]').first()
     try {
@@ -294,7 +308,7 @@ async function ensureWriteAuthenticated(page, context, timeoutMs) {
         ),
         errorLocator.waitFor({ state: 'visible', timeout: Math.min(timeoutMs, 15000) }).catch(() => {}),
       ])
-      await page.waitForTimeout(300)
+      await page.waitForTimeout(100)
     } catch {
       // Fall through to structured outcome check below.
     }
@@ -311,14 +325,18 @@ async function ensureWriteAuthenticated(page, context, timeoutMs) {
     if (!authOutcome.ok) {
       return authOutcome
     }
-    fs.mkdirSync(path.dirname(config.authStatePath), { recursive: true })
-    await context.storageState({ path: config.authStatePath })
+    if (cfg.authStatePath) {
+      fs.mkdirSync(path.dirname(cfg.authStatePath), { recursive: true })
+      await context.storageState({ path: cfg.authStatePath })
+    }
   }
 
   return { ok: true }
 }
 
-async function findTargetWriteFrame(page, target, timeoutMs) {
+async function findTargetWriteFrame(page, target, timeoutMs, options = {}) {
+  const allowMainFrame = Boolean(options && options.allowMainFrame)
+  const pollMs = Number(options && options.pollMs) > 0 ? Number(options.pollMs) : 80
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     for (const frame of page.frames()) {
@@ -333,7 +351,13 @@ async function findTargetWriteFrame(page, target, timeoutMs) {
         return frame
       }
     }
-    await page.waitForTimeout(200)
+    if (allowMainFrame) {
+      const mainFrame = page.mainFrame()
+      if (mainFrame && !mainFrame.isDetached() && await mainFrame.locator(target.queryButton).count().catch(() => 0)) {
+        return mainFrame
+      }
+    }
+    await page.waitForTimeout(pollMs)
   }
   throw new Error('未找到 FineReport 填报 iframe')
 }
@@ -477,7 +501,7 @@ async function waitForInitialReportLoad(page, frame, target, initialReadPromise,
     const dateInput = await locateDateWidgetInput(frame, target.dateWidget)
     const textboxVisible = await dateInput.isVisible().catch(() => false)
     if (textboxVisible) break
-    await page.waitForTimeout(150)
+    await page.waitForTimeout(80)
   }
 
   if (initialReadPromise) {
@@ -487,7 +511,7 @@ async function waitForInitialReportLoad(page, frame, target, initialReadPromise,
     ])
     if (initialRes && typeof initialRes.finished === 'function') {
       await initialRes.finished().catch(() => {})
-      await page.waitForTimeout(300)
+      await waitForReportTableReady(frame, [], Math.min(timeoutMs, 2000))
     }
   }
 }
@@ -689,7 +713,7 @@ async function ensureActiveWriteFrame(page, currentFrame, target, timeoutMs, fin
   } catch {
     // re-acquire active frame below
   }
-  const refreshedFrame = await findFrameFn(page, target, timeoutMs)
+  const refreshedFrame = await findFrameFn(page, target, timeoutMs, { allowMainFrame: true })
   if (isSessionExpiredSignal({ url: page.url() }) || isSessionExpiredSignal({ url: refreshedFrame.url() })) {
     return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录', frame: null }
   }
@@ -738,7 +762,7 @@ async function waitForReportTableReady(frame, fields, timeoutMs) {
       }
     }, sampleCells).catch(() => false)
     if (ready) return true
-    await frame.page().waitForTimeout(150)
+    await frame.page().waitForTimeout(50)
   }
   return false
 }
@@ -776,7 +800,7 @@ async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs, 
     await dateInput.fill(reportDate)
     await dateInput.press('Enter').catch(() => {})
     await dateInput.evaluate(el => el.blur()).catch(() => {})
-    await page.waitForTimeout(100)
+    await page.waitForTimeout(50)
     verifiedDate = await readCurrentDateWidgetValue(activeFrame, target.dateWidget)
     if (verifiedDate !== reportDate) {
       throw new Error(`设置查询日期失败：目标 ${reportDate}，实际 ${verifiedDate || '空'}`)
@@ -863,8 +887,8 @@ async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs, 
         editorDonePromise,
         new Promise(resolve => setTimeout(resolve, 3000)),
       ])
-    } else {
-      await page.waitForTimeout(300)
+    } else if (postClickEditorRequests.size === 0) {
+      await page.waitForTimeout(120)
       if (postClickEditorRequests.size > 0 && editorDoneCount < postClickEditorRequests.size) {
         await Promise.race([
           editorDonePromise,
@@ -873,7 +897,6 @@ async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs, 
       }
     }
     await waitForReportTableReady(activeFrame, fields, timeoutMs)
-    await page.waitForTimeout(250)
     return { ok: true, sessionId: querySessionId, frame: activeFrame }
   } finally {
     page.off('request', requestHandler)
@@ -930,7 +953,7 @@ async function applyCellWriteTwoLevel(frame, cell, targetValue, format) {
     await frame.page().keyboard.type(String(targetValue ?? ''))
     await frame.page().keyboard.press('Enter')
   }
-  await frame.page().waitForTimeout(150)
+  await frame.page().waitForTimeout(50)
   return { cell, mode: 'dom' }
 }
 
@@ -974,17 +997,22 @@ function shouldWriteDiagLog(cfg) {
   if (envVal === '1' || envVal === 'true') return true
   if (envVal === '0' || envVal === 'false') return false
   const authPath = cfg && cfg.authStatePath ? String(cfg.authStatePath) : ''
-  return authPath.includes('ProductionAssistant-Development')
+  return authPath.includes('ProductionAssistant-Development') || /[\\/]ProductionAssistant[\\/]Development[\\/]/i.test(authPath)
 }
 
-function getWriteDiagLogPath() {
-  const localAppData = process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local')
+function getWriteDiagLogPath(cfg = config) {
+  if (cfg && cfg.diagLogPath) return String(cfg.diagLogPath)
+  const authPath = cfg && cfg.authStatePath ? String(cfg.authStatePath) : ''
+  if (/[\\/]ProductionAssistant[\\/]Development[\\/]/i.test(authPath)) {
+    return path.join(path.dirname(path.dirname(path.dirname(authPath))), 'logs', 'finereport-write-diag.jsonl')
+  }
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
   return path.join(localAppData, 'ProductionAssistant-Development', 'logs', 'finereport-write-diag.jsonl')
 }
 
-function appendWriteDiagLog(record) {
+function appendWriteDiagLog(record, cfg = config) {
   try {
-    const logPath = getWriteDiagLogPath()
+    const logPath = getWriteDiagLogPath(cfg)
     fs.mkdirSync(path.dirname(logPath), { recursive: true })
     fs.appendFileSync(logPath, `${JSON.stringify(record)}\n`, 'utf8')
   } catch (error) {
@@ -1076,20 +1104,623 @@ async function collectVisiblePopupTexts(frame, page) {
   }
 }
 
-async function writeRow() {
-  const timeoutMs = Math.max(15, Number(config.queryTimeoutSeconds) || 30) * 1000
-  const target = config.target || {}
-  const fields = Array.isArray(config.fields) ? config.fields : []
-  const skipIfUnchanged = config.skipIfUnchanged !== false
+function extractCookiesFromStorageState(storageStateOrPath) {
+  try {
+    let state = storageStateOrPath
+    if (typeof state === 'string') {
+      if (!state || !fs.existsSync(state)) return []
+      state = JSON.parse(fs.readFileSync(state, 'utf8').replace(/^\uFEFF/, ''))
+    }
+    if (!state || typeof state !== 'object' || !Array.isArray(state.cookies)) {
+      return []
+    }
+    return state.cookies.filter(
+      c => c && typeof c === 'object' && typeof c.name === 'string' && c.name.length > 0 && (c.url || c.domain),
+    )
+  } catch {
+    return []
+  }
+}
+
+async function syncCookiesToPersistentContext(context, authStatePath) {
+  const cookies = extractCookiesFromStorageState(authStatePath)
+  if (cookies.length > 0 && context && typeof context.addCookies === 'function') {
+    await context.addCookies(cookies).catch(err => {
+      console.error('[finereport-write] addCookies warning:', err && err.message ? err.message : String(err))
+    })
+  }
+  return cookies.length
+}
+
+function resolveWriteBrowserCacheDir(cfg) {
+  if (cfg && cfg.browserCacheDir && String(cfg.browserCacheDir).trim()) {
+    return String(cfg.browserCacheDir).trim()
+  }
+  if (cfg && cfg.authStatePath) {
+    const authDir = path.dirname(String(cfg.authStatePath))
+    const runtimeDir = path.dirname(authDir)
+    if (path.basename(runtimeDir).toLowerCase() === 'runtime') {
+      return path.join(runtimeDir, 'browser-cache', 'finereport-write')
+    }
+    return path.join(authDir, 'browser-cache', 'finereport-write')
+  }
+  return path.join(os.tmpdir(), 'pa-finereport-write-cache')
+}
+
+async function launchWritePersistentContext(cfg) {
   const chromium = getChromium()
-  const browser = await chromium.launch(buildLaunchOptions(config.reportUrl))
+  const userDataDir = resolveWriteBrowserCacheDir(cfg)
+  fs.mkdirSync(userDataDir, { recursive: true })
+  const launchOpts = {
+    ...buildLaunchOptions(cfg.reportUrl),
+    locale: 'zh-CN',
+  }
+  const context = await chromium.launchPersistentContext(userDataDir, launchOpts)
+  await syncCookiesToPersistentContext(context, cfg.authStatePath)
+  return context
+}
+
+function getContextPage(context) {
+  const pages = typeof context.pages === 'function' ? context.pages() : []
+  return pages.length > 0 ? pages[0] : context.newPage()
+}
+
+function shouldAbortWriteResourceRequest(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''))
+    const pathname = u.pathname.toLowerCase()
+    if (/\.(png|gif|jpg|jpeg|webp|ico|woff2?)$/i.test(pathname)) {
+      return true
+    }
+    const op = String(u.searchParams.get('op') || '').toLowerCase()
+    if (op === 'toolbar_icon' || op === 'get_openvideo_settings' || op === 'js_log') {
+      return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+async function installWriteResourceRoute(page) {
+  if (!page || typeof page.route !== 'function') return
+  await page.route('**/*', route => {
+    const url = route.request().url()
+    if (shouldAbortWriteResourceRequest(url)) {
+      return route.abort().catch(() => {})
+    }
+    return route.continue().catch(() => {})
+  })
+}
+
+function sanitizeDirectReportUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim())
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    if (isSessionExpiredSignal({ url: u.toString() })) return null
+    const lowerPath = u.pathname.toLowerCase()
+    if (!lowerPath.includes('/view/report') && !lowerPath.includes('/decision/v10/entry/access/')) {
+      return null
+    }
+    const stripKeys = new Set(['sessionid', '_', 'timestamp', 't'])
+    for (const key of Array.from(u.searchParams.keys())) {
+      if (stripKeys.has(key.toLowerCase())) {
+        u.searchParams.delete(key)
+      }
+    }
+    return u.toString()
+  } catch {
+    return null
+  }
+}
+
+function buildDirectUrlCacheKey(reportUrl, target) {
+  let origin = ''
+  try {
+    origin = new URL(String(reportUrl || '')).origin
+  } catch {
+    origin = String(reportUrl || '')
+  }
+  const entryId = target && target.entryId ? String(target.entryId).trim() : ''
+  const reportPath = Array.isArray(target && target.reportPath) ? target.reportPath.join('/') : ''
+  return `${origin}|${entryId}|${reportPath}`
+}
+
+function resolveDirectUrlCachePath(cfg) {
+  if (cfg && cfg.directUrlCachePath && String(cfg.directUrlCachePath).trim()) {
+    return String(cfg.directUrlCachePath).trim()
+  }
+  if (cfg && cfg.authStatePath) {
+    const authDir = path.dirname(String(cfg.authStatePath))
+    const runtimeDir = path.dirname(authDir)
+    if (path.basename(runtimeDir).toLowerCase() === 'runtime') {
+      return path.join(runtimeDir, 'cache', 'finereport-write-direct-url.json')
+    }
+  }
+  return null
+}
+
+function readDirectUrlCache(cachePath, key) {
+  try {
+    if (!cachePath || !key || !fs.existsSync(cachePath)) return null
+    const data = JSON.parse(fs.readFileSync(cachePath, 'utf8').replace(/^\uFEFF/, ''))
+    const entry = data && typeof data === 'object' ? data[key] : null
+    if (entry && typeof entry === 'object' && typeof entry.url === 'string') {
+      return sanitizeDirectReportUrl(entry.url)
+    }
+    return typeof entry === 'string' ? sanitizeDirectReportUrl(entry) : null
+  } catch {
+    return null
+  }
+}
+
+function writeDirectUrlCache(cachePath, key, url) {
+  try {
+    const clean = sanitizeDirectReportUrl(url)
+    if (!cachePath || !key || !clean) return false
+    let data = {}
+    if (fs.existsSync(cachePath)) {
+      try {
+        const existing = JSON.parse(fs.readFileSync(cachePath, 'utf8').replace(/^\uFEFF/, ''))
+        if (existing && typeof existing === 'object') data = existing
+      } catch {
+        data = {}
+      }
+    }
+    data[key] = { url: clean, updatedAt: new Date().toISOString() }
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true })
+    fs.writeFileSync(cachePath, JSON.stringify(data, null, 2), 'utf8')
+    return true
+  } catch {
+    return false
+  }
+}
+
+function clearDirectUrlCache(cachePath, key) {
+  try {
+    if (!cachePath || !key || !fs.existsSync(cachePath)) return false
+    const data = JSON.parse(fs.readFileSync(cachePath, 'utf8').replace(/^\uFEFF/, ''))
+    if (data && typeof data === 'object' && key in data) {
+      delete data[key]
+      fs.writeFileSync(cachePath, JSON.stringify(data, null, 2), 'utf8')
+      return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+async function openWriteReportFrameWithDirectCache(page, context, target, cfg, timeoutMs) {
+  const cachePath = resolveDirectUrlCachePath(cfg)
+  const cacheKey = buildDirectUrlCacheKey(cfg.reportUrl, target)
+  const cachedUrl = readDirectUrlCache(cachePath, cacheKey)
+
+  if (cachedUrl) {
+    let initialReadResolve = null
+    const initialReadPromise = new Promise(resolve => { initialReadResolve = resolve })
+    const initialReadHandler = response => {
+      try {
+        const params = getReportViewParams(response.request())
+        if (params && params.get('op') === 'fr_write' && params.get('cmd') === 'read_w_content') {
+          page.off('response', initialReadHandler)
+          initialReadResolve(response)
+        }
+      } catch {
+        // ignore
+      }
+    }
+    page.on('response', initialReadHandler)
+    try {
+      await page.goto(cachedUrl, { waitUntil: 'domcontentloaded', timeout: Math.min(timeoutMs, 8000) })
+      const accountCount = await page.getByRole('textbox', { name: '请输入账号' }).count().catch(() => 0)
+      if (accountCount > 0 || isSessionExpiredSignal({ url: page.url() })) {
+        clearDirectUrlCache(cachePath, cacheKey)
+      } else {
+        const shortWindow = Math.min(timeoutMs, 6000)
+        const frame = await findTargetWriteFrame(page, target, shortWindow, { allowMainFrame: true })
+        await waitForInitialReportLoad(page, frame, target, initialReadPromise, shortWindow)
+        return { ok: true, frame, directUrlUsed: true }
+      }
+    } catch (error) {
+      if (isNetworkError(error)) {
+        return { ok: false, errorCode: 'NetworkUnreachable', message: '无法连接内网系统，请检查网络后重试' }
+      }
+      clearDirectUrlCache(cachePath, cacheKey)
+    } finally {
+      page.off('response', initialReadHandler)
+    }
+  }
+
+  const authOutcome = await ensureWriteAuthenticated(page, context, timeoutMs, cfg)
+  if (!authOutcome.ok) {
+    return authOutcome
+  }
+  const frame = await openWriteReportFrame(page, target, timeoutMs)
+  const frameUrl = frame && typeof frame.url === 'function' ? frame.url() : ''
+  if (frameUrl) {
+    writeDirectUrlCache(cachePath, cacheKey, frameUrl)
+  }
+  return { ok: true, frame, directUrlUsed: false }
+}
+
+async function readWriteCellsSnapshot(frame, fields) {
+  const targetCells = (Array.isArray(fields) ? fields : []).map(f => f && f.cell).filter(Boolean)
+  return frame.evaluate(cells => {
+    const readCellRaw = cell => {
+      try {
+        const g = typeof _g === 'function' ? _g() : null
+        if (g && typeof g.getCellValue === 'function') {
+          const val = g.getCellValue(cell)
+          if (val !== null && val !== undefined && String(val).trim() !== '') {
+            return val
+          }
+          const td = document.querySelector(`td[id^="${cell}-"]`)
+          if (td) {
+            const text = String(td.innerText || td.textContent || '').replace(/\u00a0/g, ' ').trim()
+            if (text !== '') return text
+          }
+          return val
+        }
+        const td = document.querySelector(`td[id^="${cell}-"]`)
+        return td ? String(td.innerText || td.textContent || '').replace(/\u00a0/g, ' ').trim() : null
+      } catch {
+        return null
+      }
+    }
+
+    const g = typeof _g === 'function' ? _g() : null
+    const globalIsDirty = g && typeof g.isDirty === 'function' ? Boolean(g.isDirty()) : null
+    const cellStates = {}
+    for (const cell of cells) {
+      const td = document.querySelector(`td[id^="${cell}-"]`)
+      if (!td) {
+        cellStates[cell] = { found: false, readonly: false, id: null, className: null, dirtyAttr: null, value: null }
+        continue
+      }
+      const cls = String(td.className || '')
+      const readonlyAttr = td.getAttribute('readonly')
+      const disabledAttr = td.getAttribute('disabled')
+      const ariaReadonly = td.getAttribute('aria-readonly')
+      const isReadonly =
+        /\b(readonly|fr-readonly|x-readonly|cell-readonly)\b/i.test(cls) ||
+        readonlyAttr === 'true' ||
+        readonlyAttr === 'readonly' ||
+        disabledAttr === 'true' ||
+        disabledAttr === 'disabled' ||
+        ariaReadonly === 'true'
+      cellStates[cell] = {
+        found: true,
+        readonly: isReadonly,
+        id: td.id || null,
+        className: cls,
+        dirtyAttr: td.getAttribute('dirty'),
+        value: readCellRaw(cell),
+      }
+    }
+
+    return {
+      anchorK1: readCellRaw('K1'),
+      summaryA4: readCellRaw('A4'),
+      globalIsDirty,
+      cells: cellStates,
+    }
+  }, targetCells)
+}
+
+function planCellWrites(snapshot, fields, skipIfUnchanged = true) {
+  const list = Array.isArray(fields) ? fields : []
+  const cellsMap = (snapshot && snapshot.cells) || {}
+  const globalIsDirty = snapshot ? snapshot.globalIsDirty : null
+  const cellsToWrite = []
+  const skippedCells = []
+  const diagCells = []
+
+  for (const field of list) {
+    const targetNorm = normalizeCellValue(field.value, field.format)
+    const state = cellsMap[field.cell] || { found: false, readonly: false, id: null, className: null, dirtyAttr: null, value: null }
+    const beforeRaw = state.value
+    const beforeNorm = normalizeCellValue(beforeRaw, field.format)
+    const beforeDom = {
+      found: Boolean(state.found),
+      id: state.id || null,
+      className: state.className || null,
+      dirtyAttr: state.dirtyAttr || null,
+      globalIsDirty,
+      cellValue: beforeRaw,
+      inspectError: null,
+    }
+
+    if (!targetNorm) {
+      if (field.onEmpty === 'fail') {
+        diagCells.push({
+          cell: field.cell,
+          label: field.label || field.cell,
+          format: field.format || null,
+          beforeRaw: null,
+          beforeNorm: null,
+          targetValue: targetNorm,
+          mode: 'fail-missing',
+          afterReadBack: null,
+          afterReadBackNorm: null,
+          beforeDom: null,
+          afterDom: null,
+        })
+        return {
+          ok: false,
+          errorCode: 'MissingRequiredField',
+          message: `缺少必填同步字段「${field.label || field.cell}」，已取消同步`,
+          cellsToWrite: [],
+          skippedCells: [],
+          diagCells,
+        }
+      }
+      if (field.onEmpty === 'keep') {
+        diagCells.push({
+          cell: field.cell,
+          label: field.label || field.cell,
+          format: field.format || null,
+          beforeRaw,
+          beforeNorm,
+          targetValue: targetNorm,
+          mode: 'skip',
+          afterReadBack: beforeRaw,
+          afterReadBackNorm: beforeNorm,
+          beforeDom,
+          afterDom: beforeDom,
+        })
+        skippedCells.push(field.cell)
+        continue
+      }
+    }
+
+    if (skipIfUnchanged && beforeNorm === targetNorm) {
+      diagCells.push({
+        cell: field.cell,
+        label: field.label || field.cell,
+        format: field.format || null,
+        beforeRaw,
+        beforeNorm,
+        targetValue: targetNorm,
+        mode: 'skip',
+        afterReadBack: beforeRaw,
+        afterReadBackNorm: beforeNorm,
+        beforeDom,
+        afterDom: beforeDom,
+      })
+      skippedCells.push(field.cell)
+      continue
+    }
+
+    const diagEntry = {
+      cell: field.cell,
+      label: field.label || field.cell,
+      format: field.format || null,
+      beforeRaw,
+      beforeNorm,
+      targetValue: targetNorm,
+      mode: null,
+      afterReadBack: null,
+      afterReadBackNorm: null,
+      beforeDom,
+      afterDom: null,
+    }
+    diagCells.push(diagEntry)
+    cellsToWrite.push({
+      cell: field.cell,
+      label: field.label || field.cell,
+      targetValue: targetNorm,
+      format: field.format,
+      diagEntry,
+    })
+  }
+
+  return { ok: true, cellsToWrite, skippedCells, diagCells }
+}
+
+function classifyBatchWriteResults(cellsToWrite, apiResults) {
+  const apiSucceeded = []
+  const fallbackCells = []
+  const resultsMap = apiResults && typeof apiResults === 'object' ? apiResults : {}
+
+  for (const item of Array.isArray(cellsToWrite) ? cellsToWrite : []) {
+    const res = resultsMap[item.cell] || { usedApi: false, readBack: null, isDirty: false, afterDom: null }
+    const normalizedReadBack = normalizeCellValue(res.readBack, item.format)
+    if (res.usedApi && normalizedReadBack === String(item.targetValue ?? '') && res.isDirty) {
+      apiSucceeded.push({ item, afterDom: res.afterDom || null })
+    } else {
+      fallbackCells.push(item)
+    }
+  }
+
+  return { apiSucceeded, fallbackCells }
+}
+
+async function applyCellsWriteBatch(frame, cellsToWrite) {
+  const items = (Array.isArray(cellsToWrite) ? cellsToWrite : []).map(item => {
+    const isNumeric = item.format === 'integer' || item.format === 'number:2'
+    const parsedNum = isNumeric && item.targetValue !== '' ? Number(item.targetValue) : NaN
+    const typedValue = isNumeric && Number.isFinite(parsedNum) ? parsedNum : String(item.targetValue ?? '')
+    return { cell: item.cell, value: typedValue }
+  })
+
+  return frame.evaluate(entries => {
+    const results = {}
+    const g = typeof _g === 'function' ? _g() : null
+    const canApi = Boolean(g && typeof g.setCellValue === 'function')
+    for (const entry of entries) {
+      let usedApi = false
+      let readBack = null
+      let isDirty = false
+      if (canApi) {
+        try {
+          g.setCellValue(entry.cell, null, entry.value)
+          usedApi = true
+          readBack = typeof g.getCellValue === 'function' ? g.getCellValue(entry.cell) : null
+          const td = document.querySelector(`td[id^="${entry.cell}-"]`)
+          isDirty = Boolean(
+            td &&
+            (td.classList.contains('dirty') ||
+              td.classList.contains('fr-dirty') ||
+              td.getAttribute('dirty') === 'true'),
+          )
+        } catch {
+          usedApi = false
+        }
+      }
+      const td = document.querySelector(`td[id^="${entry.cell}-"]`)
+      results[entry.cell] = {
+        usedApi,
+        readBack,
+        isDirty,
+        afterDom: {
+          found: Boolean(td),
+          id: td ? td.id : null,
+          className: td ? td.className : null,
+          dirtyAttr: td ? td.getAttribute('dirty') : null,
+          globalIsDirty: g && typeof g.isDirty === 'function' ? Boolean(g.isDirty()) : null,
+          cellValue: readBack,
+          inspectError: null,
+        },
+      }
+    }
+    return results
+  }, items)
+}
+
+async function applyCellDomFallback(frame, cell, targetValue) {
+  const cellLocator = frame.locator(`td[id^="${cell}-"]`).first()
+  if (!await cellLocator.count()) {
+    throw new Error(`未找到单元格 ${cell}，无法写入内网值`)
+  }
+  await cellLocator.click({ timeout: 5000 })
+  await cellLocator.dblclick({ timeout: 5000 }).catch(() => {})
+  const activeInput = frame.locator('input:focus, textarea:focus').first()
+  if (await activeInput.count()) {
+    await activeInput.press('ControlOrMeta+a')
+    await activeInput.fill(String(targetValue ?? ''))
+    await activeInput.press('Enter')
+    await activeInput.evaluate(el => el.blur()).catch(() => {})
+  } else {
+    await frame.page().keyboard.press('ControlOrMeta+a')
+    await frame.page().keyboard.type(String(targetValue ?? ''))
+    await frame.page().keyboard.press('Enter')
+  }
+  await frame.page().waitForTimeout(50)
+  return { cell, mode: 'dom' }
+}
+
+async function readCellsValuesBatch(frame, cells) {
+  const list = Array.isArray(cells) ? cells.filter(Boolean) : []
+  return frame.evaluate(targetCells => {
+    const values = {}
+    const g = typeof _g === 'function' ? _g() : null
+    for (const targetCell of targetCells) {
+      try {
+        if (g && typeof g.getCellValue === 'function') {
+          const val = g.getCellValue(targetCell)
+          if (val !== null && val !== undefined && String(val).trim() !== '') {
+            values[targetCell] = val
+            continue
+          }
+          const td = document.querySelector(`td[id^="${targetCell}-"]`)
+          if (td) {
+            const text = String(td.innerText || td.textContent || '').replace(/\u00a0/g, ' ').trim()
+            if (text !== '') {
+              values[targetCell] = text
+              continue
+            }
+          }
+          values[targetCell] = val
+        } else {
+          const td = document.querySelector(`td[id^="${targetCell}-"]`)
+          values[targetCell] = td ? String(td.innerText || td.textContent || '').replace(/\u00a0/g, ' ').trim() : null
+        }
+      } catch {
+        values[targetCell] = null
+      }
+    }
+    return values
+  }, list)
+}
+
+function createWriteTimingsTracker({ workerReused = false, directUrlUsed = false } = {}) {
+  const timings = {
+    workerReused: Boolean(workerReused),
+    directUrlUsed: Boolean(directUrlUsed),
+    launchMs: 0,
+    authAndNavMs: 0,
+    queryMs: 0,
+    readDiffMs: 0,
+    writeMs: 0,
+    submitMs: 0,
+    readbackMs: 0,
+    totalMs: 0,
+  }
+  return {
+    mark(key, ms) {
+      if (key in timings && typeof timings[key] === 'number') {
+        timings[key] = Math.max(0, Math.round(Number(ms) || 0))
+      }
+    },
+    setDirectUrlUsed(val) {
+      timings.directUrlUsed = Boolean(val)
+    },
+    finalize() {
+      return { ...timings }
+    },
+  }
+}
+
+function parseWorkerCommandLine(line) {
+  const raw = String(line || '').trim()
+  if (!raw) return null
+  const msg = JSON.parse(raw)
+  if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') {
+    throw new Error('无效的 Worker 指令格式')
+  }
+  return {
+    type: msg.type,
+    requestId: msg.requestId ? String(msg.requestId) : null,
+    payload: msg.payload && typeof msg.payload === 'object' ? msg.payload : {},
+  }
+}
+
+function formatWorkerMessage(type, requestId, extra = {}) {
+  const obj = { type, ...extra }
+  if (requestId) obj.requestId = requestId
+  return JSON.stringify(obj)
+}
+
+async function closeWorkerSession(workerSession) {
+  if (!workerSession) return
+  const ctx = workerSession.context
+  workerSession.context = null
+  workerSession.page = null
+  workerSession.frame = null
+  if (ctx) {
+    await ctx.close().catch(() => {})
+  }
+}
+
+async function executeWriteTask(taskConfig, workerSession, hooks = {}) {
+  const timeoutMs = Math.max(15, Number(taskConfig.queryTimeoutSeconds) || 30) * 1000
+  const target = taskConfig.target || {}
+  const fields = Array.isArray(taskConfig.fields) ? taskConfig.fields : []
+  const skipIfUnchanged = taskConfig.skipIfUnchanged !== false
+  const requestId = hooks.requestId || null
+  const workerReused = Boolean(workerSession && workerSession.context && workerSession.page && !workerSession.page.isClosed())
+  const timings = createWriteTimingsTracker({ workerReused, directUrlUsed: false })
+  const totalStart = Date.now()
 
   const diag = {
     timestamp: new Date().toISOString(),
-    reportDate: config.reportDate || null,
+    reportDate: taskConfig.reportDate || null,
     outcome: null,
     errorCode: null,
     message: '',
+    summaryA4: null,
+    timingsMs: null,
     stateFlags: {
       verifyDone: false,
       submitConfirmed: false,
@@ -1114,7 +1745,10 @@ async function writeRow() {
     diag.outcome = result.outcome || (result.ok ? 'synced' : 'failed')
     diag.errorCode = result.errorCode || null
     diag.message = result.message || ''
-    emitWriteResult(result)
+    timings.mark('totalMs', Date.now() - totalStart)
+    const finalized = timings.finalize()
+    diag.timingsMs = finalized
+    emitWriteResult({ ...result, timingsMs: finalized }, requestId)
   }
 
   let verifyDone = false
@@ -1124,6 +1758,7 @@ async function writeRow() {
   let sessionExpiredOnSubmit = false
   let diagPhase = 'open-or-query'
   const diagPendingTasks = []
+  let context = null
   let page = null
 
   const diagResponseHandler = response => {
@@ -1198,154 +1833,164 @@ async function writeRow() {
   }
 
   try {
-    const contextOptions = { locale: 'zh-CN' }
-    if (config.authStatePath && fs.existsSync(config.authStatePath)) {
-      contextOptions.storageState = config.authStatePath
+    if (workerReused) {
+      context = workerSession.context
+      page = workerSession.page
+    } else {
+      const launchStart = Date.now()
+      context = await launchWritePersistentContext(taskConfig)
+      page = await getContextPage(context)
+      await installWriteResourceRoute(page)
+      timings.mark('launchMs', Date.now() - launchStart)
+      if (workerSession) {
+        workerSession.context = context
+        workerSession.page = page
+        workerSession.frame = null
+      }
     }
-    const context = await browser.newContext(contextOptions)
-    page = await context.newPage()
+
     page.on('response', diagResponseHandler)
     page.on('requestfailed', diagRequestFailedHandler)
 
-    // Step 1: Session reuse & auto-relogin
-    const authOutcome = await ensureWriteAuthenticated(page, context, timeoutMs)
-    if (!authOutcome.ok) {
-      recordAndEmit({ ok: false, outcome: 'failed', errorCode: authOutcome.errorCode, message: authOutcome.message })
-      return
+    // Step 1 & 2: Session reuse, direct URL or 3-level menu navigation
+    const navStart = Date.now()
+    let frame = null
+    let directUrlUsed = false
+
+    if (workerReused && workerSession.frame) {
+      try {
+        const reusedCheck = await ensureActiveWriteFrame(page, workerSession.frame, target, Math.min(timeoutMs, 5000))
+        if (reusedCheck.ok) {
+          frame = reusedCheck.frame
+        } else if (reusedCheck.errorCode === 'SessionExpired') {
+          timings.mark('authAndNavMs', Date.now() - navStart)
+          if (workerSession) await closeWorkerSession(workerSession)
+          recordAndEmit({ ok: false, outcome: 'failed', errorCode: reusedCheck.errorCode, message: reusedCheck.message })
+          return
+        }
+      } catch {
+        frame = null
+      }
     }
 
-    // Step 2: Navigate to target report & zero-offset date query
-    let frame = await openWriteReportFrame(page, target, timeoutMs)
-    const queryOutcome = await queryWriteReportDate(page, frame, target, config.reportDate, timeoutMs, fields)
+    if (!frame) {
+      const navOutcome = await openWriteReportFrameWithDirectCache(page, context, target, taskConfig, timeoutMs)
+      if (!navOutcome.ok) {
+        timings.mark('authAndNavMs', Date.now() - navStart)
+        if (navOutcome.errorCode === 'SessionExpired' && workerSession) {
+          await closeWorkerSession(workerSession)
+        }
+        recordAndEmit({ ok: false, outcome: 'failed', errorCode: navOutcome.errorCode, message: navOutcome.message })
+        return
+      }
+      frame = navOutcome.frame
+      directUrlUsed = Boolean(navOutcome.directUrlUsed)
+      timings.setDirectUrlUsed(directUrlUsed)
+      if (workerSession) workerSession.frame = frame
+    }
+    timings.mark('authAndNavMs', Date.now() - navStart)
+
+    // Query date
+    const queryStart = Date.now()
+    let queryOutcome = await queryWriteReportDate(page, frame, target, taskConfig.reportDate, timeoutMs, fields)
     if (queryOutcome.sessionId) diag.querySessionIds.push({ phase: 'initial-query', sessionId: queryOutcome.sessionId })
     if (!queryOutcome.ok) {
+      timings.mark('queryMs', Date.now() - queryStart)
+      if (queryOutcome.errorCode === 'SessionExpired' && workerSession) {
+        await closeWorkerSession(workerSession)
+      }
       recordAndEmit({ ok: false, outcome: 'failed', errorCode: queryOutcome.errorCode, message: queryOutcome.message })
       return
     }
     frame = queryOutcome.frame || frame
     const frameCheckStep3 = await ensureActiveWriteFrame(page, frame, target, timeoutMs)
     if (!frameCheckStep3.ok) {
+      timings.mark('queryMs', Date.now() - queryStart)
+      if (frameCheckStep3.errorCode === 'SessionExpired' && workerSession) {
+        await closeWorkerSession(workerSession)
+      }
       recordAndEmit({ ok: false, outcome: 'failed', errorCode: frameCheckStep3.errorCode, message: frameCheckStep3.message })
       return
     }
     frame = frameCheckStep3.frame
+    if (workerSession) workerSession.frame = frame
+    timings.mark('queryMs', Date.now() - queryStart)
 
-    const anchorCheck = await verifyWriteTemplateAnchor(frame, fields)
+    // Step 3: Single-IPC snapshot for anchor + 5 cells + A4 summary, then diff
+    const readDiffStart = Date.now()
+    let snapshot = await readWriteCellsSnapshot(frame, fields)
+    let anchorCheck = evaluateTemplateAnchorResult(snapshot, fields)
+    if (!anchorCheck.ok && anchorCheck.errorCode === 'TemplateAnchorMismatch' && directUrlUsed) {
+      clearDirectUrlCache(resolveDirectUrlCachePath(taskConfig), buildDirectUrlCacheKey(taskConfig.reportUrl, target))
+      directUrlUsed = false
+      timings.setDirectUrlUsed(false)
+      const fallbackAuth = await ensureWriteAuthenticated(page, context, timeoutMs, taskConfig)
+      if (!fallbackAuth.ok) {
+        timings.mark('readDiffMs', Date.now() - readDiffStart)
+        if (fallbackAuth.errorCode === 'SessionExpired' && workerSession) await closeWorkerSession(workerSession)
+        recordAndEmit({ ok: false, outcome: 'failed', errorCode: fallbackAuth.errorCode, message: fallbackAuth.message })
+        return
+      }
+      frame = await openWriteReportFrame(page, target, timeoutMs)
+      const frameUrl = frame && typeof frame.url === 'function' ? frame.url() : ''
+      if (frameUrl) writeDirectUrlCache(resolveDirectUrlCachePath(taskConfig), buildDirectUrlCacheKey(taskConfig.reportUrl, target), frameUrl)
+      queryOutcome = await queryWriteReportDate(page, frame, target, taskConfig.reportDate, timeoutMs, fields)
+      if (!queryOutcome.ok) {
+        timings.mark('readDiffMs', Date.now() - readDiffStart)
+        if (queryOutcome.errorCode === 'SessionExpired' && workerSession) await closeWorkerSession(workerSession)
+        recordAndEmit({ ok: false, outcome: 'failed', errorCode: queryOutcome.errorCode, message: queryOutcome.message })
+        return
+      }
+      frame = queryOutcome.frame || frame
+      if (workerSession) workerSession.frame = frame
+      snapshot = await readWriteCellsSnapshot(frame, fields)
+      anchorCheck = evaluateTemplateAnchorResult(snapshot, fields)
+    }
+
     if (!anchorCheck.ok) {
+      timings.mark('readDiffMs', Date.now() - readDiffStart)
       recordAndEmit({ ok: false, outcome: 'failed', errorCode: anchorCheck.errorCode, message: anchorCheck.message })
       return
     }
 
-    // Step 3: Read all target cells, diff, and apply 2-level dirty-marking
-    const cellsToWrite = []
-    const skippedCells = []
-    for (const field of fields) {
-      const targetNorm = normalizeCellValue(field.value, field.format)
-      if (!targetNorm) {
-        if (field.onEmpty === 'fail') {
-          diag.cells.push({
-            cell: field.cell,
-            label: field.label || field.cell,
-            format: field.format || null,
-            beforeRaw: null,
-            beforeNorm: null,
-            targetValue: targetNorm,
-            mode: 'fail-missing',
-            afterReadBack: null,
-            afterReadBackNorm: null,
-            beforeDom: null,
-            afterDom: null,
-          })
-          recordAndEmit({
-            ok: false,
-            outcome: 'failed',
-            errorCode: 'MissingRequiredField',
-            message: `缺少必填同步字段「${field.label || field.cell}」，已取消同步`,
-          })
-          return
-        }
-        if (field.onEmpty === 'keep') {
-          const beforeDom = await inspectCellDomState(frame, field.cell)
-          const beforeNorm = normalizeCellValue(beforeDom.cellValue, field.format)
-          diag.cells.push({
-            cell: field.cell,
-            label: field.label || field.cell,
-            format: field.format || null,
-            beforeRaw: beforeDom.cellValue,
-            beforeNorm,
-            targetValue: targetNorm,
-            mode: 'skip',
-            afterReadBack: beforeDom.cellValue,
-            afterReadBackNorm: beforeNorm,
-            beforeDom,
-            afterDom: beforeDom,
-          })
-          skippedCells.push(field.cell)
-          continue
-        }
-      }
+    diag.summaryA4 = snapshot.summaryA4 || null
+    const plan = planCellWrites(snapshot, fields, skipIfUnchanged)
+    diag.cells = plan.diagCells
+    timings.mark('readDiffMs', Date.now() - readDiffStart)
 
-      const currentRaw = await readCellValueSafe(frame, field.cell)
-      const currentNorm = normalizeCellValue(currentRaw, field.format)
-      const beforeDom = await inspectCellDomState(frame, field.cell)
-
-      if (skipIfUnchanged && currentNorm === targetNorm) {
-        diag.cells.push({
-          cell: field.cell,
-          label: field.label || field.cell,
-          format: field.format || null,
-          beforeRaw: currentRaw,
-          beforeNorm: currentNorm,
-          targetValue: targetNorm,
-          mode: 'skip',
-          afterReadBack: currentRaw,
-          afterReadBackNorm: currentNorm,
-          beforeDom,
-          afterDom: beforeDom,
-        })
-        skippedCells.push(field.cell)
-        continue
-      }
-
-      const diagEntry = {
-        cell: field.cell,
-        label: field.label || field.cell,
-        format: field.format || null,
-        beforeRaw: currentRaw,
-        beforeNorm: currentNorm,
-        targetValue: targetNorm,
-        mode: null,
-        afterReadBack: null,
-        afterReadBackNorm: null,
-        beforeDom,
-        afterDom: null,
-      }
-      diag.cells.push(diagEntry)
-      cellsToWrite.push({
-        cell: field.cell,
-        label: field.label || field.cell,
-        targetValue: targetNorm,
-        format: field.format,
-        diagEntry,
-      })
+    if (!plan.ok) {
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: plan.errorCode, message: plan.message })
+      return
     }
 
-    if (cellsToWrite.length === 0) {
+    if (plan.cellsToWrite.length === 0) {
       recordAndEmit({
         ok: true,
         outcome: 'synced',
         unchanged: true,
         updatedCells: [],
-        skippedCells,
+        skippedCells: plan.skippedCells,
       })
       return
     }
 
+    // Batch API write + selective DOM fallback
     diagPhase = 'cell-write'
+    const writeStart = Date.now()
     const cellWriteModes = []
-    for (const item of cellsToWrite) {
-      item.diagEntry.beforeDom = await inspectCellDomState(frame, item.cell)
-      const res = await applyCellWriteTwoLevel(frame, item.cell, item.targetValue, item.format)
+    const batchResults = await applyCellsWriteBatch(frame, plan.cellsToWrite)
+    const { apiSucceeded, fallbackCells } = classifyBatchWriteResults(plan.cellsToWrite, batchResults)
+
+    for (const { item, afterDom } of apiSucceeded) {
+      item.diagEntry.mode = 'api'
+      item.diagEntry.afterDom = afterDom
+      item.diagEntry.afterReadBack = afterDom ? afterDom.cellValue : null
+      item.diagEntry.afterReadBackNorm = normalizeCellValue(afterDom ? afterDom.cellValue : null, item.format)
+      cellWriteModes.push(`${item.cell}:api`)
+    }
+
+    for (const item of fallbackCells) {
+      const res = await applyCellDomFallback(frame, item.cell, item.targetValue)
       const afterDom = await inspectCellDomState(frame, item.cell)
       item.diagEntry.mode = res.mode
       item.diagEntry.afterDom = afterDom
@@ -1353,15 +1998,20 @@ async function writeRow() {
       item.diagEntry.afterReadBackNorm = normalizeCellValue(afterDom.cellValue, item.format)
       cellWriteModes.push(`${res.cell}:${res.mode}`)
     }
+    timings.mark('writeMs', Date.now() - writeStart)
 
-    // Step 4: Attach listeners BEFORE clicking submit; eliminate async race & capture concise diagnostics
+    // Step 4: Attach listeners BEFORE clicking submit; signal submitting stage
     const frameCheckStep4 = await ensureActiveWriteFrame(page, frame, target, timeoutMs)
     if (!frameCheckStep4.ok) {
+      if (frameCheckStep4.errorCode === 'SessionExpired' && workerSession) await closeWorkerSession(workerSession)
       recordAndEmit({ ok: false, outcome: 'failed', errorCode: frameCheckStep4.errorCode, message: frameCheckStep4.message })
       return
     }
     frame = frameCheckStep4.frame
+    if (workerSession) workerSession.frame = frame
+
     diagPhase = 'submit'
+    const submitStart = Date.now()
     const observedCmds = []
     const dirtyCoords = new Set()
     const capturedDialogs = []
@@ -1448,6 +2098,10 @@ async function writeRow() {
       }
     }
 
+    if (typeof hooks.emitStage === 'function') {
+      hooks.emitStage('submitting')
+    }
+
     page.on('dialog', dialogHandler)
     page.on('response', responseHandler)
     try {
@@ -1460,9 +2114,11 @@ async function writeRow() {
       page.off('response', responseHandler)
       page.off('dialog', dialogHandler)
     }
+    timings.mark('submitMs', Date.now() - submitStart)
     diagPhase = 'post-submit'
 
     if (sessionExpiredOnSubmit) {
+      if (workerSession) await closeWorkerSession(workerSession)
       recordAndEmit({ ok: false, outcome: 'failed', errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录' })
       return
     }
@@ -1504,11 +2160,13 @@ async function writeRow() {
       return
     }
 
-    // Step 5: Second query & readback confirmation
+    // Step 5: Second query & single-IPC batch readback confirmation
     diagPhase = 'readback'
     diag.readback.executed = true
+    const readbackStart = Date.now()
     const frameCheckStep5 = await ensureActiveWriteFrame(page, frame, target, timeoutMs)
     if (!frameCheckStep5.ok) {
+      timings.mark('readbackMs', Date.now() - readbackStart)
       recordAndEmit({
         ok: false,
         outcome: 'uncertain',
@@ -1518,10 +2176,11 @@ async function writeRow() {
       return
     }
     frame = frameCheckStep5.frame
-    const reQueryOutcome = await queryWriteReportDate(page, frame, target, config.reportDate, timeoutMs, fields)
+    const reQueryOutcome = await queryWriteReportDate(page, frame, target, taskConfig.reportDate, timeoutMs, fields)
     if (reQueryOutcome.sessionId) diag.querySessionIds.push({ phase: 'readback-query', sessionId: reQueryOutcome.sessionId })
     diag.readback.reQueryOk = reQueryOutcome.ok
     if (!reQueryOutcome.ok) {
+      timings.mark('readbackMs', Date.now() - readbackStart)
       recordAndEmit({
         ok: false,
         outcome: 'uncertain',
@@ -1531,10 +2190,12 @@ async function writeRow() {
       return
     }
     frame = reQueryOutcome.frame || frame
+    if (workerSession) workerSession.frame = frame
 
+    const readbackValues = await readCellsValuesBatch(frame, plan.cellsToWrite.map(c => c.cell))
     const mismatches = []
-    for (const item of cellsToWrite) {
-      const actualRaw = await readCellValueSafe(frame, item.cell)
+    for (const item of plan.cellsToWrite) {
+      const actualRaw = readbackValues[item.cell]
       const actualNorm = normalizeCellValue(actualRaw, item.format)
       const matched = actualNorm === item.targetValue
       diag.readback.cells.push({
@@ -1555,6 +2216,7 @@ async function writeRow() {
       }
     }
     diag.readback.mismatches = mismatches
+    timings.mark('readbackMs', Date.now() - readbackStart)
 
     if (mismatches.length > 0) {
       recordAndEmit({
@@ -1571,8 +2233,8 @@ async function writeRow() {
       ok: true,
       outcome: 'synced',
       unchanged: false,
-      updatedCells: cellsToWrite.map(c => c.cell),
-      skippedCells,
+      updatedCells: plan.cellsToWrite.map(c => c.cell),
+      skippedCells: plan.skippedCells,
     })
   } catch (error) {
     if (isNetworkError(error)) {
@@ -1582,6 +2244,11 @@ async function writeRow() {
     diag.outcome = 'error'
     diag.errorCode = 'UnhandledException'
     diag.message = String(error && error.message ? error.message : error)
+    if (workerSession) {
+      await closeWorkerSession(workerSession)
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: 'RunnerError', message: diag.message })
+      return
+    }
     throw error
   } finally {
     if (page) {
@@ -1599,11 +2266,72 @@ async function writeRow() {
       verifyFailedMsg,
       sessionExpiredOnSubmit,
     }
-    if (shouldWriteDiagLog(config)) {
-      appendWriteDiagLog(diag)
+    if (!diag.timingsMs) {
+      timings.mark('totalMs', Date.now() - totalStart)
+      diag.timingsMs = timings.finalize()
     }
-    await browser.close()
+    if (shouldWriteDiagLog(taskConfig)) {
+      appendWriteDiagLog(diag, taskConfig)
+    }
+    if (!workerSession && context) {
+      await context.close().catch(() => {})
+    }
   }
+}
+
+async function writeRow() {
+  await executeWriteTask(config, null, {})
+}
+
+async function runWriteWorker() {
+  const workerSession = { context: null, page: null, frame: null }
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
+  let queue = Promise.resolve()
+  let shuttingDown = false
+
+  const handleCommand = async rawLine => {
+    let cmd
+    try {
+      cmd = parseWorkerCommandLine(rawLine)
+    } catch (error) {
+      console.error('[finereport-write-worker] parse error:', error && error.message ? error.message : String(error))
+      return
+    }
+    if (!cmd) return
+
+    if (cmd.type === 'shutdown') {
+      shuttingDown = true
+      await closeWorkerSession(workerSession)
+      process.stdout.write(`${formatWorkerMessage('shutdown_ack', cmd.requestId)}\n`)
+      rl.close()
+      return
+    }
+
+    if (cmd.type === 'write') {
+      const taskConfig = cmd.payload || {}
+      config = taskConfig
+      await executeWriteTask(taskConfig, workerSession, {
+        requestId: cmd.requestId,
+        emitStage: stage => emitWorkerStage(cmd.requestId, stage),
+      })
+    }
+  }
+
+  rl.on('line', line => {
+    if (shuttingDown) return
+    queue = queue.then(() => handleCommand(line)).catch(err => {
+      console.error('[finereport-write-worker] command error:', err && err.message ? err.message : String(err))
+    })
+  })
+
+  await new Promise(resolve => {
+    rl.once('close', () => {
+      queue.finally(async () => {
+        await closeWorkerSession(workerSession)
+        resolve()
+      })
+    })
+  })
 }
 
 module.exports = {
@@ -1623,15 +2351,33 @@ module.exports = {
   evaluateTemplateAnchorResult,
   evaluateWriteAuthOutcome,
   ensureActiveWriteFrame,
+  extractCookiesFromStorageState,
+  syncCookiesToPersistentContext,
+  resolveWriteBrowserCacheDir,
+  shouldAbortWriteResourceRequest,
+  sanitizeDirectReportUrl,
+  buildDirectUrlCacheKey,
+  readDirectUrlCache,
+  writeDirectUrlCache,
+  clearDirectUrlCache,
+  planCellWrites,
+  classifyBatchWriteResults,
+  createWriteTimingsTracker,
+  parseWorkerCommandLine,
+  formatWorkerMessage,
 }
 
 if (require.main === module) {
-  config = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''))
-  const run = config.mode === 'auth'
-    ? authenticate()
-    : config.mode === 'write'
-      ? writeRow()
-      : collect()
+  if (process.argv.includes('--write-worker')) {
+    runWriteWorker().catch(error => { console.error(error.message); process.exitCode = 1 })
+  } else {
+    config = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''))
+    const run = config.mode === 'auth'
+      ? authenticate()
+      : config.mode === 'write'
+        ? writeRow()
+        : collect()
 
-  run.catch(error => { console.error(error.message); process.exitCode = 1 })
+    run.catch(error => { console.error(error.message); process.exitCode = 1 })
+  }
 }

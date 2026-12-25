@@ -29,6 +29,8 @@ public static class ReportCenterConfigStore
     public static string DataDirectory => RuntimeEnvironment.DataDirectory;
     public static string ConfigPath => Path.Combine(DataDirectory, FileName);
     public static string AuthStatePath => Path.Combine(DataDirectory, "runtime", "auth", "finereport-state.json");
+    public static string WriteBrowserCacheDirectory => Path.Combine(DataDirectory, "runtime", "browser-cache", "finereport-write");
+    public static string WriteDirectUrlCachePath => Path.Combine(DataDirectory, "runtime", "cache", "finereport-write-direct-url.json");
     public static string LogPath => Path.Combine(DataDirectory, "report-center-runs.jsonl");
 
     public static ReportCenterConfig Load()
