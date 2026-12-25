@@ -133,6 +133,7 @@ public sealed partial class OperationDispatcher
             "production.getBindings" => await GetProductionBindingsAsync(cancellationToken),
             "production.saveBindings" => await SaveProductionBindingsAsync(payload, cancellationToken),
             "production.checkSchema" => await CheckProductionSchemaAsync(payload, cancellationToken),
+            "production.listRecords" => await ListProductionRecordsAsync(payload, cancellationToken),
             "intranet.openSyncConfig" => OpenIntranetSyncConfig(),
             "intranet.syncRow" => await SyncIntranetRowAsync(payload, cancellationToken),
             "weld.getState" => GetWeldState(),

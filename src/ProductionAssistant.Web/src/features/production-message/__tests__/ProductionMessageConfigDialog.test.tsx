@@ -146,7 +146,7 @@ describe('ProductionMessagePage shell & ProductionMessageConfigDialog', () => {
     expect(container.querySelector('h1')?.textContent).toBe('生产消息')
     const recordsTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(t => t.textContent === '记录')!
     await act(async () => { recordsTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); recordsTab.click() })
-    expect(container.textContent).toContain('已提交的生产消息记录将展示在此处')
+    expect(container.textContent).toContain('暂无已提交的生产记录')
     expect(container.textContent).not.toContain('待开发')
 
     const gearBtn = container.querySelector<HTMLButtonElement>('button[aria-label="配置"]')!

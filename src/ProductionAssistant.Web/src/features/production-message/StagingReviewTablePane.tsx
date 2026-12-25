@@ -35,7 +35,7 @@ export interface StagingReviewTablePaneProps {
   projects: ProjectOption[]
   projectsLoading: boolean
   projectLoadError?: string
-  projectMasterBound: boolean
+  projectLinkIssue?: string | null
   config: ProductionMsgConfig
   filterMode: WorkbenchFilterMode
   onFilterModeChange: (mode: WorkbenchFilterMode) => void
@@ -58,13 +58,14 @@ export interface StagingReviewTablePaneProps {
 }
 
 const SHIFT_SET = new Set<string>(SHIFT_OPTIONS)
+const VISIBLE_FIELD_KEYS: readonly EditableFieldKey[] = ['date', 'proj', 'n', 'w', 'shift']
 
 export function StagingReviewTablePane({
   rows,
   projects,
   projectsLoading,
   projectLoadError,
-  projectMasterBound,
+  projectLinkIssue,
   config,
   filterMode,
   onFilterModeChange,
@@ -148,7 +149,7 @@ export function StagingReviewTablePane({
     for (const row of visibleRows) {
       const diag = rowDiagnostics.get(row.id)
       if (!diag) continue
-      for (const field of EDITABLE_FIELD_KEYS) {
+      for (const field of VISIBLE_FIELD_KEYS) {
         if (diag[field]) {
           list.push({ rowId: row.id, field })
         }
@@ -275,20 +276,20 @@ export function StagingReviewTablePane({
           )}
         </div>
       ) : (
-        !projectMasterBound && !projectsLoading && (
+        !projectLinkIssue ? null : (
           <div
             role="status"
             className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 bg-warning/12 px-3.5 py-2 text-xs text-warn-text"
           >
-            <span className="flex items-center gap-1.5">
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
               <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>尚未关联项目主表，无法匹配项目与同步内网。</span>
+              <span className="truncate">{projectLinkIssue}</span>
             </span>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-6 px-2 text-xs"
+              className="h-6 shrink-0 px-2 text-xs"
               onClick={onOpenConfig}
             >
               前往配置
@@ -306,15 +307,14 @@ export function StagingReviewTablePane({
         }}
         className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background"
       >
-        <table className="w-full min-w-[600px] table-fixed border-collapse text-xs">
+        <table className="w-full min-w-[580px] table-fixed border-collapse text-xs">
           <colgroup>
-            <col className="w-[42px]" />
-            <col className="w-[108px]" />
-            <col className="w-[54px]" />
-            <col className="w-[78px]" />
-            <col />
-            <col className="w-[68px]" />
-            <col className="w-[86px]" />
+            <col className="w-[6%]" />
+            <col className="w-[18%]" />
+            <col className="w-[42%]" />
+            <col className="w-[10%]" />
+            <col className="w-[12%]" />
+            <col className="w-[12%]" />
           </colgroup>
           <thead className="sticky top-0 z-10 border-b border-border bg-surface-group text-muted-foreground">
             <tr className="h-8">
@@ -332,18 +332,17 @@ export function StagingReviewTablePane({
                   <span>#</span>
                 )}
               </th>
-              <th className="px-2 text-left font-medium">日期</th>
-              <th className="px-2 text-left font-medium">业务</th>
-              <th className="px-2 text-left font-medium">排班</th>
-              <th className="px-2 text-left font-medium">项目</th>
-              <th className="px-2 text-right font-medium">张数</th>
-              <th className="px-2 text-right font-medium">重量(吨)</th>
+              <th className="px-2 text-left font-medium whitespace-nowrap">日期</th>
+              <th className="px-2 text-left font-medium whitespace-nowrap">项目</th>
+              <th className="px-2 text-right font-medium whitespace-nowrap">张数</th>
+              <th className="px-2 text-right font-medium whitespace-nowrap">重量(吨)</th>
+              <th className="px-2 text-left font-medium whitespace-nowrap">排班</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-12 text-center text-xs text-muted-foreground">
+                <td colSpan={6} className="py-12 text-center text-xs text-muted-foreground">
                   {rows.length === 0
                     ? '在左侧粘贴或输入生产消息后，解析结果将实时显示在这里'
                     : '当前筛选条件下没有匹配记录'}
@@ -407,59 +406,6 @@ export function StagingReviewTablePane({
                                 : 'border-transparent hover:border-border',
                             )}
                           />
-                        </td>
-
-                        <td className="px-1">
-                          <input
-                            type="text"
-                            aria-label="业务"
-                            data-cell-key={`${row.id}:biz`}
-                            value={row.biz}
-                            placeholder="下料"
-                            aria-invalid={Boolean(diag.biz) || undefined}
-                            title={diag.biz}
-                            onFocus={() => onFocusCell(row.id, 'biz')}
-                            onChange={(event) =>
-                              onUpdateField(row.id, 'biz', event.target.value)
-                            }
-                            className={cn(
-                              'h-7 w-full rounded-md border bg-transparent px-1.5 text-xs outline-none transition-[border-color,box-shadow] focus-visible:border-[var(--hig-focus-border-input)] focus-visible:bg-input focus-visible:shadow-[var(--hig-focus-ring-input)]',
-                              diag.biz
-                                ? 'border-warning/60 bg-warning/12 text-warn-text'
-                                : 'border-transparent hover:border-border',
-                            )}
-                          />
-                        </td>
-
-                        <td className="px-1">
-                          <Select
-                            value={shiftValue}
-                            onValueChange={(value) => onUpdateField(row.id, 'shift', value)}
-                          >
-                            <SelectTrigger
-                              size="sm"
-                              aria-label="排班"
-                              aria-invalid={Boolean(diag.shift) || undefined}
-                              title={diag.shift}
-                              data-cell-key={`${row.id}:shift`}
-                              onFocus={() => onFocusCell(row.id, 'shift')}
-                              className={cn(
-                                'h-7 w-full gap-1 rounded-md px-2 text-xs shadow-none data-[size=sm]:h-7',
-                                diag.shift
-                                  ? 'border-warning/60 bg-warning/12 text-warn-text'
-                                  : 'border-transparent bg-transparent hover:border-border hover:bg-input',
-                              )}
-                            >
-                              <SelectValue placeholder="排班" />
-                            </SelectTrigger>
-                            <SelectContent position="popper">
-                              {SHIFT_OPTIONS.map((option) => (
-                                <SelectItem key={option} value={option} className="text-xs">
-                                  {option}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
                         </td>
 
                         <td className="min-w-0 max-w-0 overflow-hidden px-1">
@@ -526,6 +472,37 @@ export function StagingReviewTablePane({
                                 : 'border-transparent hover:border-border',
                             )}
                           />
+                        </td>
+
+                        <td className="px-1">
+                          <Select
+                            value={shiftValue}
+                            onValueChange={(value) => onUpdateField(row.id, 'shift', value)}
+                          >
+                            <SelectTrigger
+                              size="sm"
+                              aria-label="排班"
+                              aria-invalid={Boolean(diag.shift) || undefined}
+                              title={diag.shift}
+                              data-cell-key={`${row.id}:shift`}
+                              onFocus={() => onFocusCell(row.id, 'shift')}
+                              className={cn(
+                                'h-7 w-full gap-1 rounded-md px-2 text-xs shadow-none data-[size=sm]:h-7',
+                                diag.shift
+                                  ? 'border-warning/60 bg-warning/12 text-warn-text'
+                                  : 'border-transparent bg-transparent hover:border-border hover:bg-input',
+                              )}
+                            >
+                              <SelectValue placeholder="排班" />
+                            </SelectTrigger>
+                            <SelectContent position="popper">
+                              {SHIFT_OPTIONS.map((option) => (
+                                <SelectItem key={option} value={option} className="text-xs">
+                                  {option}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </td>
                       </tr>
                     </ContextMenuTrigger>

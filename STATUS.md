@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138），以及生产消息重构切片 **PM0**（契约与纯解析引擎）、**PM1**（`PageShell` `workspace` 1440px 全宽锁高壳层、实时目录绑定、`C1.1c` 保活接参、纯实底居中配置 Dialog 与 `production.checkSchema` / `intranet.openSyncConfig`，白名单 `M = 94`）、**PM2**（「录入」页 3:7 解耦双面工作台、shadcn `command` / `context-menu`、IME 门控、Combobox、右键删行与 Sonner 4.5s 撤销、草稿持久化，白名单维持 `M = 94`）、**PM2.5**（下料表 `项目` Link 元数据 `options.foreignTableId` 自动推导项目表、BFF 全量分页投影 5 原子列与 Fail-Fast 项目缓存共享、多字段简称实体消歧与 Combobox 置顶候选裁决、右栏 78px 排班防裁切与项目单行截断 Tooltip、配置弹窗隐式绑定与业务化 5 格填报规则 UI，白名单维持 `M = 94`）与 **PM3**（升级 `production.write` 支持 `manyOne`/`manyMany` Link 区分、按日 Upsert 补空白与冲突弹窗裁决、静默 `所属月份` 关联；新增 `FineReportSessionGate` 跨操作锁、`IntranetSyncService` 与 `intranet.syncRow` 精确增至 `M = 95` 并入 `ExclusiveOperations`、`finereport-runner.cjs` `write` 模式与 Step 3/4 标脏及诊断摘要；自动同步开关默认关闭，Teable 写入/Upsert/冲突解决已真机验证通过，FineReport 写入回执专项排查延后至 PM4 合入后单开切片）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138），以及生产消息重构切片 **PM0**（契约与纯解析引擎）、**PM1**（`PageShell` `workspace` 1440px 全宽锁高壳层、实时目录绑定、`C1.1c` 保活接参、纯实底居中配置 Dialog 与 `production.checkSchema` / `intranet.openSyncConfig`，白名单 `M = 94`）、**PM2**（「录入」页 3:7 解耦双面工作台、shadcn `command` / `context-menu`、IME 门控、Combobox、右键删行与 Sonner 4.5s 撤销、草稿持久化，白名单维持 `M = 94`）、**PM2.5**（下料表 `项目` Link 元数据 `options.foreignTableId` 自动推导项目表、BFF 全量分页投影 5 原子列与 Fail-Fast 项目缓存共享、多字段简称实体消歧与 Combobox 置顶候选裁决、右栏 78px 排班防裁切与项目单行截断 Tooltip、配置弹窗隐式绑定与业务化 5 格填报规则 UI，白名单维持 `M = 94`）与 **PM3**（升级 `production.write` 支持 `manyOne`/`manyMany` Link 区分、按日 Upsert 补空白与冲突弹窗裁决、静默 `所属月份` 关联；新增 `FineReportSessionGate` 跨操作锁、`IntranetSyncService` 与 `intranet.syncRow` 精确增至 `M = 95` 并入 `ExclusiveOperations`、`finereport-runner.cjs` `write` 模式与 Step 3/4 标脏及诊断摘要；自动同步开关默认关闭，Teable 写入/Upsert/冲突解决已真机验证通过）以及 **PM4**（新增只读 `production.listRecords` 精确收口至终态 `M = 96`；「记录」页按月分组审计表、6 列加权比例轨道与合规状态指示、`top-11` 纯实底详情 Sheet、`状态未知` `AlertDialog` 二次确认重试与「回填到录入区」；对齐「录入」页 6 列镜像列序并清除陈旧项目主表守卫误报）。
 - **数据层重构**：切片 1–5 已完成并验收（详见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **推进生产消息重构下一顺位切片 PM4**：在 `main` 切出 `codex/production-message-pm4`，落地 `production.listRecords`（`M = 95 -> 96`）、「记录」页月度分组审计表与纯实底右侧详情 Sheet；PM4 合入后单开专项切片排查 FineReport 写入回执问题。
+1. **推进生产消息重构下一顺位切片 PM4.5（FineReport 写入专项联调与修复）**：在 `main` 切出 `codex/production-message-pm4.5`，基于 PM4「记录」页提供的 `同步状态` / `同步说明` 与一键重试入口，排查并修复 `finereport-runner.cjs` `write` 模式写入回执问题，随后推进 **PM5**（亮/暗精修与全链路回归）。
 2. **老业务模块数据层迁移与生产消息方案调整（按需）**：按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、生产消息、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
@@ -21,6 +21,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-25`：完成生产消息重构切片 **PM4**：白名单精确收口至终态 `M = 96`（仅新增只读 `production.listRecords`）；新增 `ProductionCuttingRecordsService` 透出主键 `PrimaryTitle`、UTC+8 日期归一化、按 `createdTime DESC` 排序与 `项目 manyOne` 展开；落地「记录」页 `Skeleton` 占位、按 `YYYY年M月` 分组汇总、6 列加权比例轨道（`记录 | 项目 | 张数 | 重量(吨) | 排班 | 同步状态`）与合规 5 态视觉（`已同步` 6px 绿点禁绿底胶囊，存量 `null` 兜底「历史记录」不计异常）；落地 `top-11` 纯实底详情 Sheet、`状态未知` `AlertDialog` 二次确认重试与「回填到录入区」；同步对齐「录入」页 6 列镜像列序并引入 `schemaStatus` 异步三态清除陈旧项目主表守卫误报。
 
 - `2026-12-25`：完成生产消息重构切片 **PM3**：白名单精确增至 `M = 95`（仅新增 `intranet.syncRow` 并入 `ExclusiveOperations`）；升级 `production.write` 支持 `manyOne`/`manyMany` Link 区分、按日 Upsert 补空白与冲突先决（UTC+8 ISO 日期归一化匹配）、静默 `所属月份`；新增 `FineReportSessionGate` 跨操作锁、`IntranetSyncService`（外键反查原子列、Batch Short-Circuit 熔断、幂等 `PATCH`）与 `finereport-runner.cjs` `write` 模式（含 Step 3 标脏前置与 Step 4 监听竞态修复及诊断摘要）；落地前端 `ProductionMessageConflictDialog` 与非阻塞同步接力；Teable 写入、按日 Upsert 与冲突解决已真机验证通过（自动同步开关默认关闭，FineReport 写入回执专项排查延后至 PM4 合入后单开切片）。
 

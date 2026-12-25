@@ -835,4 +835,65 @@ describe('ProductionMessageEntryWorkbench', () => {
       }),
     )
   })
+
+  it('mirrors records column hierarchy without 业务 column and avoids false projectMasterBound banner while schema is idle/loading or FK-derived', async () => {
+    await renderPage()
+
+    const headerCells = Array.from(container.querySelectorAll('thead th')).map((th) =>
+      th.textContent?.trim(),
+    )
+    expect(headerCells).toEqual(['#', '日期', '项目', '张数', '重量(吨)', '排班'])
+    expect(headerCells).not.toContain('业务')
+    expect(container.textContent).not.toContain('尚未关联项目主表')
+
+    invokeMock.mockImplementation(async (op: string) => {
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMasterTableId: '',
+          tables: [],
+          usesBusinessSections: false,
+          businessSections: [],
+          sources: [],
+          selected: { cutting: 'tblCut' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'missing_columns',
+          message: '下料表缺少指向项目表的「项目」关联列（Link），无法自动推导项目表。',
+          derivedProjectTable: null,
+          projects: [],
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    const missingFkContainer = document.createElement('div')
+    document.body.appendChild(missingFkContainer)
+    const missingFkRoot = createRoot(missingFkContainer)
+    await act(async () => {
+      missingFkRoot.render(
+        <LocalDataProvider>
+          <PageActiveProvider active>
+            <RouteParamsProvider params={{}}>
+              <ProductionMessagePage />
+            </RouteParamsProvider>
+          </PageActiveProvider>
+        </LocalDataProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(missingFkContainer.textContent).toContain('下料表缺少指向项目表的「项目」关联列（Link），无法自动推导项目表。')
+    expect(missingFkContainer.textContent).not.toContain('尚未关联项目主表')
+    await act(async () => {
+      missingFkRoot.unmount()
+    })
+    missingFkContainer.remove()
+  })
 })

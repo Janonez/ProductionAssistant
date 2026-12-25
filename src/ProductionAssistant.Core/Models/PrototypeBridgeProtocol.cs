@@ -30,6 +30,7 @@ public static class PrototypeBridgeProtocol
         "production.getBindings",
         "production.saveBindings",
         "production.checkSchema",
+        "production.listRecords",
         "production.cancel",
         "intranet.openSyncConfig",
         "intranet.syncRow",

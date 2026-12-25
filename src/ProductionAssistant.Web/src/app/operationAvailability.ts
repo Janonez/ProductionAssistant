@@ -1,6 +1,7 @@
 // The bridge does not advertise per-operation capabilities yet.
 const CURRENT_VERSION_OPERATIONS = {
   'production.saveBindings': true,
+  'production.listRecords': true,
   'weld.check': true,
   'weld.saveBinding': false,
   'weld.write': false,

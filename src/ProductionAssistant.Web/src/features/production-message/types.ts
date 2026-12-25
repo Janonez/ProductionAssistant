@@ -45,6 +45,7 @@ export interface StagingRow {
 
 export interface ProductionLogRecord {
   recordId: string
+  primaryTitle?: string
   createdTime: string
   date: string
   biz: string
@@ -277,4 +278,9 @@ export interface SyncIntranetRowsResult {
   shortCircuited: boolean
   shortCircuitCode: string | null
   items: SyncIntranetRowItemResult[]
+}
+
+export interface ListProductionRecordsResult {
+  records: ProductionLogRecord[]
+  fetchedAt: string
 }
