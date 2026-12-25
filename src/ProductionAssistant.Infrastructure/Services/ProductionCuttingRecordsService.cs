@@ -125,11 +125,12 @@ public sealed class ProductionCuttingRecordsService
                 ? await TryLoadProjectNamesAsync(gateway, projectField.ForeignTableId!, missingTitleProjIds, cancellationToken)
                 : new Dictionary<string, string>(StringComparer.Ordinal);
 
-            var projected = new List<(ProductionLogRecordDto Dto, DateTimeOffset CreatedAt)>(rawRows.Count);
+            var projected = new List<(ProductionLogRecordDto Dto, DateTimeOffset ActivityAt, DateTimeOffset CreatedAt)>(rawRows.Count);
             foreach (var rowObj in rawRows)
             {
                 var recordId = rowObj["id"]?.GetValue<string>()?.Trim() ?? string.Empty;
                 var createdTime = rowObj["createdTime"]?.GetValue<string>()?.Trim() ?? string.Empty;
+                var lastModifiedTime = rowObj["lastModifiedTime"]?.GetValue<string>()?.Trim() ?? string.Empty;
                 var fieldsObj = rowObj["fields"] as JsonObject ?? new JsonObject();
 
                 var rawDate = ProductionCuttingWriteService.ExtractScalarText(fieldsObj[dateField.FieldId]);
@@ -159,6 +160,9 @@ public sealed class ProductionCuttingRecordsService
                 var syncStatus = AllowedSyncStatuses.Contains(rawSyncStatus) ? rawSyncStatus : null;
                 var syncNote = ExtractOptionalLongText(fieldsObj[syncNoteField.FieldId]);
 
+                if (IsBlankPlaceholderRow(n, w, proj, shift, rawMessage, syncStatus, syncNote))
+                    continue;
+
                 var createdAt = DateTimeOffset.TryParse(
                     createdTime,
                     CultureInfo.InvariantCulture,
@@ -166,6 +170,14 @@ public sealed class ProductionCuttingRecordsService
                     out var parsedCreated)
                     ? parsedCreated
                     : DateTimeOffset.MinValue;
+
+                var activityAt = DateTimeOffset.TryParse(
+                    lastModifiedTime,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind,
+                    out var parsedModified)
+                    ? parsedModified
+                    : createdAt;
 
                 projected.Add((
                     new ProductionLogRecordDto(
@@ -181,11 +193,13 @@ public sealed class ProductionCuttingRecordsService
                         rawMessage,
                         syncStatus,
                         syncNote),
+                    activityAt,
                     createdAt));
             }
 
             var ordered = projected
-                .OrderByDescending(item => item.CreatedAt)
+                .OrderByDescending(item => item.ActivityAt)
+                .ThenByDescending(item => item.CreatedAt)
                 .ThenByDescending(item => item.Dto.Date, StringComparer.Ordinal)
                 .ThenByDescending(item => item.Dto.RecordId, StringComparer.Ordinal)
                 .Take(effectiveLimit)
@@ -208,6 +222,22 @@ public sealed class ProductionCuttingRecordsService
                 $"读取下料记录失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}");
         }
     }
+
+    private static bool IsBlankPlaceholderRow(
+        int n,
+        double w,
+        string proj,
+        string shift,
+        string? rawMessage,
+        string? syncStatus,
+        string? syncNote) =>
+        n == 0 &&
+        Math.Abs(w) < 0.0005 &&
+        string.IsNullOrWhiteSpace(proj) &&
+        string.IsNullOrWhiteSpace(shift) &&
+        string.IsNullOrWhiteSpace(rawMessage) &&
+        string.IsNullOrWhiteSpace(syncStatus) &&
+        string.IsNullOrWhiteSpace(syncNote);
 
     private static string NormalizeBizLabel(string rawBiz)
     {

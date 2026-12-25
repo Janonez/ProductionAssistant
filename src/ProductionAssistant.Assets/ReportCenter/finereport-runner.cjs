@@ -1,8 +1,15 @@
-const { chromium } = require('playwright')
 const fs = require('fs')
 const path = require('path')
 
-const config = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''))
+let chromiumCache = null
+function getChromium() {
+  if (!chromiumCache) {
+    chromiumCache = require('playwright').chromium
+  }
+  return chromiumCache
+}
+
+let config = {}
 const emit = data => process.stdout.write(`${JSON.stringify(data)}\n`)
 
 async function findReportFrame(page) {
@@ -51,6 +58,7 @@ function buildLaunchOptions(reportUrl) {
 }
 
 async function authenticate() {
+  const chromium = getChromium()
   const browser = await chromium.launch(buildLaunchOptions(config.reportUrl))
   try {
     const context = await browser.newContext({ locale: 'zh-CN' })
@@ -123,6 +131,7 @@ async function exportDate(page, frame, reportDate, current, total) {
 }
 
 async function collect() {
+  const chromium = getChromium()
   const browser = await chromium.launch(buildLaunchOptions(config.reportUrl))
   const succeeded = []
   const failures = []
@@ -158,18 +167,52 @@ function isNetworkError(error) {
 }
 
 function normalizeCellValue(raw, format) {
-  const str = raw == null ? '' : String(raw).trim()
+  let unwrapped = raw
+  if (unwrapped && typeof unwrapped === 'object') {
+    if ('value' in unwrapped) unwrapped = unwrapped.value
+    else if ('text' in unwrapped) unwrapped = unwrapped.text
+  }
+  const str = unwrapped == null
+    ? ''
+    : String(unwrapped).replace(/\r\n?/g, '\n').trim()
   if (format === 'integer') {
     if (!str) return ''
-    const num = Number(str)
+    const num = Number(str.replace(/,/g, ''))
     return Number.isFinite(num) ? String(Math.round(num)) : str
   }
   if (format === 'number:2') {
     if (!str) return ''
-    const num = Number(str)
+    const num = Number(str.replace(/,/g, ''))
     return Number.isFinite(num) ? num.toFixed(2) : str
   }
   return str
+}
+
+function isSessionExpiredSignal(signal) {
+  if (!signal || typeof signal !== 'object') return false
+  if (signal.status === 401) return true
+  const url = String(signal.url || '').toLowerCase()
+  if (url.includes('/login') || url.includes('decision/login')) return true
+  const body = String(signal.body || '')
+  if (body && (body.includes('请输入账号') || body.includes('请输入密码'))) return true
+  return false
+}
+
+function extractSessionId(params, rawUrl) {
+  try {
+    if (params && typeof params.get === 'function') {
+      const sid = params.get('sessionID') || params.get('sessionid')
+      if (sid) return String(sid).trim()
+    }
+    if (rawUrl) {
+      const u = new URL(rawUrl)
+      const sid = u.searchParams.get('sessionID') || u.searchParams.get('sessionid')
+      if (sid) return String(sid).trim()
+    }
+  } catch {
+    // ignore
+  }
+  return null
 }
 
 function emitWriteResult(result) {
@@ -245,14 +288,69 @@ async function findTargetWriteFrame(page, target, timeoutMs) {
   throw new Error('未找到 FineReport 填报 iframe')
 }
 
-async function openWriteReportFrame(page, target, timeoutMs) {
-  const reportPath = Array.isArray(target.reportPath) ? target.reportPath : []
-  if (reportPath.length >= 3) {
-    await page.locator('.bi-basic-button.cursor-pointer.bi-node').click({ timeout: timeoutMs })
-    await page.locator('div').filter({ hasText: new RegExp(`^${reportPath[1]}$`) }).nth(1).click({ timeout: timeoutMs })
-    await page.locator('div').filter({ hasText: new RegExp(`^${reportPath[2]}$`) }).first().click({ timeout: timeoutMs })
+async function waitForInitialReportLoad(page, frame, target, initialReadPromise, timeoutMs) {
+  const readyDeadline = Date.now() + Math.min(timeoutMs, 10000)
+  while (Date.now() < readyDeadline) {
+    const widgetReady = await frame.evaluate(widgetName => {
+      try {
+        const g = typeof _g === 'function' ? _g() : null
+        const widget =
+          (g && g.parameterEl && typeof g.parameterEl.getWidgetByName === 'function'
+            ? g.parameterEl.getWidgetByName(widgetName)
+            : null) ||
+          (g && typeof g.getWidgetByName === 'function' ? g.getWidgetByName(widgetName) : null)
+        return Boolean(widget && typeof widget.setValue === 'function')
+      } catch {
+        return false
+      }
+    }, target.dateWidget).catch(() => false)
+    if (widgetReady) break
+    const textboxVisible = await frame.getByRole('textbox').nth(2).isVisible().catch(() => false)
+    if (textboxVisible) break
+    await page.waitForTimeout(150)
   }
-  return findTargetWriteFrame(page, target, timeoutMs)
+
+  if (initialReadPromise) {
+    const initialRes = await Promise.race([
+      initialReadPromise,
+      new Promise(resolve => setTimeout(() => resolve(null), 2500)),
+    ])
+    if (initialRes && typeof initialRes.finished === 'function') {
+      await initialRes.finished().catch(() => {})
+      await page.waitForTimeout(300)
+    }
+  }
+}
+
+async function openWriteReportFrame(page, target, timeoutMs) {
+  let initialReadResolve = null
+  const initialReadPromise = new Promise(resolve => { initialReadResolve = resolve })
+  const initialReadHandler = response => {
+    try {
+      const params = getReportViewParams(response.request())
+      if (params && params.get('op') === 'fr_write' && params.get('cmd') === 'read_w_content') {
+        page.off('response', initialReadHandler)
+        initialReadResolve(response)
+      }
+    } catch {
+      // ignore
+    }
+  }
+  page.on('response', initialReadHandler)
+
+  try {
+    const reportPath = Array.isArray(target.reportPath) ? target.reportPath : []
+    if (reportPath.length >= 3) {
+      await page.locator('.bi-basic-button.cursor-pointer.bi-node').click({ timeout: timeoutMs })
+      await page.locator('div').filter({ hasText: new RegExp(`^${reportPath[1]}$`) }).nth(1).click({ timeout: timeoutMs })
+      await page.locator('div').filter({ hasText: new RegExp(`^${reportPath[2]}$`) }).first().click({ timeout: timeoutMs })
+    }
+    const frame = await findTargetWriteFrame(page, target, timeoutMs)
+    await waitForInitialReportLoad(page, frame, target, initialReadPromise, timeoutMs)
+    return frame
+  } finally {
+    page.off('response', initialReadHandler)
+  }
 }
 
 function getReportViewParams(reqOrUrl) {
@@ -275,9 +373,62 @@ function getReportViewParams(reqOrUrl) {
   }
 }
 
-function parseFineReportInfo(raw) {
-  if (raw == null) return { success: null, message: '' }
-  let obj = raw
+function unwrapFineReportReceipt(raw, preferredKey) {
+  if (raw == null) return { parsed: false, payload: null }
+  let value = raw
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return { parsed: false, payload: '' }
+    try {
+      value = JSON.parse(trimmed)
+    } catch {
+      return { parsed: false, payload: trimmed }
+    }
+  }
+  if (typeof value === 'string') {
+    const inner = value.trim()
+    if (!inner) return { parsed: false, payload: '' }
+    try {
+      value = JSON.parse(inner)
+    } catch {
+      return { parsed: false, payload: inner }
+    }
+  }
+
+  if (Array.isArray(value)) {
+    if (preferredKey) {
+      const match = value.find(item => item && typeof item === 'object' && item[preferredKey] !== undefined)
+      if (match) return { parsed: true, payload: match[preferredKey] }
+    }
+    const known = value.find(
+      item => item && typeof item === 'object' && (item.fr_submitinfo !== undefined || item.fr_verifyinfo !== undefined || item.success !== undefined),
+    )
+    if (known) {
+      if (known.fr_submitinfo !== undefined) return { parsed: true, payload: known.fr_submitinfo }
+      if (known.fr_verifyinfo !== undefined) return { parsed: true, payload: known.fr_verifyinfo }
+      return { parsed: true, payload: known }
+    }
+    const firstObj = value.find(item => item && typeof item === 'object')
+    return { parsed: true, payload: firstObj || null }
+  }
+
+  if (value && typeof value === 'object') {
+    if (preferredKey && value[preferredKey] !== undefined) {
+      return { parsed: true, payload: value[preferredKey] }
+    }
+    return { parsed: true, payload: value }
+  }
+
+  return { parsed: true, payload: value }
+}
+
+function parseFineReportInfo(raw, preferredKey) {
+  const unwrapped = unwrapFineReportReceipt(raw, preferredKey)
+  if (!unwrapped.parsed) {
+    const msg = typeof unwrapped.payload === 'string' ? unwrapped.payload.slice(0, 120) : ''
+    return { success: null, message: msg }
+  }
+  let obj = unwrapped.payload
   if (typeof obj === 'string') {
     const trimmed = obj.trim()
     if (!trimmed) return { success: null, message: '' }
@@ -286,6 +437,9 @@ function parseFineReportInfo(raw) {
     } catch {
       return { success: null, message: trimmed.slice(0, 120) }
     }
+  }
+  if (Array.isArray(obj)) {
+    obj = obj.find(item => item && typeof item === 'object') || null
   }
   if (typeof obj !== 'object' || obj === null) {
     return { success: null, message: '' }
@@ -323,7 +477,100 @@ function extractReportXmlCoords(postData) {
   return Array.from(coords)
 }
 
-async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs) {
+async function readCurrentDateWidgetValue(frame, widgetName) {
+  const widgetVal = await frame.evaluate(name => {
+    try {
+      const g = typeof _g === 'function' ? _g() : null
+      const widget =
+        (g && g.parameterEl && typeof g.parameterEl.getWidgetByName === 'function'
+          ? g.parameterEl.getWidgetByName(name)
+          : null) ||
+        (g && typeof g.getWidgetByName === 'function' ? g.getWidgetByName(name) : null)
+      if (widget && typeof widget.getValue === 'function') {
+        const v = widget.getValue()
+        return v == null ? '' : String(v).trim()
+      }
+    } catch {
+      // ignore
+    }
+    return null
+  }, widgetName).catch(() => null)
+  if (widgetVal !== null) return widgetVal
+  return frame.getByRole('textbox').nth(2).inputValue().then(v => String(v || '').trim()).catch(() => '')
+}
+
+async function ensureActiveWriteFrame(page, currentFrame, target, timeoutMs) {
+  if (isSessionExpiredSignal({ url: page.url() })) {
+    return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录', frame: null }
+  }
+  try {
+    if (currentFrame && !currentFrame.isDetached()) {
+      const fUrl = currentFrame.url() || ''
+      if (isSessionExpiredSignal({ url: fUrl })) {
+        return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录', frame: null }
+      }
+      if (await currentFrame.locator(target.queryButton).count()) {
+        return { ok: true, frame: currentFrame }
+      }
+    }
+  } catch {
+    // re-acquire active frame below
+  }
+  const refreshedFrame = await findTargetWriteFrame(page, target, timeoutMs)
+  if (isSessionExpiredSignal({ url: page.url() }) || isSessionExpiredSignal({ url: refreshedFrame.url() })) {
+    return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录', frame: null }
+  }
+  return { ok: true, frame: refreshedFrame }
+}
+
+async function readCellValueSafe(frame, cell) {
+  return frame.evaluate(targetCell => {
+    try {
+      const g = typeof _g === 'function' ? _g() : null
+      if (g && typeof g.getCellValue === 'function') {
+        const val = g.getCellValue(targetCell)
+        if (val !== null && val !== undefined && String(val).trim() !== '') {
+          return val
+        }
+        const td = document.querySelector(`td[id^="${targetCell}-"]`)
+        if (td) {
+          const text = String(td.innerText || td.textContent || '').replace(/\u00a0/g, ' ').trim()
+          if (text !== '') return text
+        }
+        return val
+      }
+      const td = document.querySelector(`td[id^="${targetCell}-"]`)
+      return td ? String(td.innerText || td.textContent || '').replace(/\u00a0/g, ' ').trim() : null
+    } catch {
+      return null
+    }
+  }, cell)
+}
+
+async function waitForReportTableReady(frame, fields, timeoutMs) {
+  const sampleCells = (Array.isArray(fields) ? fields : [])
+    .map(f => f && f.cell)
+    .filter(Boolean)
+    .slice(0, 5)
+  const deadline = Date.now() + Math.min(timeoutMs, 8000)
+  while (Date.now() < deadline) {
+    const ready = await frame.evaluate(cells => {
+      try {
+        const g = typeof _g === 'function' ? _g() : null
+        if (!g || typeof g.getCellValue !== 'function') return false
+        if (cells.length === 0) return Boolean(document.querySelector('table.x-table'))
+        return cells.some(c => Boolean(document.querySelector(`td[id^="${c}-"]`)))
+      } catch {
+        return false
+      }
+    }, sampleCells).catch(() => false)
+    if (ready) return true
+    await frame.page().waitForTimeout(150)
+  }
+  return false
+}
+
+async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs, fields) {
   const dateSetByWidget = await frame.evaluate(({ widgetName, dateVal }) => {
     try {
       const g = typeof _g === 'function' ? _g() : null
@@ -342,34 +589,112 @@ async function queryWriteReportDate(page, frame, target, reportDate, timeoutMs) 
     return false
   }, { widgetName: target.dateWidget, dateVal: reportDate })
 
-  if (!dateSetByWidget) {
+  let verifiedDate = dateSetByWidget ? await readCurrentDateWidgetValue(frame, target.dateWidget) : ''
+  if (!dateSetByWidget || verifiedDate !== reportDate) {
     const dateInput = frame.getByRole('textbox').nth(2)
     await dateInput.click()
     await dateInput.press('ControlOrMeta+a')
     await dateInput.fill(reportDate)
+    await dateInput.press('Enter').catch(() => {})
+    await dateInput.evaluate(el => el.blur()).catch(() => {})
+    await page.waitForTimeout(100)
+    verifiedDate = await readCurrentDateWidgetValue(frame, target.dateWidget)
+    if (verifiedDate !== reportDate) {
+      throw new Error(`设置查询日期失败：目标 ${reportDate}，实际 ${verifiedDate || '空'}`)
+    }
   }
 
   let sessionExpired = false
-  const refreshPromise = page.waitForResponse(response => {
-    if (response.status() === 401 || (response.url() || '').toLowerCase().includes('/login')) {
-      sessionExpired = true
-      return true
-    }
-    const params = getReportViewParams(response.request())
-    return Boolean(params && params.get('op') === 'fr_write' && params.get('cmd') === 'read_w_content')
-  }, { timeout: timeoutMs })
+  let querySessionId = null
+  const postClickReadRequests = new Set()
+  const postClickEditorRequests = new Set()
+  let readResolve = null
+  const readDonePromise = new Promise(resolve => { readResolve = resolve })
+  let editorDoneCount = 0
+  let editorResolve = null
+  const editorDonePromise = new Promise(resolve => { editorResolve = resolve })
+  let matchedReadResponse = null
 
-  await frame.locator(target.queryButton).click({ timeout: timeoutMs })
-  const refresh = await refreshPromise
-  if (sessionExpired || refresh.status() === 401) {
-    return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录' }
+  const requestHandler = req => {
+    try {
+      const params = getReportViewParams(req)
+      if (!params) return
+      const op = params.get('op')
+      const cmd = params.get('cmd')
+      if (op === 'fr_write' && cmd === 'read_w_content') {
+        postClickReadRequests.add(req)
+      } else if (cmd === 'getEditorConfig') {
+        postClickEditorRequests.add(req)
+      }
+    } catch {
+      // ignore
+    }
   }
-  if (!refresh.ok()) {
-    throw new Error(`报表查询失败：HTTP ${refresh.status()}`)
+
+  const responseHandler = response => {
+    try {
+      if (isSessionExpiredSignal({ status: response.status(), url: response.url() })) {
+        sessionExpired = true
+        readResolve(response)
+        return
+      }
+      const req = response.request()
+      if (postClickReadRequests.has(req)) {
+        const params = getReportViewParams(req)
+        querySessionId = extractSessionId(params, req.url())
+        matchedReadResponse = response
+        readResolve(response)
+      } else if (postClickEditorRequests.has(req)) {
+        editorDoneCount += 1
+        if (editorDoneCount >= postClickEditorRequests.size) {
+          editorResolve(true)
+        }
+      }
+    } catch {
+      // ignore
+    }
   }
-  await refresh.finished()
-  await page.waitForTimeout(800)
-  return { ok: true }
+
+  page.on('request', requestHandler)
+  page.on('response', responseHandler)
+  try {
+    await frame.locator(target.queryButton).click({ timeout: timeoutMs })
+    const refresh = await Promise.race([
+      readDonePromise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`等待报表查询响应超时（>${timeoutMs}ms）`)), timeoutMs)),
+    ])
+    if (sessionExpired || isSessionExpiredSignal({ status: refresh.status(), url: refresh.url() })) {
+      return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录', sessionId: querySessionId }
+    }
+    if (!refresh.ok()) {
+      throw new Error(`报表查询失败：HTTP ${refresh.status()}`)
+    }
+    await matchedReadResponse.finished()
+    const bodyPreview = await matchedReadResponse.text().catch(() => '')
+    if (isSessionExpiredSignal({ status: refresh.status(), url: refresh.url(), body: bodyPreview })) {
+      return { ok: false, errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录', sessionId: querySessionId }
+    }
+    if (postClickEditorRequests.size > 0 && editorDoneCount < postClickEditorRequests.size) {
+      await Promise.race([
+        editorDonePromise,
+        new Promise(resolve => setTimeout(resolve, 3000)),
+      ])
+    } else {
+      await page.waitForTimeout(300)
+      if (postClickEditorRequests.size > 0 && editorDoneCount < postClickEditorRequests.size) {
+        await Promise.race([
+          editorDonePromise,
+          new Promise(resolve => setTimeout(resolve, 2500)),
+        ])
+      }
+    }
+    await waitForReportTableReady(frame, fields, timeoutMs)
+    await page.waitForTimeout(250)
+    return { ok: true, sessionId: querySessionId }
+  } finally {
+    page.off('request', requestHandler)
+    page.off('response', responseHandler)
+  }
 }
 
 async function applyCellWriteTwoLevel(frame, cell, targetValue, format) {
@@ -390,8 +715,7 @@ async function applyCellWriteTwoLevel(frame, cell, targetValue, format) {
             td.classList.contains('fr-dirty') ||
             td.getAttribute('dirty') === 'true'),
         )
-        const globalDirty = typeof g.isDirty === 'function' ? Boolean(g.isDirty()) : false
-        return { usedApi: true, readBack, isDirty: tdDirty || globalDirty }
+        return { usedApi: true, readBack, isDirty: tdDirty }
       }
     } catch {
       // fallback to DOM
@@ -426,12 +750,268 @@ async function applyCellWriteTwoLevel(frame, cell, targetValue, format) {
   return { cell, mode: 'dom' }
 }
 
+function isBusinessReportViewRequest(params, rawUrl) {
+  if (!params) return false
+  const op = String(params.get('op') || '').toLowerCase()
+  const cmd = String(params.get('cmd') || '').toLowerCase()
+  if (op === 'emb' || op === 'resource' || op === 'toolbar_icon' || op === 'fr_attach' || op === 'fr_image' || op === 'js_log') {
+    return false
+  }
+  const urlStr = String(rawUrl || '').split('?')[0].toLowerCase()
+  if (/\.(css|js|png|gif|jpg|jpeg|svg|ico|woff2?|ttf|eot|map)$/i.test(urlStr)) {
+    return false
+  }
+  return Boolean(cmd) || op.startsWith('fr_')
+}
+
+function isNoiseUiTip(text) {
+  const normalized = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!normalized) return true
+  return /^(处理中[\s.]*正在加载|正在加载[\s.]*|处理中[\s.]*|loading[\s.]*)$/i.test(normalized)
+}
+
+function filterUiTips(tips) {
+  const seen = new Set()
+  const result = []
+  for (const raw of Array.isArray(tips) ? tips : []) {
+    const cleaned = String(raw || '').replace(/\s+/g, ' ').trim()
+    if (!cleaned || isNoiseUiTip(cleaned)) continue
+    const clipped = cleaned.slice(0, 80)
+    if (!seen.has(clipped)) {
+      seen.add(clipped)
+      result.push(clipped)
+    }
+  }
+  return result
+}
+
+function shouldWriteDiagLog(cfg) {
+  const envVal = String(process.env.PA_FINEREPORT_WRITE_DIAG || '').trim().toLowerCase()
+  if (envVal === '1' || envVal === 'true') return true
+  if (envVal === '0' || envVal === 'false') return false
+  const authPath = cfg && cfg.authStatePath ? String(cfg.authStatePath) : ''
+  return authPath.includes('ProductionAssistant-Development')
+}
+
+function getWriteDiagLogPath() {
+  const localAppData = process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local')
+  return path.join(localAppData, 'ProductionAssistant-Development', 'logs', 'finereport-write-diag.jsonl')
+}
+
+function appendWriteDiagLog(record) {
+  try {
+    const logPath = getWriteDiagLogPath()
+    fs.mkdirSync(path.dirname(logPath), { recursive: true })
+    fs.appendFileSync(logPath, `${JSON.stringify(record)}\n`, 'utf8')
+  } catch (error) {
+    console.error('[finereport-write-diag] failed to write log:', error && error.message ? error.message : String(error))
+  }
+}
+
+function extractDecodedReportXml(postData) {
+  if (!postData) return { text: null, fullLength: 0 }
+  let xml = ''
+  try {
+    xml = new URLSearchParams(postData).get('reportXML') || ''
+  } catch {
+    xml = ''
+  }
+  if (!xml && typeof postData === 'string' && postData.includes('<C ')) {
+    xml = postData
+  }
+  if (!xml) return { text: null, fullLength: 0 }
+  return { text: xml.slice(0, 4000), fullLength: xml.length }
+}
+
+async function inspectCellDomState(frame, cell) {
+  try {
+    return await frame.evaluate(targetCell => {
+      const g = typeof _g === 'function' ? _g() : null
+      const cellValue = g && typeof g.getCellValue === 'function' ? g.getCellValue(targetCell) : null
+      const globalIsDirty = g && typeof g.isDirty === 'function' ? Boolean(g.isDirty()) : null
+      const td = document.querySelector(`td[id^="${targetCell}-"]`)
+      return {
+        found: Boolean(td),
+        id: td ? td.id : null,
+        className: td ? td.className : null,
+        dirtyAttr: td ? td.getAttribute('dirty') : null,
+        globalIsDirty,
+        cellValue,
+        inspectError: null,
+      }
+    }, cell)
+  } catch (error) {
+    return {
+      found: false,
+      id: null,
+      className: null,
+      dirtyAttr: null,
+      globalIsDirty: null,
+      cellValue: null,
+      inspectError: error && error.message ? error.message : String(error),
+    }
+  }
+}
+
+async function collectVisiblePopupTextsInContext(ctx) {
+  try {
+    const items = await ctx.evaluate(() => {
+      const selector = '.fr-core-window, .fr-msg-toast, .x-dialog, .fr-message, .bi-toast, [role="dialog"], [role="alert"]'
+      const nodes = Array.from(document.querySelectorAll(selector))
+      const results = []
+      for (const el of nodes) {
+        const style = window.getComputedStyle(el)
+        if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
+        const rect = el.getBoundingClientRect()
+        if (!rect || rect.width <= 0 || rect.height <= 0) continue
+        const text = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim()
+        if (!text) continue
+        results.push({
+          className: typeof el.className === 'string' ? el.className : '',
+          text: text.slice(0, 200),
+        })
+      }
+      return results
+    })
+    return { items, error: null }
+  } catch (error) {
+    return { items: [], error: error && error.message ? error.message : String(error) }
+  }
+}
+
+async function collectVisiblePopupTexts(frame, page) {
+  const [frameRes, pageRes] = await Promise.all([
+    frame ? collectVisiblePopupTextsInContext(frame) : Promise.resolve({ items: [], error: 'no-frame' }),
+    page ? collectVisiblePopupTextsInContext(page) : Promise.resolve({ items: [], error: 'no-page' }),
+  ])
+  return {
+    frame: frameRes.items,
+    frameError: frameRes.error,
+    page: pageRes.items,
+    pageError: pageRes.error,
+  }
+}
+
 async function writeRow() {
   const timeoutMs = Math.max(15, Number(config.queryTimeoutSeconds) || 30) * 1000
   const target = config.target || {}
   const fields = Array.isArray(config.fields) ? config.fields : []
   const skipIfUnchanged = config.skipIfUnchanged !== false
+  const chromium = getChromium()
   const browser = await chromium.launch(buildLaunchOptions(config.reportUrl))
+
+  const diag = {
+    timestamp: new Date().toISOString(),
+    reportDate: config.reportDate || null,
+    outcome: null,
+    errorCode: null,
+    message: '',
+    stateFlags: {
+      verifyDone: false,
+      submitConfirmed: false,
+      clearStashDone: false,
+      verifyFailedMsg: null,
+      sessionExpiredOnSubmit: false,
+    },
+    cells: [],
+    reportViewTraffic: [],
+    capturedDialogs: [],
+    querySessionIds: [],
+    popupsAfterClearStash: null,
+    popupsOnTimeout: null,
+    readback: {
+      executed: false,
+      reQueryOk: null,
+      cells: [],
+      mismatches: [],
+    },
+  }
+  const recordAndEmit = result => {
+    diag.outcome = result.outcome || (result.ok ? 'synced' : 'failed')
+    diag.errorCode = result.errorCode || null
+    diag.message = result.message || ''
+    emitWriteResult(result)
+  }
+
+  let verifyDone = false
+  let verifyFailedMsg = null
+  let submitConfirmed = false
+  let clearStashDone = false
+  let sessionExpiredOnSubmit = false
+  let diagPhase = 'open-or-query'
+  const diagPendingTasks = []
+  let page = null
+
+  const diagResponseHandler = response => {
+    try {
+      const req = response.request()
+      const params = getReportViewParams(req)
+      if (!isBusinessReportViewRequest(params, req.url())) return
+      const postData = typeof req.postData === 'function' ? req.postData() : ''
+      const xmlInfo = extractDecodedReportXml(postData)
+      const entry = {
+        timestamp: new Date().toISOString(),
+        phase: diagPhase,
+        url: req.url(),
+        method: req.method(),
+        op: params.get('op'),
+        cmd: params.get('cmd'),
+        reportXML: xmlInfo.text,
+        reportXMLLength: xmlInfo.fullLength,
+        status: response.status(),
+        ok: response.ok(),
+        body: null,
+        bodyLength: 0,
+        bodyReadError: null,
+      }
+      diag.reportViewTraffic.push(entry)
+      const task = response.text().then(
+        text => {
+          const raw = text == null ? '' : String(text)
+          entry.bodyLength = raw.length
+          entry.body = raw.slice(0, 2000)
+        },
+        err => {
+          entry.body = null
+          entry.bodyReadError = err && err.message ? err.message : String(err)
+        },
+      )
+      diagPendingTasks.push(task)
+    } catch (error) {
+      diag.reportViewTraffic.push({
+        timestamp: new Date().toISOString(),
+        phase: diagPhase,
+        listenerError: error && error.message ? error.message : String(error),
+      })
+    }
+  }
+
+  const diagRequestFailedHandler = req => {
+    try {
+      const params = getReportViewParams(req)
+      if (!isBusinessReportViewRequest(params, req.url())) return
+      const postData = typeof req.postData === 'function' ? req.postData() : ''
+      const xmlInfo = extractDecodedReportXml(postData)
+      const failure = typeof req.failure === 'function' ? req.failure() : null
+      diag.reportViewTraffic.push({
+        timestamp: new Date().toISOString(),
+        phase: diagPhase,
+        url: req.url(),
+        method: req.method(),
+        op: params.get('op'),
+        cmd: params.get('cmd'),
+        reportXML: xmlInfo.text,
+        reportXMLLength: xmlInfo.fullLength,
+        status: null,
+        ok: false,
+        body: null,
+        bodyLength: 0,
+        bodyReadError: failure && failure.errorText ? failure.errorText : 'requestfailed',
+      })
+    } catch {
+      // ignore
+    }
+  }
 
   try {
     const contextOptions = { locale: 'zh-CN' }
@@ -439,22 +1019,31 @@ async function writeRow() {
       contextOptions.storageState = config.authStatePath
     }
     const context = await browser.newContext(contextOptions)
-    const page = await context.newPage()
+    page = await context.newPage()
+    page.on('response', diagResponseHandler)
+    page.on('requestfailed', diagRequestFailedHandler)
 
     // Step 1: Session reuse & auto-relogin
     const authOutcome = await ensureWriteAuthenticated(page, context, timeoutMs)
     if (!authOutcome.ok) {
-      emitWriteResult({ ok: false, outcome: 'failed', errorCode: authOutcome.errorCode, message: authOutcome.message })
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: authOutcome.errorCode, message: authOutcome.message })
       return
     }
 
     // Step 2: Navigate to target report & zero-offset date query
-    const frame = await openWriteReportFrame(page, target, timeoutMs)
-    const queryOutcome = await queryWriteReportDate(page, frame, target, config.reportDate, timeoutMs)
+    let frame = await openWriteReportFrame(page, target, timeoutMs)
+    const queryOutcome = await queryWriteReportDate(page, frame, target, config.reportDate, timeoutMs, fields)
+    if (queryOutcome.sessionId) diag.querySessionIds.push({ phase: 'initial-query', sessionId: queryOutcome.sessionId })
     if (!queryOutcome.ok) {
-      emitWriteResult({ ok: false, outcome: 'failed', errorCode: queryOutcome.errorCode, message: queryOutcome.message })
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: queryOutcome.errorCode, message: queryOutcome.message })
       return
     }
+    const frameCheckStep3 = await ensureActiveWriteFrame(page, frame, target, timeoutMs)
+    if (!frameCheckStep3.ok) {
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: frameCheckStep3.errorCode, message: frameCheckStep3.message })
+      return
+    }
+    frame = frameCheckStep3.frame
 
     // Step 3: Read all target cells, diff, and apply 2-level dirty-marking
     const cellsToWrite = []
@@ -463,7 +1052,20 @@ async function writeRow() {
       const targetNorm = normalizeCellValue(field.value, field.format)
       if (!targetNorm) {
         if (field.onEmpty === 'fail') {
-          emitWriteResult({
+          diag.cells.push({
+            cell: field.cell,
+            label: field.label || field.cell,
+            format: field.format || null,
+            beforeRaw: null,
+            beforeNorm: null,
+            targetValue: targetNorm,
+            mode: 'fail-missing',
+            afterReadBack: null,
+            afterReadBackNorm: null,
+            beforeDom: null,
+            afterDom: null,
+          })
+          recordAndEmit({
             ok: false,
             outcome: 'failed',
             errorCode: 'MissingRequiredField',
@@ -472,32 +1074,73 @@ async function writeRow() {
           return
         }
         if (field.onEmpty === 'keep') {
+          const beforeDom = await inspectCellDomState(frame, field.cell)
+          const beforeNorm = normalizeCellValue(beforeDom.cellValue, field.format)
+          diag.cells.push({
+            cell: field.cell,
+            label: field.label || field.cell,
+            format: field.format || null,
+            beforeRaw: beforeDom.cellValue,
+            beforeNorm,
+            targetValue: targetNorm,
+            mode: 'skip',
+            afterReadBack: beforeDom.cellValue,
+            afterReadBackNorm: beforeNorm,
+            beforeDom,
+            afterDom: beforeDom,
+          })
           skippedCells.push(field.cell)
           continue
         }
       }
 
-      const currentRaw = await frame.evaluate(cell => {
-        const g = typeof _g === 'function' ? _g() : null
-        return g && typeof g.getCellValue === 'function' ? g.getCellValue(cell) : null
-      }, field.cell)
+      const currentRaw = await readCellValueSafe(frame, field.cell)
       const currentNorm = normalizeCellValue(currentRaw, field.format)
+      const beforeDom = await inspectCellDomState(frame, field.cell)
 
       if (skipIfUnchanged && currentNorm === targetNorm) {
+        diag.cells.push({
+          cell: field.cell,
+          label: field.label || field.cell,
+          format: field.format || null,
+          beforeRaw: currentRaw,
+          beforeNorm: currentNorm,
+          targetValue: targetNorm,
+          mode: 'skip',
+          afterReadBack: currentRaw,
+          afterReadBackNorm: currentNorm,
+          beforeDom,
+          afterDom: beforeDom,
+        })
         skippedCells.push(field.cell)
         continue
       }
 
+      const diagEntry = {
+        cell: field.cell,
+        label: field.label || field.cell,
+        format: field.format || null,
+        beforeRaw: currentRaw,
+        beforeNorm: currentNorm,
+        targetValue: targetNorm,
+        mode: null,
+        afterReadBack: null,
+        afterReadBackNorm: null,
+        beforeDom,
+        afterDom: null,
+      }
+      diag.cells.push(diagEntry)
       cellsToWrite.push({
         cell: field.cell,
         label: field.label || field.cell,
         targetValue: targetNorm,
         format: field.format,
+        diagEntry,
       })
     }
 
     if (cellsToWrite.length === 0) {
-      emitWriteResult({
+      recordAndEmit({
         ok: true,
         outcome: 'synced',
         unchanged: true,
@@ -507,18 +1150,27 @@ async function writeRow() {
       return
     }
 
+    diagPhase = 'cell-write'
     const cellWriteModes = []
     for (const item of cellsToWrite) {
+      item.diagEntry.beforeDom = await inspectCellDomState(frame, item.cell)
       const res = await applyCellWriteTwoLevel(frame, item.cell, item.targetValue, item.format)
+      const afterDom = await inspectCellDomState(frame, item.cell)
+      item.diagEntry.mode = res.mode
+      item.diagEntry.afterDom = afterDom
+      item.diagEntry.afterReadBack = afterDom.cellValue
+      item.diagEntry.afterReadBackNorm = normalizeCellValue(afterDom.cellValue, item.format)
       cellWriteModes.push(`${res.cell}:${res.mode}`)
     }
 
     // Step 4: Attach listeners BEFORE clicking submit; eliminate async race & capture concise diagnostics
-    let verifyDone = false
-    let verifyFailedMsg = null
-    let submitConfirmed = false
-    let clearStashDone = false
-    let sessionExpiredOnSubmit = false
+    const frameCheckStep4 = await ensureActiveWriteFrame(page, frame, target, timeoutMs)
+    if (!frameCheckStep4.ok) {
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: frameCheckStep4.errorCode, message: frameCheckStep4.message })
+      return
+    }
+    frame = frameCheckStep4.frame
+    diagPhase = 'submit'
     const observedCmds = []
     const dirtyCoords = new Set()
     const capturedDialogs = []
@@ -534,7 +1186,10 @@ async function writeRow() {
     const dialogHandler = async dialog => {
       try {
         const msg = String(dialog.message() || '').trim()
-        if (msg) capturedDialogs.push(msg.slice(0, 80))
+        if (msg) {
+          capturedDialogs.push(msg.slice(0, 80))
+          diag.capturedDialogs.push(msg.slice(0, 200))
+        }
         await dialog.accept().catch(() => dialog.dismiss().catch(() => {}))
       } catch {
         // ignore
@@ -562,34 +1217,40 @@ async function writeRow() {
 
         if (cmd === 'write_verify') {
           const text = await response.text().catch(() => '')
-          try {
-            const json = JSON.parse(text)
-            const info = parseFineReportInfo(json.fr_verifyinfo ?? json)
-            if (info.success === false) {
-              verifyFailedMsg = info.message || '内网数据校验未通过'
-            }
-          } catch {
-            // ignore non-JSON body
+          const info = parseFineReportInfo(text, 'fr_verifyinfo')
+          if (info.success === false) {
+            verifyFailedMsg = info.message || '内网数据校验未通过'
           }
           verifyDone = true
           tryResolveSubmit()
         } else if (cmd === 'submit_w_report') {
           const text = await response.text().catch(() => '')
+          let isJson = false
           try {
-            const json = JSON.parse(text)
-            const info = parseFineReportInfo(json.fr_submitinfo ?? json)
+            JSON.parse(String(text || '').trim())
+            isJson = true
+          } catch {
+            isJson = false
+          }
+          if (isJson) {
+            const info = parseFineReportInfo(text, 'fr_submitinfo')
             if (info.success === true) {
               submitConfirmed = true
             } else if (info.success === false) {
               verifyFailedMsg = info.message || '内网提交返回失败'
             }
-          } catch {
-            if (response.ok()) submitConfirmed = true
+          } else if (response.ok()) {
+            submitConfirmed = true
           }
           tryResolveSubmit()
         } else if (cmd === 'clearstash') {
           clearStashDone = true
           tryResolveSubmit()
+          diagPendingTasks.push(
+            collectVisiblePopupTexts(frame, page).then(popups => {
+              diag.popupsAfterClearStash = popups
+            }),
+          )
         }
       } catch {
         // ignore listener parse error
@@ -608,27 +1269,23 @@ async function writeRow() {
       page.off('response', responseHandler)
       page.off('dialog', dialogHandler)
     }
+    diagPhase = 'post-submit'
 
     if (sessionExpiredOnSubmit) {
-      emitWriteResult({ ok: false, outcome: 'failed', errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录' })
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: 'SessionExpired', message: '内网会话已过期，请前往设置重新登录' })
       return
     }
     if (verifyFailedMsg) {
-      emitWriteResult({ ok: false, outcome: 'failed', errorCode: 'WriteVerifyFailed', message: verifyFailedMsg })
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: 'WriteVerifyFailed', message: verifyFailedMsg })
       return
     }
     if (!verifyDone || !submitConfirmed || !clearStashDone) {
-      const uiTips = []
-      for (const ctx of [frame, page]) {
-        try {
-          const tip = await ctx.locator('.fr-core-window, .fr-msg-toast, .x-dialog').first().innerText({ timeout: 500 })
-          const cleaned = String(tip || '').replace(/\s+/g, ' ').trim()
-          if (cleaned) uiTips.push(cleaned.slice(0, 80))
-        } catch {
-          // ignore
-        }
-      }
-      const allTips = Array.from(new Set([...capturedDialogs, ...uiTips]))
+      diag.popupsOnTimeout = await collectVisiblePopupTexts(frame, page)
+      const uiTips = [
+        ...(diag.popupsOnTimeout.frame || []).map(item => item.text),
+        ...(diag.popupsOnTimeout.page || []).map(item => item.text),
+      ]
+      const allTips = filterUiTips([...capturedDialogs, ...uiTips])
       const diagSummary = {
         observedCmds,
         dirtyCoords: Array.from(dirtyCoords),
@@ -647,7 +1304,7 @@ async function writeRow() {
       ]
       if (allTips.length) parts.push(`页面提示: ${allTips.join('；')}`)
 
-      emitWriteResult({
+      recordAndEmit({
         ok: false,
         outcome: 'uncertain',
         errorCode: 'SubmitReceiptUnknown',
@@ -657,9 +1314,24 @@ async function writeRow() {
     }
 
     // Step 5: Second query & readback confirmation
-    const reQueryOutcome = await queryWriteReportDate(page, frame, target, config.reportDate, timeoutMs)
+    diagPhase = 'readback'
+    diag.readback.executed = true
+    const frameCheckStep5 = await ensureActiveWriteFrame(page, frame, target, timeoutMs)
+    if (!frameCheckStep5.ok) {
+      recordAndEmit({
+        ok: false,
+        outcome: 'uncertain',
+        errorCode: 'ReadbackSessionExpired',
+        message: '提交已完成但刷新回读时会话过期，请到内网核对',
+      })
+      return
+    }
+    frame = frameCheckStep5.frame
+    const reQueryOutcome = await queryWriteReportDate(page, frame, target, config.reportDate, timeoutMs, fields)
+    if (reQueryOutcome.sessionId) diag.querySessionIds.push({ phase: 'readback-query', sessionId: reQueryOutcome.sessionId })
+    diag.readback.reQueryOk = reQueryOutcome.ok
     if (!reQueryOutcome.ok) {
-      emitWriteResult({
+      recordAndEmit({
         ok: false,
         outcome: 'uncertain',
         errorCode: 'ReadbackSessionExpired',
@@ -670,12 +1342,18 @@ async function writeRow() {
 
     const mismatches = []
     for (const item of cellsToWrite) {
-      const actualRaw = await frame.evaluate(cell => {
-        const g = typeof _g === 'function' ? _g() : null
-        return g && typeof g.getCellValue === 'function' ? g.getCellValue(cell) : null
-      }, item.cell)
+      const actualRaw = await readCellValueSafe(frame, item.cell)
       const actualNorm = normalizeCellValue(actualRaw, item.format)
-      if (actualNorm !== item.targetValue) {
+      const matched = actualNorm === item.targetValue
+      diag.readback.cells.push({
+        cell: item.cell,
+        label: item.label,
+        expected: item.targetValue,
+        actualRaw,
+        actualNorm,
+        matched,
+      })
+      if (!matched) {
         mismatches.push({
           cell: item.cell,
           label: item.label,
@@ -684,9 +1362,10 @@ async function writeRow() {
         })
       }
     }
+    diag.readback.mismatches = mismatches
 
     if (mismatches.length > 0) {
-      emitWriteResult({
+      recordAndEmit({
         ok: false,
         outcome: 'uncertain',
         errorCode: 'ReadbackMismatch',
@@ -696,7 +1375,7 @@ async function writeRow() {
       return
     }
 
-    emitWriteResult({
+    recordAndEmit({
       ok: true,
       outcome: 'synced',
       unchanged: false,
@@ -705,19 +1384,57 @@ async function writeRow() {
     })
   } catch (error) {
     if (isNetworkError(error)) {
-      emitWriteResult({ ok: false, outcome: 'failed', errorCode: 'NetworkUnreachable', message: '无法连接内网系统，请检查网络后重试' })
+      recordAndEmit({ ok: false, outcome: 'failed', errorCode: 'NetworkUnreachable', message: '无法连接内网系统，请检查网络后重试' })
       return
     }
+    diag.outcome = 'error'
+    diag.errorCode = 'UnhandledException'
+    diag.message = String(error && error.message ? error.message : error)
     throw error
   } finally {
+    if (page) {
+      page.off('response', diagResponseHandler)
+      page.off('requestfailed', diagRequestFailedHandler)
+    }
+    await Promise.race([
+      Promise.allSettled(diagPendingTasks),
+      new Promise(resolve => setTimeout(resolve, 3000)),
+    ])
+    diag.stateFlags = {
+      verifyDone,
+      submitConfirmed,
+      clearStashDone,
+      verifyFailedMsg,
+      sessionExpiredOnSubmit,
+    }
+    if (shouldWriteDiagLog(config)) {
+      appendWriteDiagLog(diag)
+    }
     await browser.close()
   }
 }
 
-const run = config.mode === 'auth'
-  ? authenticate()
-  : config.mode === 'write'
-    ? writeRow()
-    : collect()
+module.exports = {
+  normalizeCellValue,
+  getReportViewParams,
+  unwrapFineReportReceipt,
+  parseFineReportInfo,
+  extractReportXmlCoords,
+  isBusinessReportViewRequest,
+  isNoiseUiTip,
+  filterUiTips,
+  shouldWriteDiagLog,
+  isSessionExpiredSignal,
+  extractSessionId,
+}
 
-run.catch(error => { console.error(error.message); process.exitCode = 1 })
+if (require.main === module) {
+  config = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''))
+  const run = config.mode === 'auth'
+    ? authenticate()
+    : config.mode === 'write'
+      ? writeRow()
+      : collect()
+
+  run.catch(error => { console.error(error.message); process.exitCode = 1 })
+}

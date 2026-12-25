@@ -168,6 +168,84 @@ public sealed class ProductionMessageRecordsTests
     }
 
     [Fact]
+    public async Task ListAsync_sorts_by_lastModifiedTime_desc_with_createdTime_fallback_and_filters_blank_placeholders()
+    {
+        var gateway = new FakeGateway(_ => BuildCuttingFields());
+        gateway.RecordsByTable["tblCut1"] =
+        [
+            new JsonObject
+            {
+                ["id"] = "recBlankPlaceholder",
+                ["createdTime"] = "2026-12-31T12:00:00.000Z",
+                ["lastModifiedTime"] = "2026-12-31T12:00:00.000Z",
+                ["fields"] = new JsonObject
+                {
+                    ["fldBiz"] = "2026-12-31 下料",
+                    ["fldDate"] = "2026-12-31T00:00:00+08:00",
+                    ["fldCount"] = 0,
+                    ["fldWeight"] = 0
+                }
+            },
+            new JsonObject
+            {
+                ["id"] = "rec24",
+                ["createdTime"] = "2026-12-24T08:00:00.000Z",
+                ["lastModifiedTime"] = "2026-12-24T08:00:00.000Z",
+                ["fields"] = new JsonObject
+                {
+                    ["fldBiz"] = "2026-12-24 下料",
+                    ["fldDate"] = "2026-12-24T00:00:00+08:00",
+                    ["fldCount"] = 1,
+                    ["fldWeight"] = 1.0,
+                    ["fldProj"] = new JsonObject { ["id"] = "recP1", ["title"] = "项目" },
+                    ["fldShift"] = "双班",
+                    ["fldSyncStatus"] = "未同步"
+                }
+            },
+            new JsonObject
+            {
+                ["id"] = "rec28",
+                ["createdTime"] = "2026-12-25T09:00:00.000Z",
+                ["fields"] = new JsonObject
+                {
+                    ["fldBiz"] = "2026-12-28 下料",
+                    ["fldDate"] = "2026-12-28T00:00:00+08:00",
+                    ["fldCount"] = 1,
+                    ["fldWeight"] = 1.0,
+                    ["fldProj"] = new JsonObject { ["id"] = "recP1", ["title"] = "项目" },
+                    ["fldShift"] = "双班"
+                }
+            },
+            new JsonObject
+            {
+                ["id"] = "rec25",
+                ["createdTime"] = "2026-12-25T07:00:00.000Z",
+                ["lastModifiedTime"] = "2026-12-25T11:00:00.000Z",
+                ["fields"] = new JsonObject
+                {
+                    ["fldBiz"] = "2026-12-25 下料",
+                    ["fldDate"] = "2026-12-25T00:00:00+08:00",
+                    ["fldCount"] = 1,
+                    ["fldWeight"] = 1.0,
+                    ["fldProj"] = new JsonObject { ["id"] = "recP1", ["title"] = "项目" },
+                    ["fldShift"] = "双班"
+                }
+            }
+        ];
+
+        var service = new ProductionCuttingRecordsService(_ => gateway);
+        var before = await service.ListAsync(TestProfile, "tblCut1");
+        Assert.Equal(["rec25", "rec28", "rec24"], before.Records.Select(r => r.RecordId).ToArray());
+
+        // Simulate sync PATCH updating status & note on rec24; newer lastModifiedTime moves rec24 to top
+        gateway.RecordsByTable["tblCut1"][1]["lastModifiedTime"] = "2026-12-25T12:30:00.000Z";
+        gateway.RecordsByTable["tblCut1"][1]["fields"]!["fldSyncStatus"] = "已同步";
+        gateway.RecordsByTable["tblCut1"][1]["fields"]!["fldSyncNote"] = "已同步至内网日报";
+        var after = await service.ListAsync(TestProfile, "tblCut1");
+        Assert.Equal(["rec24", "rec25", "rec28"], after.Records.Select(r => r.RecordId).ToArray());
+    }
+
+    [Fact]
     public async Task ListAsync_fails_fast_when_unbound_or_request_fails()
     {
         var gateway = new FakeGateway(_ => throw new HttpRequestException("Teable HTTP 500"));

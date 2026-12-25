@@ -202,7 +202,7 @@ public sealed class ProductionCuttingWriteService
                 continue;
             }
 
-            var bizLabel = string.IsNullOrWhiteSpace(row.Biz) ? "下料" : row.Biz.Trim();
+            var (bizLabel, canonicalPrimaryTitle) = BuildCanonicalPrimaryTitleParts(parsedDate, row.Biz);
             var roundedWeight = Math.Round(row.W, 3, MidpointRounding.AwayFromZero);
             var monthKey = $"{parsedDate.Year:D4}-{parsedDate.Month:D2}";
             monthLookup.TryGetValue(monthKey, out var monthRecordId);
@@ -228,7 +228,7 @@ public sealed class ProductionCuttingWriteService
             {
                 var fieldsPayload = new JsonObject
                 {
-                    [bizField.FieldId] = $"{row.Date.Trim()} {bizLabel}",
+                    [bizField.FieldId] = canonicalPrimaryTitle,
                     [dateField.FieldId] = FormatTeableDate(parsedDate),
                     [countField.FieldId] = row.N,
                     [weightField.FieldId] = roundedWeight,
@@ -379,8 +379,8 @@ public sealed class ProductionCuttingWriteService
                     $"{incWStr} 吨"));
             }
 
-            // Non-core blank auto-fill preview
-            if (string.IsNullOrWhiteSpace(existingBiz)) autoFillFields.Add("业务");
+            // Non-core blank / degraded primary title auto-fill preview
+            if (IsIncompletePrimaryTitle(existingBiz, parsedDate, bizLabel)) autoFillFields.Add("业务");
             if (string.IsNullOrWhiteSpace(existingRaw) && !row.Manual && !string.IsNullOrWhiteSpace(row.RawMessage))
                 autoFillFields.Add("原始消息");
             if (monthField is not null && string.IsNullOrWhiteSpace(existingMonthId) && !string.IsNullOrWhiteSpace(monthRecordId))
@@ -473,10 +473,10 @@ public sealed class ProductionCuttingWriteService
                 businessFieldsChanged = true;
             }
 
-            // Non-core blank columns
-            if (string.IsNullOrWhiteSpace(existingBiz))
+            // Non-core blank / degraded primary title columns
+            if (IsIncompletePrimaryTitle(existingBiz, parsedDate, bizLabel))
             {
-                patchFields[bizField.FieldId] = $"{row.Date.Trim()} {bizLabel}";
+                patchFields[bizField.FieldId] = canonicalPrimaryTitle;
                 filledFields.Add("业务");
             }
 
@@ -947,6 +947,31 @@ public sealed class ProductionCuttingWriteService
         if (!byName.TryGetValue(name, out var field))
             throw new InvalidOperationException($"下料表缺少必需列「{name}」，请先在配置中核对列结构。");
         return field;
+    }
+
+    internal static string BuildCanonicalPrimaryTitle(DateOnly parsedDate, string? rawBiz) =>
+        BuildCanonicalPrimaryTitleParts(parsedDate, rawBiz).PrimaryTitle;
+
+    private static (string BizLabel, string PrimaryTitle) BuildCanonicalPrimaryTitleParts(DateOnly parsedDate, string? rawBiz)
+    {
+        var dateText = parsedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var trimmed = (rawBiz ?? string.Empty).Trim();
+        if (trimmed.Length >= 10 &&
+            DateOnly.TryParseExact(trimmed[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        {
+            trimmed = trimmed[10..].Trim();
+        }
+        var bizLabel = string.IsNullOrWhiteSpace(trimmed) ? "下料" : trimmed;
+        return (bizLabel, $"{dateText} {bizLabel}");
+    }
+
+    internal static bool IsIncompletePrimaryTitle(string? existingBiz, DateOnly parsedDate, string bizLabel)
+    {
+        var trimmed = (existingBiz ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)) return true;
+        var dateText = parsedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return string.Equals(trimmed, dateText, StringComparison.Ordinal) ||
+            string.Equals(trimmed, bizLabel, StringComparison.Ordinal);
     }
 
     private static HashSet<string> ReadSelectChoices(FieldMeta field)
