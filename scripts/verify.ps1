@@ -65,6 +65,8 @@ try {
     Assert-NativeSuccess 'TencentSheet preflight inspector checks'
     node tests/tencent-sheet/check-write-engine.cjs
     Assert-NativeSuccess 'TencentSheet write engine checks'
+    node tests/report-center/check-finereport-runner.cjs
+    Assert-NativeSuccess 'FineReport runner pure helper checks'
 
     Push-Location $prototype
     try {

@@ -627,4 +627,66 @@ public sealed class ProductionCuttingWriteAndSyncTests : IDisposable
                     new ProductionCuttingWriteRowInput("r2", "2026-12-25", "下料", "单班", "recProj1", "项目1", 3, 4, "m2", false)
                 ])));
     }
+
+    [Fact]
+    public async Task WriteAsync_canonicalizes_primary_title_suffix_on_create_and_repairs_degraded_primary_on_upsert()
+    {
+        var gateway = new MockTeableGateway();
+        gateway.FieldsByTable["tblCut"] = BuildCuttingFields();
+        gateway.RecordsByTable["tblCut"] = new JsonObject
+        {
+            ["records"] = new JsonArray(
+                new JsonObject
+                {
+                    ["id"] = "recDegradedDateOnly",
+                    ["fields"] = new JsonObject
+                    {
+                        ["fldBiz"] = "2026-12-29",
+                        ["fldDate"] = "2026-12-29T00:00:00+08:00",
+                        ["fldProj"] = new JsonObject { ["id"] = "recProj1", ["title"] = "项目1" },
+                        ["fldShift"] = "双班",
+                        ["fldCount"] = 5,
+                        ["fldWeight"] = 6.5,
+                        ["fldStatus"] = "未同步"
+                    }
+                },
+                new JsonObject
+                {
+                    ["id"] = "recCompletePrimary",
+                    ["fields"] = new JsonObject
+                    {
+                        ["fldBiz"] = "2026-12-30 下料",
+                        ["fldDate"] = "2026-12-30T00:00:00+08:00",
+                        ["fldProj"] = new JsonObject { ["id"] = "recProj1", ["title"] = "项目1" },
+                        ["fldShift"] = "双班",
+                        ["fldCount"] = 5,
+                        ["fldWeight"] = 6.5,
+                        ["fldStatus"] = "未同步"
+                    }
+                })
+        };
+
+        var service = new ProductionCuttingWriteService(_ => gateway);
+        var result = await service.WriteAsync(
+            CreateTestProfile(),
+            "tblCut",
+            new ProductionCuttingWriteRequest(
+                AutoSync: false,
+                Rows:
+                [
+                    new ProductionCuttingWriteRowInput("c1", "2026-12-27", "", "双班", "recProj1", "项目1", 1, 2.0, null, true),
+                    new ProductionCuttingWriteRowInput("c2", "2026-12-28", "2026-12-28", "双班", "recProj1", "项目1", 1, 2.0, null, true),
+                    new ProductionCuttingWriteRowInput("u1", "2026-12-29", "2026-12-29", "双班", "recProj1", "项目1", 5, 6.5, null, true),
+                    new ProductionCuttingWriteRowInput("u2", "2026-12-30", "", "双班", "recProj1", "项目1", 5, 6.5, null, true)
+                ]));
+
+        Assert.Equal(4, result.SucceededCount);
+        Assert.Equal(2, gateway.CreatedRecords.Count);
+        Assert.Equal("2026-12-27 下料", gateway.CreatedRecords[0].Fields["fldBiz"]!.GetValue<string>());
+        Assert.Equal("2026-12-28 下料", gateway.CreatedRecords[1].Fields["fldBiz"]!.GetValue<string>());
+
+        var patch = Assert.Single(gateway.PatchedRecords);
+        Assert.Equal("recDegradedDateOnly", patch.RecordId);
+        Assert.Equal("2026-12-29 下料", patch.Fields["fldBiz"]!.GetValue<string>());
+    }
 }
