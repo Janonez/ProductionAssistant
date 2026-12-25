@@ -11,6 +11,11 @@ const {
   shouldWriteDiagLog,
   isSessionExpiredSignal,
   extractSessionId,
+  escapeRegExp,
+  buildDateWidgetInputSelector,
+  evaluateTemplateAnchorResult,
+  evaluateWriteAuthOutcome,
+  ensureActiveWriteFrame,
 } = require('../../src/ProductionAssistant.Assets/ReportCenter/finereport-runner.cjs')
 
 // 1. Real-device array receipts
@@ -147,4 +152,161 @@ const sidParams = getReportViewParams('https://fr.tz.com.cn/webroot/decision/vie
 assert.equal(extractSessionId(sidParams, ''), '987654')
 assert.equal(extractSessionId(null, 'https://fr.tz.com.cn/webroot/decision/view/report?sessionid=abc'), 'abc')
 
-console.log('FineReport runner pure helper checks passed.')
+// 10. PM5: Non-positional selectors & template anchor / readonly guard
+assert.equal(escapeRegExp('滨海公司(测试).[1]'), '滨海公司\\(测试\\)\\.\\[1\\]')
+const dateSel = buildDateWidgetInputSelector('REPORTDATE')
+assert.equal(dateSel.includes('[widgetname="REPORTDATE"] input'), true)
+assert.equal(dateSel.includes('[widgetname="reportdate"] input'), true)
+assert.equal(dateSel.includes('input[name="REPORTDATE"]'), true)
+assert.equal(dateSel.includes('.fr-trigger-editor input'), true)
+
+const validFields = [
+  { cell: 'L1', label: '排班' },
+  { cell: 'E7', label: '工作令' },
+  { cell: 'F7', label: '用户' },
+  { cell: 'G7', label: '数量（张）' },
+  { cell: 'H7', label: '下料（吨）' },
+]
+assert.deepEqual(
+  evaluateTemplateAnchorResult(
+    {
+      anchorK1: '班',
+      cells: {
+        L1: { found: true, readonly: false },
+        E7: { found: true, readonly: false },
+        F7: { found: true, readonly: false },
+        G7: { found: true, readonly: false },
+        H7: { found: true, readonly: false },
+      },
+    },
+    validFields,
+  ),
+  { ok: true },
+)
+
+const anchorMismatch = evaluateTemplateAnchorResult(
+  {
+    anchorK1: '日期',
+    cells: {
+      L1: { found: true, readonly: false },
+      E7: { found: true, readonly: false },
+      F7: { found: true, readonly: false },
+      G7: { found: true, readonly: false },
+      H7: { found: true, readonly: false },
+    },
+  },
+  validFields,
+)
+assert.equal(anchorMismatch.ok, false)
+assert.equal(anchorMismatch.errorCode, 'TemplateAnchorMismatch')
+
+const missingCell = evaluateTemplateAnchorResult(
+  {
+    anchorK1: '班',
+    cells: {
+      L1: { found: true, readonly: false },
+      E7: { found: false, readonly: false },
+    },
+  },
+  validFields,
+)
+assert.equal(missingCell.ok, false)
+assert.equal(missingCell.errorCode, 'TemplateAnchorMismatch')
+
+const readonlyCell = evaluateTemplateAnchorResult(
+  {
+    anchorK1: '班',
+    cells: {
+      L1: { found: true, readonly: false },
+      E7: { found: true, readonly: false },
+      F7: { found: true, readonly: false },
+      G7: { found: true, readonly: false },
+      H7: { found: true, readonly: true },
+    },
+  },
+  validFields,
+)
+assert.equal(readonlyCell.ok, false)
+assert.equal(readonlyCell.errorCode, 'TemplateCellReadonly')
+
+// 11. PM5 Section 4.2: Invalid-credentials circuit breaker & detached frame resilience
+const captchaAuth = evaluateWriteAuthOutcome({
+  hasAccountInput: true,
+  hasCaptcha: true,
+  errorText: '',
+  currentUrl: 'https://fr.tz.com.cn/webroot/decision/login',
+})
+assert.equal(captchaAuth.ok, false)
+assert.equal(captchaAuth.errorCode, 'SessionExpired')
+assert.ok(captchaAuth.message.includes('验证码'))
+
+const badCredAuth = evaluateWriteAuthOutcome({
+  hasAccountInput: true,
+  hasCaptcha: false,
+  errorText: '账号或密码错误',
+  currentUrl: 'https://fr.tz.com.cn/webroot/decision/login',
+})
+assert.equal(badCredAuth.ok, false)
+assert.equal(badCredAuth.errorCode, 'SessionExpired')
+assert.ok(badCredAuth.message.includes('内网自动登录失败'))
+
+const stillLoginAuth = evaluateWriteAuthOutcome({
+  hasAccountInput: false,
+  hasCaptcha: false,
+  errorText: '',
+  currentUrl: 'https://fr.tz.com.cn/webroot/decision/login',
+})
+assert.equal(stillLoginAuth.ok, false)
+assert.equal(stillLoginAuth.errorCode, 'SessionExpired')
+
+assert.deepEqual(
+  evaluateWriteAuthOutcome({
+    hasAccountInput: false,
+    hasCaptcha: false,
+    errorText: '',
+    currentUrl: 'https://fr.tz.com.cn/webroot/decision/view/report',
+  }),
+  { ok: true },
+)
+
+async function runAsyncChecks() {
+  const mockPage = { url: () => 'https://fr.tz.com.cn/webroot/decision' }
+  const detachedFrame = { isDetached: () => true, url: () => 'https://fr.tz.com.cn/webroot/decision/view/report' }
+  const healedFrame = {
+    isDetached: () => false,
+    url: () => 'https://fr.tz.com.cn/webroot/decision/view/report',
+    locator: () => ({ count: async () => 1 }),
+  }
+  let reacquiredCount = 0
+  const healedResult = await ensureActiveWriteFrame(
+    mockPage,
+    detachedFrame,
+    { queryButton: '#fr-btn-Search' },
+    5000,
+    async () => {
+      reacquiredCount += 1
+      return healedFrame
+    },
+  )
+  assert.equal(reacquiredCount, 1)
+  assert.equal(healedResult.ok, true)
+  assert.equal(healedResult.frame, healedFrame)
+
+  const expiredPageResult = await ensureActiveWriteFrame(
+    { url: () => 'https://fr.tz.com.cn/webroot/decision/login' },
+    healedFrame,
+    { queryButton: '#fr-btn-Search' },
+    5000,
+  )
+  assert.equal(expiredPageResult.ok, false)
+  assert.equal(expiredPageResult.errorCode, 'SessionExpired')
+}
+
+runAsyncChecks()
+  .then(() => {
+    console.log('FineReport runner pure helper checks passed.')
+  })
+  .catch(err => {
+    console.error(err)
+    process.exitCode = 1
+  })

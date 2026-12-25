@@ -53,6 +53,15 @@ internal sealed class StdioHost : IBridgeHost
         finally
         {
             schedulerCts.Cancel();
+            if (_dispatcher.HasActiveOperation("intranet.syncRow"))
+            {
+                Mark("检测到在途内网同步任务，等待当前同步完成回写（最多 15 秒）。");
+                var drainDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+                while (_dispatcher.HasActiveOperation("intranet.syncRow") && DateTime.UtcNow < drainDeadline)
+                {
+                    await Task.Delay(100);
+                }
+            }
             _dispatcher.CancelAll();
             tasks.Add(schedulerTask);
             var completion = Task.WhenAll(tasks);

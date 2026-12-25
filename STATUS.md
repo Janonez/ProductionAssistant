@@ -2,15 +2,14 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138），以及生产消息重构切片 **PM0**（契约与纯解析引擎）、**PM1**（`PageShell` `workspace` 1440px 全宽锁高壳层、实时目录绑定、`C1.1c` 保活接参、纯实底居中配置 Dialog 与 `production.checkSchema` / `intranet.openSyncConfig`，白名单 `M = 94`）、**PM2**（「录入」页 3:7 解耦双面工作台、shadcn `command` / `context-menu`、IME 门控、Combobox、右键删行与 Sonner 4.5s 撤销、草稿持久化，白名单维持 `M = 94`）、**PM2.5**（下料表 `项目` Link 元数据 `options.foreignTableId` 自动推导项目表、BFF 全量分页投影 5 原子列与 Fail-Fast 项目缓存共享、多字段简称实体消歧与 Combobox 置顶候选裁决、右栏 78px 排班防裁切与项目单行截断 Tooltip、配置弹窗隐式绑定与业务化 5 格填报规则 UI，白名单维持 `M = 94`）与 **PM3**（升级 `production.write` 支持 `manyOne`/`manyMany` Link 区分、按日 Upsert 补空白与冲突弹窗裁决、静默 `所属月份` 关联；新增 `FineReportSessionGate` 跨操作锁、`IntranetSyncService` 与 `intranet.syncRow` 精确增至 `M = 95` 并入 `ExclusiveOperations`、`finereport-runner.cjs` `write` 模式与 Step 3/4 标脏及诊断摘要；自动同步开关默认关闭，Teable 写入/Upsert/冲突解决已真机验证通过）以及 **PM4**（新增只读 `production.listRecords` 精确收口至终态 `M = 96`；「记录」页按月分组审计表、6 列加权比例轨道与合规状态指示、`top-11` 纯实底详情 Sheet、`状态未知` `AlertDialog` 二次确认重试与「回填到录入区」；对齐「录入」页 6 列镜像列序并清除陈旧项目主表守卫误报）与 **PM4.5**（FineReport 下料写入 JSON 数组回执解包、`openWriteReportFrame`/`queryWriteReportDate` 竞态修复、单格属性级脏检查与可见弹窗去噪、iframe 生命周期加固与真机样本离线单测、主键 `${date} ${biz || '下料'}` 后缀补全及「记录」页按 `lastModifiedTime DESC` 排序与纯空白占位行过滤，白名单维持 `M = 96`）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138），以及生产消息重构全链路切片 **PM0–PM5**（契约与解析、全宽工作台与配置、`3:7` 解耦录入台、外键自动推导与消歧、按日 Upsert 与内网同步、记录页审计表与细节 Sheet、FineReport 回执与查询竞态修复、无蓝框输入模态焦点与 Borderless Text Canvas、`autoSyncFineReport` 默认开启与 `configVersion: 2` 迁移、5 项可靠性加固与认证/Frame 兜底，白名单最终维持 `M = 96`）。
 - **数据层重构**：切片 1–5 已完成并验收（详见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **推进生产消息重构下一顺位切片 PM5（亮/暗精修与全链路回归）**：在 `main` 切出 `codex/production-message-pm5`，完成亮/暗主题精修与生产消息全链路回归验证。
-2. **老业务模块数据层迁移与生产消息方案调整（按需）**：按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、生产消息、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
-3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
+1. **老业务模块数据层迁移与生产消息方案调整（按需）**：生产消息重构切片 PM0–PM5 已全部完成并验收；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
+2. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
 ## 待人工验收与待决策
 
@@ -21,6 +20,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-25`：完成生产消息重构终态切片 **PM5**：落地输入模态感知焦点（`data-input-modality`）与左栏 Borderless Text Canvas 消除鼠标聚焦蓝框，完善亮/暗双模与 `< 920px` 适配；将 `autoSyncFineReport` 默认开启并引入 `configVersion: 2` 一次性迁移，清理遗留 `sync-production-message-demo.mjs` 与死代码；落地 5 项可靠性加固（初始状态统一落 `未同步`、1.5s 内网 TCP 前置探活快速短路、Teable `PatchSyncStateAsync` 3 次退避重试、进程树强杀看门狗与模板 `K1` 锚点/只读检测及非位置选择器、Electron 与 Sidecar 关窗在途任务排空保护）及 4.2 认证防锁号单次熔断与 detached frame 自愈，白名单维持 `M = 96` 零增删并通过全链路回归与真机验收。
 
 - `2026-12-25`：完成生产消息重构切片 **PM4.5**：修复 `finereport-runner.cjs` `write` 模式 JSON 数组回执解包（`unwrapFineReportReceipt` / `parseFineReportInfo`）与日期查询竞态（`waitForInitialReportLoad` / 点击后新建请求追踪）、移除全局 `_g().isDirty()` 依赖改为逐格属性级脏检查并过滤可见加载遮罩噪音、加固 iframe 生命周期（`ensureActiveWriteFrame` / `waitForReportTableReady` / `readCellValueSafe` / `isSessionExpiredSignal`）并收口诊断日志、新增 `tests/report-center/check-finereport-runner.cjs` 离线真机样本单测并接入 `scripts/verify.ps1`；同步修复 `ProductionCuttingWriteService` 主键 `${date} ${biz || '下料'}` 后缀补全及 `ProductionCuttingRecordsService` 按 `lastModifiedTime DESC` 排序并过滤纯空白占位行；白名单维持 `M = 96` 零增删，真机复验通过。
 

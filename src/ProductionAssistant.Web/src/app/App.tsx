@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Component } from 'react'
+import { installInputModalityTracker } from './inputModality'
 import { LocalDataBootstrap, LocalDataProvider } from './LocalData'
 import { navigateInDocument, openSettingsRoute, type SettingsDeepLinkItem } from '../routes/navigation'
 import { useRouteHistory } from '../routes/historyStack'
@@ -42,6 +43,8 @@ export function App() {
 
   const goTo = (tag: string) => { navigateInDocument(tag) }
   const openSettings = () => { openSettingsRoute() }
+
+  useEffect(() => installInputModalityTracker(), [])
 
   return <ThemeProvider><LocalDataProvider>
     <AppLayout

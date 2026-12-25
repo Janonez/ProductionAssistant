@@ -54,6 +54,15 @@ internal sealed class OperationRegistry
         }
     }
 
+    internal bool HasActiveOperation(string operation)
+    {
+        if (string.IsNullOrWhiteSpace(operation)) return false;
+        lock (_gate)
+        {
+            return _requests.Values.Any(request => string.Equals(request.Operation, operation, StringComparison.Ordinal));
+        }
+    }
+
     private void End(Lease lease)
     {
         lock (_gate)

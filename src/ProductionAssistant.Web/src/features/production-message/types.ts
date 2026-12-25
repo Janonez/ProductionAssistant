@@ -61,6 +61,7 @@ export interface ProductionLogRecord {
 export interface ProductionMsgConfig {
   autoSyncFineReport: boolean
   stripChatHeader: boolean
+  configVersion?: number
 }
 
 export interface ProjectMasterFieldMapping {

@@ -436,6 +436,10 @@ describe('ProductionMessageEntryWorkbench', () => {
   })
 
   it('writes to Teable when autoSync is off, prunes only succeeded rows, and shows Sonner action without calling intranet.syncRow', async () => {
+    localStorage.setItem(
+      PRODUCTION_MSG_CONFIG_KEY,
+      JSON.stringify({ autoSyncFineReport: false, stripChatHeader: true, configVersion: 2 }),
+    )
     invokeMock.mockImplementation(async (op: string) => {
       if (op === 'production.getBindings') {
         return {
@@ -571,6 +575,7 @@ describe('ProductionMessageEntryWorkbench', () => {
     expect(invokeMock.mock.calls.some(([op]) => op === 'production.write')).toBe(true)
     expect(invokeMock.mock.calls.some(([op]) => op === 'intranet.syncRow')).toBe(false)
     // Error row and its chat header must remain in textarea
+    expect(textarea.dataset.borderlessCanvas).toBe('true')
     expect(textarea.value).toContain('李四 10:01')
     expect(textarea.value).toContain('12.19下料双班切割未知项目3张24吨')
     expect(textarea.value).not.toContain('12.18下料双班切割新疆新业气化炉项目2张16吨')
@@ -690,6 +695,10 @@ describe('ProductionMessageEntryWorkbench', () => {
   })
 
   it('handles mixed created + conflict receipts, disables confirm until all fields resolved, and resubmits conflictResolutions', async () => {
+    localStorage.setItem(
+      PRODUCTION_MSG_CONFIG_KEY,
+      JSON.stringify({ autoSyncFineReport: false, stripChatHeader: true, configVersion: 2 }),
+    )
     let writeCallCount = 0
     invokeMock.mockImplementation(async (op: string, payload?: { rows?: Array<{ rowId: string; date: string; conflictResolutions?: Record<string, string> }> }) => {
       if (op === 'production.getBindings') {

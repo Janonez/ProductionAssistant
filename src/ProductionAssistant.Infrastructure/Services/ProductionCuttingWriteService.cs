@@ -146,9 +146,9 @@ public sealed class ProductionCuttingWriteService
 
         var shiftChoices = ReadSelectChoices(shiftField);
         var syncStatusChoices = ReadSelectChoices(syncStatusField);
-        var initialStatus = request.AutoSync ? "状态未知" : "未同步";
+        const string initialStatus = "未同步";
         var initialNote = request.AutoSync
-            ? "等待同步至内网日报"
+            ? "已写入数据库，等待同步至内网日报"
             : "仅写入数据库（提交时未开启自动同步内网）";
 
         if (syncStatusChoices.Count > 0 && !syncStatusChoices.Contains(initialStatus))

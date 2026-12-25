@@ -117,9 +117,9 @@ export function RawMessageEditorPane({
   return (
     <section
       aria-label="原始消息录入区"
-      className="flex min-h-0 flex-col gap-2.5 rounded-xl border border-border bg-surface-group p-3.5 min-[920px]:w-[clamp(300px,31%,420px)] min-[920px]:shrink-0"
+      className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface-group max-[919px]:max-h-[42vh] min-[920px]:w-[clamp(300px,31%,420px)] min-[920px]:shrink-0 has-[textarea:focus-visible]:shadow-[var(--hig-focus-ring)]"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3.5 py-2.5">
         <h2 className="text-sm font-semibold text-foreground">原始消息</h2>
         <span className="text-xs text-muted-foreground">粘贴即解析</span>
       </div>
@@ -127,7 +127,7 @@ export function RawMessageEditorPane({
       {targetDate && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground tabular-nums"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-background/60 px-3.5 py-1.5 text-xs text-foreground tabular-nums"
         >
           <span>
             已定位补录日期：<strong>{targetDate}</strong>
@@ -147,7 +147,7 @@ export function RawMessageEditorPane({
         </div>
       )}
 
-      <div className="relative min-h-[220px] flex-1 overflow-hidden rounded-lg border border-border bg-input transition-[border-color,box-shadow] focus-within:border-[var(--hig-focus-border-input)] focus-within:shadow-[var(--hig-focus-ring-input)]">
+      <div className="relative min-h-[180px] flex-1 overflow-hidden bg-transparent">
         <div
           ref={backdropRef}
           aria-hidden="true"
@@ -203,12 +203,13 @@ export function RawMessageEditorPane({
         <textarea
           ref={textareaRef}
           data-slot="textarea"
+          data-borderless-canvas="true"
           aria-label="原始消息"
           value={text}
           disabled={disabled}
           placeholder="粘贴或输入生产消息，支持多条微信/企微聊天记录…"
           className={cn(
-            'relative z-10 h-full w-full resize-none overflow-y-auto overscroll-contain bg-transparent text-transparent caret-foreground outline-none placeholder:text-muted-foreground/60 selection:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50',
+            'relative z-10 h-full w-full resize-none overflow-y-auto overscroll-contain border-0 bg-transparent text-transparent caret-foreground outline-none placeholder:text-muted-foreground/60 selection:bg-primary/20 focus-visible:border-transparent focus-visible:shadow-none disabled:cursor-not-allowed disabled:opacity-50',
             SHARED_TEXT_LAYER_CLASS,
           )}
           onScroll={syncScroll}
@@ -225,7 +226,7 @@ export function RawMessageEditorPane({
         />
       </div>
 
-      <div className="flex h-7 shrink-0 items-center justify-between gap-2 text-xs text-muted-foreground">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-border/50 px-3.5 text-xs text-muted-foreground">
         <span className="truncate tabular-nums">
           {draftSavedAt ? '草稿已自动保存' : '支持多条消息与自动纠错'}
           {rows.length > 0 ? ` · ${rows.length} 行` : ''}
