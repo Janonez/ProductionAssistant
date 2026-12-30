@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Xml.Linq;
 
 namespace ProductionAssistant.Services;
@@ -7,6 +8,12 @@ public static class ScheduledTaskExecutable
 {
     public const string SidecarExecutableName = "ProductionAssistant.Sidecar.exe";
     private const string LegacyAppExecutableName = "ProductionAssistant.exe";
+    private const string MigrationStateFileName = "scheduled-tasks-migration-state.json";
+
+    private sealed record ScheduledTasksMigrationState(
+        string TargetExecutable,
+        string EnvironmentName,
+        string[] TaskNames);
 
     public static string? Resolve(string? baseDirectory = null, string? processPath = null)
     {
@@ -99,7 +106,14 @@ public static class ScheduledTaskExecutable
             var taskNames = candidateTaskNamesOverride ?? CollectCandidateTaskNames(currentEnvironment);
             if (taskNames.Count == 0) return;
 
+            var sortedTaskNames = taskNames.OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            var useFingerprint = backend is null && candidateTaskNamesOverride is null && string.IsNullOrWhiteSpace(targetExecutableOverride);
+            var statePath = Path.Combine(RuntimeEnvironment.DataDirectory, MigrationStateFileName);
+            if (useFingerprint && IsMigrationFingerprintCurrent(statePath, targetExecutable, currentEnvironment, sortedTaskNames))
+                return;
+
             var resolvedBackend = backend ?? SystemTaskScheduler.Default;
+            var allSucceeded = true;
             foreach (var taskName in taskNames)
             {
                 try
@@ -113,8 +127,14 @@ public static class ScheduledTaskExecutable
                 }
                 catch (Exception ex)
                 {
+                    allSucceeded = false;
                     log?.Invoke($"scheduled-task-migration-failed:{taskName}:{ex.GetType().Name}");
                 }
+            }
+
+            if (allSucceeded && useFingerprint)
+            {
+                SaveMigrationFingerprint(statePath, targetExecutable, currentEnvironment, sortedTaskNames);
             }
         }
         catch (Exception ex)
@@ -162,5 +182,47 @@ public static class ScheduledTaskExecutable
                 names.Add(TencentSheetTaskScheduler.TaskName(id, environmentName));
         }
         return names;
+    }
+
+    private static bool IsMigrationFingerprintCurrent(
+        string statePath,
+        string targetExecutable,
+        string environmentName,
+        string[] sortedTaskNames)
+    {
+        try
+        {
+            if (!File.Exists(statePath)) return false;
+            var state = JsonSerializer.Deserialize<ScheduledTasksMigrationState>(File.ReadAllText(statePath));
+            return state is not null &&
+                string.Equals(state.TargetExecutable, targetExecutable, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(state.EnvironmentName, environmentName, StringComparison.OrdinalIgnoreCase) &&
+                state.TaskNames.SequenceEqual(sortedTaskNames, StringComparer.Ordinal);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void SaveMigrationFingerprint(
+        string statePath,
+        string targetExecutable,
+        string environmentName,
+        string[] sortedTaskNames)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
+            var json = JsonSerializer.Serialize(new ScheduledTasksMigrationState(
+                targetExecutable,
+                environmentName,
+                sortedTaskNames));
+            File.WriteAllText(statePath, json);
+        }
+        catch
+        {
+            // Best-effort fingerprint persistence.
+        }
     }
 }

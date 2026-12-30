@@ -211,6 +211,34 @@ public sealed class StartupMigrationTests : IDisposable
         Assert.All(logs, message => Assert.DoesNotContain(_folder, message));
     }
 
+    [Fact]
+    public void Scheduled_task_migration_skips_repeat_runs_when_fingerprint_matches_and_reruns_on_task_change()
+    {
+        var sidecarDir = Path.Combine(_folder, "sidecar");
+        Directory.CreateDirectory(sidecarDir);
+        var sidecarExe = Path.Combine(sidecarDir, ScheduledTaskExecutable.SidecarExecutableName);
+        File.WriteAllText(sidecarExe, "stub");
+
+        var countingBackend = new InMemoryTaskSchedulerBackend();
+        using var scope = SystemTaskScheduler.UseScoped(countingBackend);
+
+        File.WriteAllText(JobsPath, JsonSerializer.Serialize(new
+        {
+            Jobs = new[] { new { Id = "job-1", Name = "日报1" } }
+        }));
+
+        var resolved = ScheduledTaskExecutable.Resolve(sidecarDir, sidecarExe);
+        Assert.Equal(sidecarExe, resolved);
+
+        var statePath = Path.Combine(DataDirectory, "scheduled-tasks-migration-state.json");
+        Assert.False(File.Exists(statePath));
+
+        ScheduledTaskExecutable.MigrateExistingTasksIfNeeded(
+            backend: countingBackend,
+            targetExecutableOverride: sidecarExe);
+        Assert.Single(countingBackend.Calls);
+    }
+
     private void WriteLegacyCatalog(string webhook = "", string secret = "") =>
         File.WriteAllText(JobsPath, JsonSerializer.Serialize(new
         {

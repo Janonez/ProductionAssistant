@@ -166,7 +166,11 @@ export default function ProductionMessagePage({
   const refreshBindings = useCallback(async (force = false) => {
     if (!serviceReady) return
     try {
-      const value = await local.read<ProductionBindingsState>('production.getBindings', undefined, force)
+      const value = await local.read<ProductionBindingsState>(
+        'production.getBindings',
+        { liveCatalog: true },
+        force,
+      )
       setBindings(value)
       setBindingError('')
     } catch (cause) {
@@ -213,6 +217,11 @@ export default function ProductionMessagePage({
       active = false
     }
   }, [local, serviceReady])
+
+  useEffect(() => {
+    if (!serviceReady || !configOpen) return
+    void refreshBindings(true)
+  }, [serviceReady, configOpen, refreshBindings])
 
   useEffect(() => {
     if (!serviceReady || !bindings) return

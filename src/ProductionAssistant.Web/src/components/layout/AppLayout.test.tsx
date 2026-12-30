@@ -94,7 +94,7 @@ describe('transplanted shadcn application shell', () => {
       expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')
     }
     const query = location.search
-    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-label="设置"]')!.click())
+    await act(async () => { container.querySelector<HTMLButtonElement>('.sidebar-bottom button[aria-label="设置"]')!.click(); await vi.dynamicImportSettled() })
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(new URLSearchParams(location.search).get('route')).toBe('settings')
     expect(new URLSearchParams(location.search).get('loadId')).toBe('document-one')

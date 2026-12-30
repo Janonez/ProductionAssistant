@@ -11,8 +11,8 @@ import type {
   WriteProductionRowsResult,
 } from './types'
 
-export async function getBindings(): Promise<ProductionBindingsState> {
-  return invoke<ProductionBindingsState>('production.getBindings')
+export async function getBindings(options?: { liveCatalog?: boolean }): Promise<ProductionBindingsState> {
+  return invoke<ProductionBindingsState>('production.getBindings', options)
 }
 
 export async function saveBindings(payload: SaveProductionBindingsPayload): Promise<{ saved: boolean }> {

@@ -258,6 +258,7 @@ async function main(){
     await checkHistoryNavLayout(page);
     assert.equal(await page.getByRole('button',{name:'集团填报',exact:true}).getAttribute('aria-current'),'page');
     const workbench=page.getByRole('region',{name:'集团填报工作台',exact:true});
+    await workbench.waitFor();
     assert.deepEqual(await workbench.getByRole('tab').allTextContents(),['概览','记录','配置']);
     assert.equal(await workbench.locator('.automation-list-page').count(),0);
     assert.equal(await workbench.getByRole('button',{name:'新建任务',exact:true}).count(),0);

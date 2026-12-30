@@ -27,6 +27,7 @@ public sealed partial class OperationDispatcher
             settings.TeableConfigured = false;
             BusinessDatabaseSettingsStore.Save(settings);
             InvalidateGroupSubmissionCatalogCache();
+            InvalidateProductionTableListCatalogCache();
             return SettingsResult("已清空 Teable 本地凭据。", settings);
         }
 
@@ -56,6 +57,7 @@ public sealed partial class OperationDispatcher
         settings.DataSourcesCachedAtUtc = DateTime.UtcNow;
         BusinessDatabaseSettingsStore.Save(settings);
         InvalidateGroupSubmissionCatalogCache();
+        InvalidateProductionTableListCatalogCache();
         settings.TeableConfigured = true;
         return SettingsResult(testResult.Message, settings);
     }

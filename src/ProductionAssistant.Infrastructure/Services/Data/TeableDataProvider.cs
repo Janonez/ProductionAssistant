@@ -63,7 +63,19 @@ public sealed class TeableDataProvider : IDataProvider
 
     public async Task<DataCatalog> GetCatalogAsync(
         DataConnectionProfile profile,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        await GetCatalogCoreAsync(profile, includeFieldsAndViews: true, cancellationToken);
+
+    /// <summary>Discovers namespaces and table IDs/names without fetching fields or views for every table.</summary>
+    public async Task<DataCatalog> GetTableListCatalogAsync(
+        DataConnectionProfile profile,
+        CancellationToken cancellationToken = default) =>
+        await GetCatalogCoreAsync(profile, includeFieldsAndViews: false, cancellationToken);
+
+    private async Task<DataCatalog> GetCatalogCoreAsync(
+        DataConnectionProfile profile,
+        bool includeFieldsAndViews,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(profile);
         try
@@ -71,13 +83,17 @@ public sealed class TeableDataProvider : IDataProvider
             using var client = _clientFactory(profile);
             var bases = await client.ReadAccessibleBasesAsync(cancellationToken);
             using var concurrency = new SemaphoreSlim(4);
-            var namespaces = new List<DataNamespaceSchema>(bases.Count);
+            var baseDescriptors = bases
+                .Select(baseNode => (
+                    Id: baseNode?["id"]?.GetValue<string>(),
+                    Name: baseNode?["name"]?.GetValue<string>()))
+                .Where(item => !string.IsNullOrWhiteSpace(item.Id))
+                .ToArray();
 
-            foreach (var baseNode in bases)
+            var namespaceTasks = baseDescriptors.Select(async baseItem =>
             {
-                var baseId = baseNode?["id"]?.GetValue<string>();
-                if (string.IsNullOrWhiteSpace(baseId)) continue;
-                var baseName = baseNode?["name"]?.GetValue<string>() ?? baseId;
+                var baseId = baseItem.Id!;
+                var baseName = baseItem.Name ?? baseId;
                 var tablesArray = await client.ReadTablesAsync(baseId, cancellationToken);
                 var tableDescriptors = tablesArray
                     .Select(item => (
@@ -85,6 +101,19 @@ public sealed class TeableDataProvider : IDataProvider
                         Name: item?["name"]?.GetValue<string>()))
                     .Where(item => !string.IsNullOrWhiteSpace(item.Id))
                     .ToArray();
+
+                if (!includeFieldsAndViews)
+                {
+                    var lightTables = tableDescriptors
+                        .Select(descriptor => new DataTableSchema(
+                            descriptor.Id!,
+                            descriptor.Name ?? descriptor.Id!,
+                            baseId,
+                            Array.Empty<DataFieldSchema>(),
+                            Array.Empty<DataViewSchema>()))
+                        .ToArray();
+                    return new DataNamespaceSchema(baseId, baseName, lightTables);
+                }
 
                 var tableTasks = tableDescriptors.Select(async descriptor =>
                 {
@@ -106,9 +135,10 @@ public sealed class TeableDataProvider : IDataProvider
                 }).ToArray();
 
                 var tables = await Task.WhenAll(tableTasks);
-                namespaces.Add(new(baseId, baseName, tables));
-            }
+                return new DataNamespaceSchema(baseId, baseName, tables);
+            }).ToArray();
 
+            var namespaces = await Task.WhenAll(namespaceTasks);
             return new(profile.ConnectionId, ProviderType, DateTimeOffset.UtcNow, namespaces);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
