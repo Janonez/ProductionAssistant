@@ -90,12 +90,16 @@ public sealed class GroupSubmissionRunsStore
             if (matchIndex < 0)
             {
                 var firstAttempt = attempt with { AttemptIndex = 1 };
+                var attribution = string.Equals(incoming.Status, "completed", StringComparison.Ordinal)
+                    ? null
+                    : GroupSubmissionSameDayStateDeriver.BuildFailureAttribution(incoming.Items, incoming.BlockingError);
                 merged = incoming with
                 {
                     Trigger = "scheduled",
                     UpdatedAt = incoming.FinishedAt,
                     NextRetryAt = nextRetryAt,
                     Attempts = [firstAttempt],
+                    FailureAttribution = attribution,
                 };
             }
             else
@@ -103,7 +107,13 @@ public sealed class GroupSubmissionRunsStore
                 var current = existing[matchIndex];
                 var mergedItems = MergeItems(current.Items, incoming.Items);
                 var summary = GroupSubmissionExecutionService.Summarize(mergedItems);
-                var overallStatus = GroupSubmissionExecutionService.DeriveOverallStatus(summary, incoming.BlockingError);
+                var effectiveBlocking = summary.Uncertain == 0 && summary.Failed == 0 && incoming.BlockingError is null
+                    ? null
+                    : incoming.BlockingError;
+                var overallStatus = GroupSubmissionExecutionService.DeriveOverallStatus(summary, effectiveBlocking);
+                var attribution = string.Equals(overallStatus, "completed", StringComparison.Ordinal)
+                    ? null
+                    : GroupSubmissionSameDayStateDeriver.BuildFailureAttribution(mergedItems, effectiveBlocking);
                 var existingAttempts = current.Attempts ?? [];
                 var nextAttempt = attempt with { AttemptIndex = existingAttempts.Length + 1 };
                 var updatedAt = string.IsNullOrWhiteSpace(incoming.UpdatedAt) ? incoming.FinishedAt : incoming.UpdatedAt;
@@ -120,7 +130,7 @@ public sealed class GroupSubmissionRunsStore
                     Trigger = "scheduled",
                     Status = overallStatus,
                     FinishedAt = incoming.FinishedAt,
-                    BlockingError = incoming.BlockingError,
+                    BlockingError = effectiveBlocking,
                     Summary = summary,
                     Diagnostics = current.Diagnostics with
                     {
@@ -130,6 +140,7 @@ public sealed class GroupSubmissionRunsStore
                     UpdatedAt = updatedAt,
                     NextRetryAt = nextRetryAt,
                     Attempts = [.. existingAttempts, nextAttempt],
+                    FailureAttribution = attribution,
                 };
             }
 
@@ -321,6 +332,11 @@ public sealed class GroupSubmissionRunsStore
                 var existing = merged[existingIndex];
                 if (string.Equals(existing.Status, "completed", StringComparison.Ordinal))
                     continue;
+                if (string.Equals(existing.Status, "already_same", StringComparison.Ordinal) &&
+                    incoming.Status is not ("completed" or "already_same"))
+                {
+                    continue;
+                }
                 merged[existingIndex] = incoming;
             }
             else

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ProductionAssistant.Models;
 
 public sealed record GroupSubmissionExecuteRunRequest(
@@ -26,6 +28,12 @@ public sealed record GroupSubmissionRunSummary(
 public sealed record GroupSubmissionRunDiagnostics(
     bool ClosedPreviewWindow);
 
+public sealed record GroupSubmissionFailureAttribution(
+    string[] PendingVerificationItems,
+    string[] NotWrittenItems,
+    string[] PreWriteFailedItems,
+    string SummaryText);
+
 public sealed record GroupSubmissionRunItem(
     string BusinessId,
     string BusinessName,
@@ -40,7 +48,10 @@ public sealed record GroupSubmissionRunItem(
     string? OriginalFingerprint,
     string? WriteStage,
     string? ErrorCode,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RawErrorCode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RawErrorMessage = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? RecoveredByReadback = null);
 
 public sealed record GroupSubmissionRunAttempt(
     int AttemptIndex,
@@ -72,7 +83,8 @@ public sealed record GroupSubmissionRunRecord(
     GroupSubmissionRunItem[] Items,
     string? UpdatedAt = null,
     string? NextRetryAt = null,
-    GroupSubmissionRunAttempt[]? Attempts = null);
+    GroupSubmissionRunAttempt[]? Attempts = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GroupSubmissionFailureAttribution? FailureAttribution = null);
 
 public sealed record GroupSubmissionAuthorizeConflictResult(
     string Mode,

@@ -27,7 +27,10 @@ public sealed class GroupSubmissionExecutionService
         string? WriteStage,
         string? ErrorCode,
         string? ErrorMessage,
-        GroupSubmissionPlanExistingCell? VerifiedAfter);
+        GroupSubmissionPlanExistingCell? VerifiedAfter,
+        string? RawErrorCode,
+        string? RawErrorMessage,
+        bool? RecoveredByReadback);
 
     private readonly Func<JsonObject, CancellationToken, Task<JsonElement>> _workerCall;
     private readonly GroupSubmissionPlanStore _planStore;
@@ -262,6 +265,9 @@ public sealed class GroupSubmissionExecutionService
             var finishedIso = _utcNowProvider().ToString("O", CultureInfo.InvariantCulture);
             var summary = Summarize(runItems);
             var overallStatus = DeriveOverallStatus(summary, blockingError);
+            var failureAttribution = string.Equals(overallStatus, "completed", StringComparison.Ordinal)
+                ? null
+                : GroupSubmissionSameDayStateDeriver.BuildFailureAttribution(runItems, blockingError);
             var runId = $"run-{startedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..31];
 
             var record = new GroupSubmissionRunRecord(
@@ -283,7 +289,8 @@ public sealed class GroupSubmissionExecutionService
                 Summary: summary,
                 Diagnostics: new GroupSubmissionRunDiagnostics(closedPreviewWindow),
                 Items: runItems,
-                UpdatedAt: finishedIso);
+                UpdatedAt: finishedIso,
+                FailureAttribution: failureAttribution);
 
             return persistToStore ? _runsStore.Append(record) : record;
         }
@@ -457,6 +464,9 @@ public sealed class GroupSubmissionExecutionService
                             ErrorCode = workerItem.ErrorCode,
                             ErrorMessage = workerItem.ErrorMessage,
                             VerifiedAfter = workerItem.VerifiedAfter ?? current.VerifiedAfter,
+                            RawErrorCode = workerItem.RawErrorCode ?? current.RawErrorCode,
+                            RawErrorMessage = workerItem.RawErrorMessage ?? current.RawErrorMessage,
+                            RecoveredByReadback = workerItem.RecoveredByReadback ?? current.RecoveredByReadback,
                         };
                     }
                     else
@@ -482,6 +492,9 @@ public sealed class GroupSubmissionExecutionService
                 if (summary.Uncertain == 0 && summary.Failed == 0 && workerBlockingError is null)
                     overallBlocking = null;
                 var overallStatus = DeriveOverallStatus(summary, overallBlocking);
+                var failureAttribution = string.Equals(overallStatus, "completed", StringComparison.Ordinal)
+                    ? null
+                    : GroupSubmissionSameDayStateDeriver.BuildFailureAttribution(updatedItems, overallBlocking);
 
                 return latest with
                 {
@@ -495,6 +508,7 @@ public sealed class GroupSubmissionExecutionService
                         ClosedPreviewWindow = latest.Diagnostics.ClosedPreviewWindow || (workerResult?.ClosedPreviewWindow ?? false)
                     },
                     Items = updatedItems,
+                    FailureAttribution = failureAttribution,
                 };
             });
 
@@ -619,12 +633,26 @@ public sealed class GroupSubmissionExecutionService
                 var writeStage = itemEl.TryGetProperty("writeStage", out var wsEl) && wsEl.ValueKind == JsonValueKind.String ? wsEl.GetString() : null;
                 var errorCode = itemEl.TryGetProperty("errorCode", out var ecEl) && ecEl.ValueKind == JsonValueKind.String ? ecEl.GetString() : null;
                 var errorMessage = itemEl.TryGetProperty("errorMessage", out var emEl) && emEl.ValueKind == JsonValueKind.String ? emEl.GetString() : null;
+                var rawErrorCode = itemEl.TryGetProperty("rawErrorCode", out var recEl) && recEl.ValueKind == JsonValueKind.String ? recEl.GetString() : null;
+                var rawErrorMessage = itemEl.TryGetProperty("rawErrorMessage", out var remEl) && remEl.ValueKind == JsonValueKind.String ? remEl.GetString() : null;
+                bool? recoveredByReadback = itemEl.TryGetProperty("recoveredByReadback", out var rbrEl) && rbrEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? rbrEl.GetBoolean()
+                    : null;
 
                 GroupSubmissionPlanExistingCell? verifiedAfter = null;
                 if (itemEl.TryGetProperty("verifiedAfter", out var vaEl) && vaEl.ValueKind == JsonValueKind.Object)
                     verifiedAfter = vaEl.Deserialize<GroupSubmissionPlanExistingCell>(JsonOptions);
 
-                map[businessId] = new WorkerWriteItemResult(businessId, status, writeStage, errorCode, errorMessage, verifiedAfter);
+                map[businessId] = new WorkerWriteItemResult(
+                    businessId,
+                    status,
+                    writeStage,
+                    errorCode,
+                    errorMessage,
+                    verifiedAfter,
+                    rawErrorCode,
+                    rawErrorMessage,
+                    recoveredByReadback);
             }
         }
 
@@ -658,6 +686,9 @@ public sealed class GroupSubmissionExecutionService
                     ErrorCode = workerItem.ErrorCode,
                     ErrorMessage = workerItem.ErrorMessage,
                     VerifiedAfter = workerItem.VerifiedAfter,
+                    RawErrorCode = workerItem.RawErrorCode,
+                    RawErrorMessage = workerItem.RawErrorMessage,
+                    RecoveredByReadback = workerItem.RecoveredByReadback,
                 };
             }
             else
