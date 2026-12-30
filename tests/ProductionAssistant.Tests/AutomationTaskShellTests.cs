@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using ProductionAssistant.Automation;
 using ProductionAssistant.Services;
@@ -25,35 +27,35 @@ public sealed class AutomationTaskShellTests
     public async Task Registry_builds_the_task_index_from_handler_owned_storage()
     {
         var daily = new StubTaskType("daily_report", "daily-1");
-        var notion = new StubTaskType("notion_fill", "notion-1");
-        var registry = new AutomationTaskHandlerRegistry([daily, notion]);
+        var databaseFill = new StubTaskType("database_fill", "database-1");
+        var registry = new AutomationTaskHandlerRegistry([daily, databaseFill]);
 
         var tasks = await registry.ListTasksAsync();
 
-        Assert.Equal(["daily-1", "notion-1"], tasks.Select(task => task.Id));
+        Assert.Equal(["daily-1", "database-1"], tasks.Select(task => task.Id));
         Assert.Same(daily, await registry.GetHandlerByTaskIdAsync("daily-1"));
-        Assert.Same(notion, await registry.GetHandlerByTaskIdAsync("notion-1"));
+        Assert.Same(databaseFill, await registry.GetHandlerByTaskIdAsync("database-1"));
     }
 
     [Fact]
     public async Task Runner_dispatches_execution_without_knowing_task_business_logic()
     {
         var daily = new StubTaskType("daily_report", "daily-1");
-        var notion = new StubTaskType("notion_fill", "notion-1");
-        var runner = new AutomationTaskRunner(new([daily, notion]));
+        var databaseFill = new StubTaskType("database_fill", "database-1");
+        var runner = new AutomationTaskRunner(new([daily, databaseFill]), CreateOfflineNotificationService());
 
-        var run = await runner.RunAsync("notion_fill", "notion-1");
+        var run = await runner.RunAsync("database_fill", "database-1");
 
         Assert.Equal(17, run.Result.ExitCode);
         Assert.Null(daily.LastContext);
-        Assert.Equal("notion-1", notion.LastContext?.TaskId);
+        Assert.Equal("database-1", databaseFill.LastContext?.TaskId);
     }
 
     [Fact]
     public async Task Adding_a_task_type_requires_only_registry_registration()
     {
         var futureTask = new StubTaskType("future_task", "future-1");
-        var runner = new AutomationTaskRunner(new([futureTask]));
+        var runner = new AutomationTaskRunner(new([futureTask]), CreateOfflineNotificationService());
 
         var run = await runner.RunByIdAsync("future-1");
 
@@ -66,8 +68,8 @@ public sealed class AutomationTaskShellTests
     public async Task Runtime_index_rejects_the_same_task_id_from_two_sources()
     {
         var daily = new StubTaskType("daily_report", "same-id");
-        var notion = new StubTaskType("notion_fill", "same-id");
-        var registry = new AutomationTaskHandlerRegistry([daily, notion]);
+        var databaseFill = new StubTaskType("database_fill", "same-id");
+        var registry = new AutomationTaskHandlerRegistry([daily, databaseFill]);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => registry.GetHandlerByTaskIdAsync("same-id"));
@@ -110,5 +112,17 @@ public sealed class AutomationTaskShellTests
         private AutomationTaskSummary Summary(string id) => new(
             TaskType, TaskType, id, id, "17:30", false, true,
             "ready", "", "", "暂无运行记录");
+    }
+
+    private static NotificationService CreateOfflineNotificationService() =>
+        new(new FeishuNotificationClient(new HttpClient(new NoNetworkHandler())));
+
+    private sealed class NoNetworkHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"code\":0,\"msg\":\"ok\"}")
+            });
     }
 }

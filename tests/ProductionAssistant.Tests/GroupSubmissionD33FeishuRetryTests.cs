@@ -215,6 +215,7 @@ public sealed class GroupSubmissionD33FeishuRetryTests : IDisposable
         using var payloadDoc = JsonDocument.Parse("{\"mode\":\"feishu_safe_retry\",\"documentId\":\"doc-safe-1\",\"targetDate\":\"2026-12-29\"}");
 
         var result = await dispatcher.ExecuteGroupSubmissionRunAsync(payloadDoc.RootElement, CancellationToken.None);
+        await dispatcher.DrainPendingNotificationsAsync(TimeSpan.FromSeconds(5));
         Assert.Equal("completed", result.Status);
         Assert.Equal("2026-12-29", result.TargetDate);
     }
