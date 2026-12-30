@@ -295,3 +295,10 @@ test('tray menu enforces Production-only autostart and full graceful quit', asyn
   assert.equal(prod.sidecarInstance.shutdownCalls, 1);
   assert.deepEqual(prod.exitCalls, [0]);
 });
+
+test('before-quit stops feishuWsManager before shutting down sidecar', async () => {
+  const mainSource = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const stopIdx = mainSource.indexOf('feishuWsManager?.stop?.()');
+  const shutdownIdx = mainSource.indexOf('client?.shutdown()');
+  assert.ok(stopIdx > 0 && shutdownIdx > stopIdx, 'feishuWsManager.stop must run serially before client.shutdown');
+});

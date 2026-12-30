@@ -37,7 +37,6 @@ test('feishu-ws-runtime manages 4 states and restricts card callbacks to safe re
     onStateChange: state => states.push(state.status),
     invokeSidecar: async (operation, payload) => {
       sidecarCalls.push({ operation, payload });
-      if (operation === 'groupSubmission.prepareRun') return { planToken: 'plan-safe-1' };
       return { status: 'completed' };
     },
   });
@@ -52,7 +51,7 @@ test('feishu-ws-runtime manages 4 states and restricts card callbacks to safe re
   assert.equal(wsStarted, 1);
   assert.deepEqual(states.slice(0, 3), ['unconfigured', 'connecting', 'connected']);
 
-  // 3. Safe retry action allowed -> invokes prepareRun + executeRun(conflictDecisions: null), never authorizeConflict
+  // 3. Safe retry action allowed -> invokes single executeRun(mode: feishu_safe_retry), never authorizeConflict
   const retryToast = await registeredHandlers['card.action.trigger']({
     action: {
       value: {
@@ -67,9 +66,12 @@ test('feishu-ws-runtime manages 4 states and restricts card callbacks to safe re
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.deepEqual(
     sidecarCalls.map(c => c.operation),
-    ['groupSubmission.prepareRun', 'groupSubmission.executeRun'],
+    ['groupSubmission.executeRun'],
   );
-  assert.equal(sidecarCalls[1].payload.conflictDecisions, null);
+  assert.equal(sidecarCalls[0].payload.mode, 'feishu_safe_retry');
+  assert.equal(sidecarCalls[0].payload.documentId, 'doc-1');
+  assert.equal(sidecarCalls[0].payload.targetDate, '2026-12-15');
+  assert.deepEqual(sidecarCalls[0].payload.businessIds, ['b1']);
 
   // 4. Non-allowlisted / dangerous actions must be rejected
   const beforeCount = sidecarCalls.length;

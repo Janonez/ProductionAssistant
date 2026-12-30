@@ -149,6 +149,13 @@ export type GroupSubmissionRunDiagnostics = {
   closedPreviewWindow: boolean
 }
 
+export type GroupSubmissionFailureAttribution = {
+  pendingVerificationItems: string[]
+  notWrittenItems: string[]
+  preWriteFailedItems: string[]
+  summaryText: string
+}
+
 export type GroupSubmissionRunItem = {
   businessId: string
   businessName: string
@@ -165,6 +172,9 @@ export type GroupSubmissionRunItem = {
   writeStage?: string | null
   errorCode?: string | null
   errorMessage?: string | null
+  rawErrorCode?: string | null
+  rawErrorMessage?: string | null
+  recoveredByReadback?: boolean | null
 }
 
 export type GroupSubmissionRunAttempt = {
@@ -199,6 +209,7 @@ export type GroupSubmissionRunRecord = {
   summary: GroupSubmissionRunSummary
   diagnostics: GroupSubmissionRunDiagnostics
   items: GroupSubmissionRunItem[]
+  failureAttribution?: GroupSubmissionFailureAttribution | null
 }
 
 export type GroupSubmissionAuthorizeConflictResult = {

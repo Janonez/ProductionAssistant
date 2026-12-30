@@ -13,7 +13,9 @@ import { useGlobalConnections } from '../settings/useGlobalConnections'
 import { SubmissionWorkbench } from './SubmissionWorkbench'
 import { SubmissionSettings } from './SubmissionSettings'
 import { SubmissionHistory } from './SubmissionHistory'
+import { VerifyAndBackfillDialog } from './VerifyAndBackfillDialog'
 import { useSubmissionConfiguration } from './useSubmissionConfiguration'
+import type { BackfillContext } from './state'
 import {
   checkNextMonthWeldReminder,
   invalidateWeldMonthReminderCache,
@@ -71,6 +73,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
   const [preparing, setPreparing] = useState(false)
   const [writing, setWriting] = useState(false)
   const [openingDocument, setOpeningDocument] = useState(false)
+  const [backfillTarget, setBackfillTarget] = useState<BackfillContext | null>(null)
   const [recentRuns, setRecentRuns] = useState<GroupSubmissionRunRecord[]>(
     () => selectedId
       ? local.peek<{ runs: GroupSubmissionRunRecord[] }>('groupSubmission.getRuns', { documentId: selectedId })?.runs ?? []
@@ -548,6 +551,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
               onPrepareRun={() => { void handlePrepareRun() }}
               onExecuteRun={() => { void handleExecuteRun() }}
               onAuthorizeRunConflicts={(runId, decisions) => { void handleAuthorizeRunConflicts(runId, decisions) }}
+              onOpenBackfill={backfill => { setBackfillTarget(backfill) }}
               onRetryUnwritten={businessIds => { void handlePrepareRun(businessIds) }}
               onDateChange={handleDateChange}
               onResetDate={handleResetDate}
@@ -566,6 +570,7 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
                 id={selectedId || undefined}
                 refreshNonce={historyRefreshNonce}
                 onLoadingChange={setHistoryLoading}
+                onOpenBackfill={backfill => { setBackfillTarget(backfill) }}
               />
             )}
           </TabsContent>
@@ -584,6 +589,27 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
           </TabsContent>
         </Tabs>
       </section>
+      <VerifyAndBackfillDialog
+        open={!!backfillTarget}
+        onOpenChange={open => { if (!open) setBackfillTarget(null) }}
+        documentId={selectedId || undefined}
+        targetDate={backfillTarget?.targetDate ?? displayDate ?? ''}
+        hasDocumentUrl={Boolean(plan?.document?.documentUrl?.trim() || job?.config?.documentUrl?.trim())}
+        candidateBusinessIds={backfillTarget?.businessIds ?? []}
+        uncertainBusinessIds={backfillTarget?.uncertainBusinessIds ?? []}
+        notWrittenBusinessIds={backfillTarget?.notWrittenBusinessIds ?? []}
+        onOpenDocument={handleOpenDocument}
+        onCompleted={run => {
+          void refreshRuns()
+          setPlan(null)
+          setConflictDecisions({})
+          if (run.status === 'completed' || run.status === 'succeeded') {
+            setActiveRun(null)
+          } else {
+            setActiveRun(run)
+          }
+        }}
+      />
     </PageShell>
   )
 }

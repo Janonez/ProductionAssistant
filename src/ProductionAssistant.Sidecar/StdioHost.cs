@@ -65,8 +65,9 @@ internal sealed class StdioHost : IBridgeHost
             _dispatcher.CancelAll();
             tasks.Add(schedulerTask);
             var completion = Task.WhenAll(tasks);
-            if (await Task.WhenAny(completion, Task.Delay(TimeSpan.FromSeconds(10))) != completion)
-                Mark("等待在途请求超过 10 秒，宿主结束。");
+            if (await Task.WhenAny(completion, Task.Delay(TimeSpan.FromSeconds(6))) != completion)
+                Mark("等待在途请求超过 6 秒，准备排空通知。");
+            await _dispatcher.DrainPendingNotificationsAsync(TimeSpan.FromSeconds(4), CancellationToken.None);
             await AutomationLauncher.ShutdownAsync();
         }
         return 0;
