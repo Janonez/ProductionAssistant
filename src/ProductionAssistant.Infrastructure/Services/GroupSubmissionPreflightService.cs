@@ -8,7 +8,6 @@ namespace ProductionAssistant.Services;
 
 public sealed class GroupSubmissionPreflightService
 {
-    private const double EquivalenceTolerance = 1e-6;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private sealed record FetchedSourceOutcome(
@@ -687,48 +686,8 @@ public sealed class GroupSubmissionPreflightService
         return value.ToString("G15", CultureInfo.InvariantCulture);
     }
 
-    internal static bool AreValuesEquivalent(double sourceNumber, GroupSubmissionPlanExistingCell existing)
-    {
-        if (TryParseFiniteNumber(existing.RawValue, out var existingRaw))
-            return Math.Abs(sourceNumber - existingRaw) < EquivalenceTolerance;
-
-        if (TryParseFiniteNumber(existing.DisplayText, out var existingDisplay))
-            return Math.Abs(sourceNumber - existingDisplay) < EquivalenceTolerance;
-
-        return false;
-    }
-
-    private static bool TryParseFiniteNumber(string? text, out double value)
-    {
-        value = 0d;
-        if (string.IsNullOrWhiteSpace(text))
-            return false;
-
-        var trimmed = text.Replace("\u200B", string.Empty, StringComparison.Ordinal)
-            .Replace("\u200C", string.Empty, StringComparison.Ordinal)
-            .Replace("\u200D", string.Empty, StringComparison.Ordinal)
-            .Replace("\uFEFF", string.Empty, StringComparison.Ordinal)
-            .Trim();
-        if (trimmed.Length == 0)
-            return false;
-
-        // Accounting zero representation in spreadsheets (e.g., "-", "—", "–").
-        if (trimmed is "-" or "—" or "–")
-        {
-            value = 0d;
-            return true;
-        }
-
-        const NumberStyles styles = NumberStyles.Float | NumberStyles.AllowThousands;
-        if (decimal.TryParse(trimmed, styles, CultureInfo.InvariantCulture, out var decValue))
-        {
-            value = (double)decValue;
-            return double.IsFinite(value);
-        }
-
-        return double.TryParse(trimmed, styles, CultureInfo.InvariantCulture, out value) &&
-               double.IsFinite(value);
-    }
+    internal static bool AreValuesEquivalent(double sourceNumber, GroupSubmissionPlanExistingCell existing) =>
+        GroupSubmissionCellValueComparer.MatchesTargetValue(sourceNumber, null, existing);
 
     private static GroupSubmissionPlanSummary Summarize(GroupSubmissionPlanItem[] items)
     {

@@ -226,13 +226,13 @@ public sealed class GroupSubmissionRetryEngineTests : IDisposable
             {
                 call++;
                 return Task.FromResult(call == 1
-                    ? MakePlan(null, "2026-12-15", [MissingItem("b1", "下料")])
-                    : MakePlan("plan-2", "2026-12-15", [ReadyItem("b1", "下料")]));
+                    ? MakePlan(null, "2026-12-15", [MissingItem("b1", "下料"), MissingItem("b2", "焊接")])
+                    : MakePlan("plan-2", "2026-12-15", [ReadyItem("b2", "焊接")]));
             },
             executeRunAsync: (req, ct) =>
             {
                 var iso = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
-                return Task.FromResult(MakeRunRecord("run-sched-exec", "2026-12-15", "completed", iso, [RunItem("b1", "下料", "completed")]));
+                return Task.FromResult(MakeRunRecord("run-sched-exec", "2026-12-15", "completed", iso, [RunItem("b2", "焊接", "completed")]));
             },
             runsStore: runsStore,
             timeProvider: clock,
@@ -241,7 +241,7 @@ public sealed class GroupSubmissionRetryEngineTests : IDisposable
 
         await engine.TickAsync(); // 08:40 scheduled attempt 1 (next retry 11:00)
 
-        // 09:30 manual run
+        // 09:30 manual run completes b1 (b2 still missing, so 11:00 scheduled retry still runs for b2)
         var manualIso = new DateTimeOffset(2026, 12, 16, 9, 30, 0, TimeSpan.FromHours(8)).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
         runsStore.Append(MakeRunRecord("run-manual-0930", "2026-12-15", "completed", manualIso, [RunItem("b1", "下料", "completed")], trigger: "manual"));
 

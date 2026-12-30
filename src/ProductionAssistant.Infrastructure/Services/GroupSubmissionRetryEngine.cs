@@ -51,6 +51,8 @@ public sealed class GroupSubmissionRetryEngine
         "ProfileBusy",
         "PlanExecuting",
         "RecorderBusy",
+        "LocalCommitMismatch",
+        "AbortedAfterUncertainWrite",
     };
 
     private readonly Func<CancellationToken, Task<(GroupSubmissionConfigurationView Configuration, GroupSubmissionDocument? Document, string? DocumentUrl, string? DocumentName)>> _contextLoader;
@@ -192,12 +194,22 @@ public sealed class GroupSubmissionRetryEngine
 
                 if (nowUtc >= nextRetryAt)
                 {
-                    var retryableIds = GetRetryableBusinessIds(run);
-                    if (retryableIds.Length == 0 && !IsBlockingErrorRetryable(run.BlockingError))
+                    var derived = GroupSubmissionSameDayStateDeriver.Derive(
+                        document.Id,
+                        run.TargetDate,
+                        existingRuns,
+                        IsItemRetryable,
+                        IsBlockingErrorRetryable);
+
+                    if (derived.IsCompleted || !derived.ShouldContinueRetry)
                     {
                         _runsStore.ClearNextRetryAt(run.RunId);
                         continue;
                     }
+
+                    var uncertainItemsToReconcile = derived.UncertainBusinessIds
+                        .Select(id => derived.EffectiveItemsByBusinessId[id])
+                        .ToArray();
 
                     await RunScheduledAttemptInternalAsync(
                         configuration,
@@ -205,10 +217,11 @@ public sealed class GroupSubmissionRetryEngine
                         documentUrl,
                         documentName,
                         run.TargetDate,
-                        retryableIds.Length > 0 ? retryableIds : null,
+                        derived.RetryableBusinessIds.Length > 0 ? derived.RetryableBusinessIds : null,
                         triggerReason: "retry",
                         scheduledDate: runScheduledDate,
-                        cancellationToken);
+                        cancellationToken,
+                        uncertainItemsToReconcile);
                     return;
                 }
             }
@@ -358,7 +371,8 @@ public sealed class GroupSubmissionRetryEngine
         string[]? businessIds,
         string triggerReason,
         DateOnly scheduledDate,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        GroupSubmissionRunItem[]? uncertainItemsToReconcile = null)
     {
         var startedAt = _timeProvider.GetUtcNow();
         var startedIso = startedAt.ToString("O", CultureInfo.InvariantCulture);
@@ -389,34 +403,100 @@ public sealed class GroupSubmissionRetryEngine
             {
                 record = await _exclusiveExecuteGate(async ct =>
                 {
-                    var plan = await _prepareRunAsync(
-                        new GroupSubmissionPrepareRunRequest(
-                            TargetDate: targetDateText,
-                            BusinessIds: businessIds,
-                            Trigger: "scheduled",
-                            DocumentId: document.Id),
+                    var hasConfiguredBusinesses = configuration.Businesses.Length > 0;
+                    var configuredIds = hasConfiguredBusinesses
+                        ? configuration.Businesses.Select(b => b.Id).ToHashSet(StringComparer.Ordinal)
+                        : null;
+
+                    var reconciledItems = new List<GroupSubmissionRunItem>();
+                    if (uncertainItemsToReconcile is { Length: > 0 })
+                    {
+                        var reconcilableUncertain = new List<GroupSubmissionRunItem>();
+                        foreach (var item in uncertainItemsToReconcile)
+                        {
+                            if (configuredIds is not null && !configuredIds.Contains(item.BusinessId))
+                            {
+                                var deletedResult = GroupSubmissionReconciler.ReconcileItem(item, currentPlanItem: null);
+                                reconciledItems.Add(GroupSubmissionReconciler.ApplyReconciliation(item, deletedResult));
+                            }
+                            else
+                            {
+                                reconcilableUncertain.Add(item);
+                            }
+                        }
+
+                        if (reconcilableUncertain.Count > 0)
+                        {
+                            // Strictly read-only preflight for uncertain items; NEVER pass this PlanToken to _executeRunAsync.
+                            var reconcilePlan = await _prepareRunAsync(
+                                new GroupSubmissionPrepareRunRequest(
+                                    TargetDate: targetDateText,
+                                    BusinessIds: reconcilableUncertain.Select(i => i.BusinessId).ToArray(),
+                                    Trigger: "scheduled",
+                                    DocumentId: document.Id),
+                                configuration,
+                                document,
+                                documentUrl,
+                                ct);
+
+                            var planItemsById = reconcilePlan.Items.ToDictionary(p => p.BusinessId, StringComparer.Ordinal);
+                            foreach (var item in reconcilableUncertain)
+                            {
+                                planItemsById.TryGetValue(item.BusinessId, out var currentPlanItem);
+                                var reconciled = GroupSubmissionReconciler.ReconcileItem(item, currentPlanItem);
+                                reconciledItems.Add(GroupSubmissionReconciler.ApplyReconciliation(item, reconciled));
+                            }
+                        }
+                    }
+
+                    var filteredWriteIds = configuredIds is not null && businessIds is not null
+                        ? businessIds.Where(configuredIds.Contains).ToArray()
+                        : businessIds;
+                    GroupSubmissionRunRecord? writeRecord = null;
+                    if (filteredWriteIds is null || filteredWriteIds.Length > 0)
+                    {
+                        var plan = await _prepareRunAsync(
+                            new GroupSubmissionPrepareRunRequest(
+                                TargetDate: targetDateText,
+                                BusinessIds: filteredWriteIds,
+                                Trigger: "scheduled",
+                                DocumentId: document.Id),
+                            configuration,
+                            document,
+                            documentUrl,
+                            ct);
+
+                        if (string.IsNullOrWhiteSpace(plan.PlanToken))
+                        {
+                            var finishedAt = _timeProvider.GetUtcNow();
+                            writeRecord = BuildRecordFromPlan(
+                                plan,
+                                configuration.Revision,
+                                document,
+                                documentUrl,
+                                documentName,
+                                startedAt,
+                                finishedAt);
+                        }
+                        else
+                        {
+                            // Scheduled runs never auto-overwrite conflicts; conflict_ask items become conflict_pending.
+                            writeRecord = await _executeRunAsync(
+                                new GroupSubmissionExecuteRunRequest(plan.PlanToken, ConflictDecisions: null),
+                                ct);
+                        }
+                    }
+
+                    return CombineReconciledAndWriteRecord(
+                        reconciledItems,
+                        writeRecord,
                         configuration,
                         document,
                         documentUrl,
-                        ct);
-
-                    if (string.IsNullOrWhiteSpace(plan.PlanToken))
-                    {
-                        var finishedAt = _timeProvider.GetUtcNow();
-                        return BuildRecordFromPlan(
-                            plan,
-                            configuration.Revision,
-                            document,
-                            documentUrl,
-                            documentName,
-                            startedAt,
-                            finishedAt);
-                    }
-
-                    // Scheduled runs never auto-overwrite conflicts; conflict_ask items become conflict_pending.
-                    return await _executeRunAsync(
-                        new GroupSubmissionExecuteRunRequest(plan.PlanToken, ConflictDecisions: null),
-                        ct);
+                        documentName,
+                        targetDateText,
+                        startedAt,
+                        _timeProvider.GetUtcNow());
                 }, cancellationToken);
             }
             catch (Exception ex) when (IsBusyException(ex))
@@ -624,25 +704,21 @@ public sealed class GroupSubmissionRetryEngine
         DateOnly scheduledDate,
         DateTimeOffset nowUtc)
     {
-        // Merge check: check if this attempt has any retryable items or retryable global error.
-        // Note: if UpsertScheduledRun merges with an existing run, we check what remains retryable
-        // on the combined run as well, or rely on the fact that only retryable items were retried.
-        var existingSameDay = _runsStore.ReadAll().FirstOrDefault(r =>
-            string.Equals(r.DocumentId?.Trim(), latestAttemptRecord.DocumentId?.Trim(), StringComparison.Ordinal) &&
-            string.Equals(r.TargetDate?.Trim(), latestAttemptRecord.TargetDate?.Trim(), StringComparison.Ordinal) &&
-            string.Equals(r.Trigger, "scheduled", StringComparison.OrdinalIgnoreCase));
+        var sameDayRuns = _runsStore.ReadAll()
+            .Where(r =>
+                string.Equals(r.DocumentId?.Trim(), latestAttemptRecord.DocumentId?.Trim(), StringComparison.Ordinal) &&
+                string.Equals(r.TargetDate?.Trim(), latestAttemptRecord.TargetDate?.Trim(), StringComparison.Ordinal))
+            .Append(latestAttemptRecord)
+            .ToArray();
 
-        var hasRetryable = GetRetryableBusinessIds(latestAttemptRecord).Length > 0 ||
-                           (latestAttemptRecord.Items.Length == 0 && IsBlockingErrorRetryable(latestAttemptRecord.BlockingError));
+        var derived = GroupSubmissionSameDayStateDeriver.Derive(
+            latestAttemptRecord.DocumentId ?? string.Empty,
+            latestAttemptRecord.TargetDate ?? string.Empty,
+            sameDayRuns,
+            IsItemRetryable,
+            IsBlockingErrorRetryable);
 
-        if (!hasRetryable && existingSameDay is not null && latestAttemptRecord.Items.Length > 0)
-        {
-            // Check if any OTHER item from earlier attempts is still retryable and wasn't part of this subset.
-            var latestIds = latestAttemptRecord.Items.Select(i => i.BusinessId).ToHashSet(StringComparer.Ordinal);
-            hasRetryable = existingSameDay.Items.Any(i => !latestIds.Contains(i.BusinessId) && IsItemRetryable(i));
-        }
-
-        if (!hasRetryable)
+        if (!derived.ShouldContinueRetry)
             return null;
 
         var cutoffUtc = ResolveInclusiveCutoffUtc(scheduledDate, rules.RetryUntil);
@@ -654,6 +730,86 @@ public sealed class GroupSubmissionRetryEngine
             return null;
 
         return candidate.ToString("O", CultureInfo.InvariantCulture);
+    }
+
+    private static GroupSubmissionRunRecord CombineReconciledAndWriteRecord(
+        List<GroupSubmissionRunItem> reconciledItems,
+        GroupSubmissionRunRecord? writeRecord,
+        GroupSubmissionConfigurationView configuration,
+        GroupSubmissionDocument document,
+        string? documentUrl,
+        string? documentName,
+        string targetDateText,
+        DateTimeOffset startedAt,
+        DateTimeOffset finishedAt)
+    {
+        if (reconciledItems.Count == 0 && writeRecord is not null)
+            return writeRecord;
+
+        var combinedItems = new List<GroupSubmissionRunItem>(reconciledItems.Count + (writeRecord?.Items.Length ?? 0));
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        if (writeRecord is not null)
+        {
+            foreach (var item in writeRecord.Items)
+            {
+                if (seenIds.Add(item.BusinessId))
+                    combinedItems.Add(item);
+            }
+        }
+
+        foreach (var item in reconciledItems)
+        {
+            if (seenIds.Add(item.BusinessId))
+                combinedItems.Add(item);
+        }
+
+        var itemsArray = combinedItems.ToArray();
+        var summary = GroupSubmissionExecutionService.Summarize(itemsArray);
+        var rawBlockingError = writeRecord?.BlockingError;
+        var effectiveBlocking = summary.Uncertain == 0 && summary.Failed == 0 && rawBlockingError is null
+            ? null
+            : rawBlockingError;
+        var overallStatus = GroupSubmissionExecutionService.DeriveOverallStatus(summary, effectiveBlocking);
+        var attribution = string.Equals(overallStatus, "completed", StringComparison.Ordinal)
+            ? null
+            : GroupSubmissionSameDayStateDeriver.BuildFailureAttribution(itemsArray, effectiveBlocking);
+
+        if (writeRecord is not null)
+        {
+            return writeRecord with
+            {
+                Status = overallStatus,
+                BlockingError = effectiveBlocking,
+                Summary = summary,
+                Items = itemsArray,
+                FailureAttribution = attribution,
+            };
+        }
+
+        var startedIso = startedAt.ToString("O", CultureInfo.InvariantCulture);
+        var finishedIso = finishedAt.ToString("O", CultureInfo.InvariantCulture);
+        return new GroupSubmissionRunRecord(
+            RunId: $"run-{startedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..31],
+            PlanToken: string.Empty,
+            ConfigurationRevision: configuration.Revision,
+            DocumentId: document.Id,
+            DocumentRevision: document.Revision,
+            DocumentUrl: documentUrl,
+            DocumentName: documentName,
+            TargetDate: targetDateText,
+            BusinessDateMode: configuration.Rules.BusinessDateMode,
+            ConflictPolicy: configuration.Rules.ConflictPolicy,
+            Trigger: "scheduled",
+            Status: overallStatus,
+            StartedAt: startedIso,
+            FinishedAt: finishedIso,
+            BlockingError: effectiveBlocking,
+            Summary: summary,
+            Diagnostics: new GroupSubmissionRunDiagnostics(false),
+            Items: itemsArray,
+            UpdatedAt: finishedIso,
+            FailureAttribution: attribution);
     }
 
     private static GroupSubmissionRunAttempt BuildAttempt(
