@@ -65,12 +65,12 @@ export const automationTaskTypes: AutomationTaskTypeDefinition[] = [
   },
   {
     taskType: "notion_fill",
-    name: "Teable 自动填报",
-    description: "读取 93 系统前一天入库数据并新增到 Teable。",
+    name: "数据库自动填报",
+    description: "读取 93 系统前一天入库数据并新增到数据库。",
     renderCreate: (props) => <NotionFillCreateWizard {...props} />,
     taskTabs: [{ id: "configuration", label: "任务配置" }, { id: "execution", label: "运行与测试" }],
     resolveSection: (missingStep) => missingStep === "basics" ? "basics" : missingStep === "test" ? "execution" : "configuration",
-    issueTitle: (missingStep) => missingStep === "connection" ? "93 系统连接未就绪" : missingStep === "target" ? "Teable 填报目标未就绪" : missingStep === "test" ? "任务尚未完成只读测试" : "基本信息不完整",
+    issueTitle: (missingStep) => missingStep === "connection" ? "93 系统连接未就绪" : missingStep === "target" ? "数据库填报目标未就绪" : missingStep === "test" ? "任务尚未完成只读测试" : "基本信息不完整",
     renderEditor: (props) => <NotionFillPage id={props.id} back={() => props.navigate("list")} changed={props.changed} openSettings={props.openSettings} />,
     loadRuns: (id) => invoke<{ runs: NotionFillRun[] }>("notionFill.runs", { id }).then(({ runs }) => runs.map(run => ({
       id: run.id,

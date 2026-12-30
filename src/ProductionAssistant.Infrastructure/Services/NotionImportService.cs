@@ -30,7 +30,7 @@ public sealed class NotionImportService : INotionImportService
         string rootPageId,
         CancellationToken cancellationToken = default)
     {
-        if (_teable is not null) return new(true, "已读取 Teable 生产数据源映射。", _teable.Sources);
+        if (_teable is not null) return new(true, "已读取数据库生产数据源映射。", _teable.Sources);
         if (string.IsNullOrWhiteSpace(token))
             return new(false, "请先填写 API 令牌。", []);
 
@@ -94,7 +94,7 @@ public sealed class NotionImportService : INotionImportService
 
                 var name = ReadRichTextTitle(source, "未命名数据源");
                 var icon = ReadIcon(source);
-                sources.Add(new(id, name, "令牌授权  /  Notion 数据源", icon.Text, icon.Url,
+                sources.Add(new(id, name, "令牌授权  /  数据源", icon.Text, icon.Url,
                     ReadParentDatabaseId(source)));
             }
 
@@ -351,7 +351,7 @@ public sealed class NotionImportService : INotionImportService
 
         var settings = _settings();
         if (!settings.ConnectionConfigured)
-            return new(false, "请先在“设置”中填写 Notion API 令牌。", []);
+            return new(false, "请先在“设置”中填写数据库 API 令牌。", []);
 
         var results = new List<ProductionMessageWriteResult>();
         foreach (var group in request.Items.GroupBy(item => item.Kind))
@@ -454,7 +454,7 @@ public sealed class NotionImportService : INotionImportService
         if (_teable is not null)
         {
             var schema = await _teable.GetSchemaAsync(settings.ActiveTarget!.Id, cancellationToken);
-            return schema.Succeeded ? NotionImportResult.Success("Teable 连接成功。") : NotionImportResult.Failure(schema.Message);
+            return schema.Succeeded ? NotionImportResult.Success("数据库连接成功。") : NotionImportResult.Failure(schema.Message);
         }
 
         return await SendAsync(
@@ -462,7 +462,7 @@ public sealed class NotionImportService : INotionImportService
                 HttpMethod.Get,
                 $"data_sources/{settings.ActiveTarget!.Id}",
                 settings.Token),
-            "连接成功，已找到 Notion 数据源。",
+            "连接成功，已找到数据源。",
             cancellationToken);
     }
 
@@ -915,7 +915,7 @@ public sealed class NotionImportService : INotionImportService
 
     private static string DescribeSchema(NotionSchemaResult schema) =>
         schema.Properties.Count == 0
-            ? "（API 未返回任何字段，请检查数据库是否已授权给 Notion Integration）"
+            ? "（API 未返回任何字段，请检查数据库是否已授权访问）"
             : string.Join("；", schema.Properties.Select(property =>
                 $"{property.Name} [{property.Type}]" +
                 (string.IsNullOrWhiteSpace(property.RelationDataSourceId)
@@ -1113,7 +1113,7 @@ public sealed class NotionImportService : INotionImportService
                     "部分解析值无法写入，请先修正异常字段。", fieldChecks);
             if (fieldChecks.Any(field => field.Status == "confirm"))
                 return new(item.Index, item.BusinessDate, item.Kind, "existing",
-                    "部分字段与 Notion 现值不同，需要确认是否覆盖。", fieldChecks);
+                    "部分字段与数据库现值不同，需要确认是否覆盖。", fieldChecks);
             return new(item.Index, item.BusinessDate, item.Kind, "ready",
                 existing.Pages.Count == 0
                     ? "数据库中没有同日期记录，可以写入。"
@@ -1326,7 +1326,7 @@ public sealed class NotionImportService : INotionImportService
             .ToArray();
         if (missingValues.Length > 0)
         {
-            message = $"消息中未解析到 Notion 字段：{string.Join("、", missingValues)}。";
+            message = $"消息中未解析到目标字段：{string.Join("、", missingValues)}。";
             return false;
         }
         var missingMappings = new List<string>();
@@ -1703,7 +1703,7 @@ public sealed class NotionImportService : INotionImportService
     private static NotionImportResult? Validate(NotionSettings settings, NotionTargetSettings? target)
     {
         if (!settings.ConnectionConfigured)
-            return NotionImportResult.Failure("请先在“设置”中填写 Notion API 令牌。");
+            return NotionImportResult.Failure("请先在“设置”中填写数据库 API 令牌。");
         if (target is null)
             return NotionImportResult.Failure("请先在“设置”中为每日焊接数据模拟绑定目标数据源。");
         if (string.IsNullOrWhiteSpace(target.TitleProperty) ||
@@ -1780,11 +1780,11 @@ public sealed class NotionImportService : INotionImportService
         {
             using var document = JsonDocument.Parse(content);
             if (document.RootElement.TryGetProperty("message", out var message))
-                return message.GetString() ?? $"Notion 返回错误 {(int)response.StatusCode}";
+                return message.GetString() ?? $"数据库返回错误 {(int)response.StatusCode}";
         }
         catch (JsonException)
         {
         }
-        return $"Notion 返回错误 {(int)response.StatusCode}";
+        return $"数据库返回错误 {(int)response.StatusCode}";
     }
 }

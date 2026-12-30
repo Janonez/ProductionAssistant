@@ -444,7 +444,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
               <strong className="text-sm font-medium">{sourceEmptyTitle}</strong>
-              <span className="text-xs text-muted-foreground">手动读取板材、型材重量，同时检查 Teable 中是否已有记录</span>
+              <span className="text-xs text-muted-foreground">手动读取板材、型材重量，同时检查数据库中是否已有记录</span>
             </div>
           )}
 
@@ -457,7 +457,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
         <section className="flex min-w-0 flex-col gap-4 p-6">
           <div className="flex items-center justify-between gap-2 border-b border-border/80 pb-3">
             <h2 className="text-[15px] font-semibold leading-snug">写入预览</h2>
-            <Badge variant="secondary" className="font-normal">Teable</Badge>
+            <Badge variant="secondary" className="font-normal">数据库</Badge>
           </div>
           <span className="text-xs text-muted-foreground">{job.targetDataSourceName}</span>
           {preview ? (
@@ -590,7 +590,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
           <div className="space-y-1 text-xs text-muted-foreground">
             <h3 className="text-sm font-medium text-foreground">固定写入目标</h3>
             <p>{job.targetDataSourceName} · 业务、日期、板材、型材</p>
-            <p>Teable 连接与数据库目录在系统设置中维护。</p>
+            <p>数据库连接与数据目录在系统设置中维护。</p>
             {openSettings && <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => { setSettingsOpen(false); openSettings(); }}>打开系统设置</Button>}
           </div>
           <Alert><AlertDescription>{settingsNote}</AlertDescription></Alert>

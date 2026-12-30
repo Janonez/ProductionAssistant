@@ -19,9 +19,9 @@ public sealed class TeableClient : IDisposable
         if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var server) ||
             (server.Scheme != "https" && !(server.Scheme == "http" && server.IsLoopback)) ||
             server.UserInfo.Length != 0 || server.Query.Length != 0 || server.Fragment.Length != 0)
-            throw new ArgumentException("Teable 地址必须是 HTTPS 实例地址（本机允许 HTTP），不能包含账号、查询或片段。");
+            throw new ArgumentException("数据库地址必须是 HTTPS 实例地址（本机允许 HTTP），不能包含账号、查询或片段。");
         if (string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace))
-            throw new ArgumentException("请配置有效的 Teable API Token。");
+            throw new ArgumentException("请配置有效的数据库 API 令牌。");
         var root = server.AbsoluteUri.TrimEnd('/');
         _api = new Uri(root.EndsWith("/api", StringComparison.Ordinal) ? root + "/" : root + "/api/");
         _token = token;
@@ -180,7 +180,7 @@ public sealed class TeableClient : IDisposable
         using var response = await _client.SendAsync(request, cancellationToken);
         // 不透传错误响应正文：服务端可能把字段内容或敏感信息带入错误详情。
         if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"Teable HTTP {(int)response.StatusCode}。请检查实例地址、Token 权限和表 ID。",
+            throw new HttpRequestException($"数据库 HTTP {(int)response.StatusCode}。请检查实例地址、Token 权限和表 ID。",
                 null, response.StatusCode);
         // 不自动重试写入：响应中断时服务端可能已提交，调用方应先核对表内记录。
         return await response.Content.ReadFromJsonAsync<JsonNode>(cancellationToken: cancellationToken)

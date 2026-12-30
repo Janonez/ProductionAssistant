@@ -490,7 +490,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     const cleanedUrl = cleanEndpointInput(teableUrl)
     setTeableUrl(cleanedUrl)
     if (teableTokenChanged && !teableToken.trim()) {
-      const err = { summary: '请输入有效的 Teable API 令牌后重试。', detail: '已修改 API 令牌但当前输入为空。' }
+      const err = { summary: '请输入有效的数据库 API 令牌后重试。', detail: '已修改 API 令牌但当前输入为空。' }
       setTeableTestFeedback(null)
       setTeableError(err)
       setConnectionError('teable', err)
@@ -514,7 +514,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
       if (res.succeeded) {
         setTeableLatencyMs(elapsedMs)
       } else {
-        const err = { summary: '连接 Teable 失败，请核对实例地址与 API 令牌。', detail: res.message }
+        const err = { summary: '连接数据库失败，请核对实例地址与 API 令牌。', detail: res.message }
         setTeableError(err)
         setConnectionError('teable', err)
         setActiveDialog('teable')
@@ -559,8 +559,8 @@ export function SettingsPage({ search = window.location.search }: { search?: str
         setTeableUrlDirty(false)
       }
     } catch (reason) {
-      const msg = reason instanceof Error ? reason.message : '保存 Teable 连接失败，请重试。'
-      const err = { summary: '无法保存 Teable 连接，请检查地址与令牌后重试。', detail: msg }
+      const msg = reason instanceof Error ? reason.message : '保存数据库连接失败，请重试。'
+      const err = { summary: '无法保存数据库连接，请检查地址与令牌后重试。', detail: msg }
       setTeableError(err)
       setConnectionError('teable', err)
       setActiveDialog('teable')
@@ -588,10 +588,10 @@ export function SettingsPage({ search = window.location.search }: { search?: str
       setTeableTokenChanged(false)
       setTeableUrlDirty(false)
       setTeableLatencyMs(null)
-      toast.success('已清空 Teable 本地凭据。')
+      toast.success('已清空数据库本地凭据。')
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '清空凭据失败，请重试。'
-      const err = { summary: '清空 Teable 凭据失败，请重试。', detail: msg }
+      const err = { summary: '清空数据库凭据失败，请重试。', detail: msg }
       setTeableError(err)
       setConnectionError('teable', err)
       setActiveDialog('teable')
@@ -832,11 +832,11 @@ export function SettingsPage({ search = window.location.search }: { search?: str
 
             <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
 
-            {/* 3. Teable 数据库 */}
+            {/* 3. 数据库 */}
             <button
               type="button"
               data-settings-item="teable"
-              aria-label={`查看 ${provider} 数据库详情`}
+              aria-label="查看数据库详情"
               disabled={teableChecking}
               onClick={() => {
                 if (connections.teable.status === 'unconfigured') {
@@ -848,7 +848,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
               className="group flex min-h-14 w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-black/[0.025] focus-visible:shadow-[var(--hig-focus-ring-inset)] disabled:cursor-default disabled:opacity-60 dark:hover:bg-white/[0.04]"
             >
               <div className="min-w-0">
-                <div className="pa-settings-row-title text-foreground">{provider} 数据库</div>
+                <div className="pa-settings-row-title text-foreground">数据库</div>
                 <div className="pa-settings-row-desc mt-0.5 flex flex-wrap items-center gap-1.5">
                   <ConnectionStatusDot status={connections.teable.status} />
                   <span className={cn(statusTextClass(connections.teable.status), 'tabular-nums')}>
@@ -961,6 +961,11 @@ export function SettingsPage({ search = window.location.search }: { search?: str
       <section aria-label="关于">
         <SectionHeader title="关于" />
         <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
+          <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-3">
+            <span className="pa-settings-row-title text-foreground">应用</span>
+            <span className="text-xs text-text-secondary">Metis</span>
+          </div>
+          <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
           <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-3">
             <span className="pa-settings-row-title text-foreground">版本</span>
             <span className="text-xs text-text-secondary tabular-nums">
@@ -1197,12 +1202,12 @@ export function SettingsPage({ search = window.location.search }: { search?: str
         </DialogContent>
       </Dialog>
 
-      {/* Teable 数据库连接弹窗 */}
+      {/* 数据库连接弹窗 */}
       <Dialog open={activeDialog === 'teable'} onOpenChange={open => { if (!open) setActiveDialog(null) }}>
         <DialogContent className="rounded-xl sm:max-w-[500px]">
           <DialogHeader>
             <div className="flex items-center gap-2.5 pr-6">
-              <DialogTitle>{provider} 数据库</DialogTitle>
+              <DialogTitle>数据库</DialogTitle>
               <span className="inline-flex items-center gap-1.5 text-xs tabular-nums">
                 <ConnectionStatusDot status={connections.teable.status} />
                 <span className={statusTextClass(connections.teable.status)}>{connections.teable.summary}</span>
@@ -1219,7 +1224,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                   ref={teableInputRef}
                   aria-label="实例地址"
                   value={teableUrl}
-                  placeholder="https://app.teable.cn"
+                  placeholder="https://db.example.com"
                   className="pa-settings-control border-border-strong bg-input font-mono text-xs"
                   onChange={e => {
                     setTeableUrlDirty(true)
@@ -1258,7 +1263,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                 aria-label="API 令牌"
                 type="password"
                 autoComplete="off"
-                placeholder={`输入 ${provider} API Token`}
+                placeholder="输入 API 令牌"
                 className="pa-settings-control border-border-strong bg-input text-xs"
                 value={
                   teableTokenChanged
@@ -1545,9 +1550,11 @@ export function SettingsPage({ search = window.location.search }: { search?: str
           </DialogHeader>
           <div className="overflow-hidden rounded-xl border border-border bg-surface-group text-xs">
             {[
+              { label: '应用名称', value: 'Metis', tabular: false },
               { label: '应用版本', value: settingsState?.version || '—', tabular: true },
               { label: '运行容器', value: 'Electron + .NET Sidecar', tabular: false },
               { label: '用户界面', value: 'React + TypeScript', tabular: false },
+              { label: '数据驱动', value: provider, tabular: false },
               { label: '本地数据保护', value: 'Windows 当前用户加密', tabular: false },
             ].map((row, idx) => (
               <div key={row.label}>
@@ -1567,9 +1574,11 @@ export function SettingsPage({ search = window.location.search }: { search?: str
               className="h-7 gap-1.5 border-border-strong bg-surface-control px-3 text-xs"
               onClick={() => {
                 const text = [
+                  '应用名称: Metis',
                   `应用版本: ${settingsState?.version || '—'}`,
                   '运行容器: Electron + .NET Sidecar',
                   '用户界面: React + TypeScript',
+                  `数据驱动: ${provider}`,
                   '本地数据保护: Windows 当前用户加密',
                 ].join('\n')
                 void navigator.clipboard?.writeText(text)

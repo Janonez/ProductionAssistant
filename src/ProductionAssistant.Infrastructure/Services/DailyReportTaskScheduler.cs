@@ -25,7 +25,7 @@ public static class DailyReportTaskScheduler
         if (!IsSchedulingAvailable) return (false, "Development 环境默认不启用定时发送。");
         var executable = ScheduledTaskExecutable.Resolve();
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
-            return (false, "无法确定生产助手程序路径。");
+            return (false, "无法确定 Metis 程序路径。");
         var request = new SystemScheduledTaskCreateRequest(
             TaskName: TaskName(jobId),
             Command: executable,

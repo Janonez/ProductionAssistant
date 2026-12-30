@@ -225,7 +225,7 @@ public sealed partial class OperationDispatcher
         var settings = BusinessDatabaseSettingsStore.Load();
         var (configured, profile) = ResolveTeableProfile();
         if (!configured || profile is null)
-            throw new InvalidOperationException("请先在设置中配置 Teable 连接。");
+            throw new InvalidOperationException("请先在设置中配置数据库连接。");
 
         var hasCutting = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("cutting", out _);
         var hasTowerDaily = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("towerDaily", out _);
@@ -279,7 +279,7 @@ public sealed partial class OperationDispatcher
             else
             {
                 var entry = ResolveTableEntry(cuttingId)
-                    ?? throw new InvalidOperationException("选择的下料目标表不在可用目录中，请先刷新 Teable 数据源。");
+                    ?? throw new InvalidOperationException("选择的下料目标表不在可用目录中，请先刷新数据库数据源。");
                 var target = await BuildProductionTargetAsync(
                     settings.Token,
                     entry,
@@ -294,7 +294,7 @@ public sealed partial class OperationDispatcher
         if (hasTowerDaily)
         {
             var entry = ResolveTableEntry(towerDailyId)
-                ?? throw new InvalidOperationException("选择的塔筒产线表不在可用目录中，请先刷新 Teable 数据源。");
+                ?? throw new InvalidOperationException("选择的塔筒产线表不在可用目录中，请先刷新数据库数据源。");
             var target = await BuildProductionTargetAsync(
                 settings.Token,
                 entry,
@@ -316,7 +316,7 @@ public sealed partial class OperationDispatcher
             else
             {
                 var entry = ResolveTableEntry(projectMasterId)
-                    ?? throw new InvalidOperationException("选择的项目主表不在可用目录中，请先刷新 Teable 数据源。");
+                    ?? throw new InvalidOperationException("选择的项目主表不在可用目录中，请先刷新数据库数据源。");
                 settings.ProjectMasterTableId = entry.TableId;
                 settings.ProjectMasterTableName = string.IsNullOrWhiteSpace(projectMasterName) ? entry.Name : projectMasterName;
             }
@@ -475,10 +475,10 @@ public sealed partial class OperationDispatcher
         {
             return BuildSchemaResponse(
                 "cache_stale",
-                "尚未配置 Teable 连接，请先前往设置完成连接配置。",
+                "尚未配置数据库连接，请先前往设置完成连接配置。",
                 Array.Empty<object>(),
                 Array.Empty<object>(),
-                projectLoadError: includeProjects ? "尚未配置 Teable 连接，无法加载项目列表。" : null);
+                projectLoadError: includeProjects ? "尚未配置数据库连接，无法加载项目列表。" : null);
         }
 
         DataCatalog catalog;
@@ -492,7 +492,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex)
         {
-            var errMsg = $"无法拉取 Teable 目录：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}。请点击「刷新数据源」重试。";
+            var errMsg = $"无法拉取数据库目录：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}。请点击「刷新数据源」重试。";
             return BuildSchemaResponse(
                 "cache_stale",
                 errMsg,
@@ -517,7 +517,7 @@ public sealed partial class OperationDispatcher
         var cuttingEntry = tables.FirstOrDefault(t => string.Equals(t.TableId, cuttingTargetId, StringComparison.Ordinal));
         if (cuttingEntry is null)
         {
-            const string msg = "已绑定的下料表在当前 Teable 目录中不可访问，请检查表权限或刷新数据源。";
+            const string msg = "已绑定的下料表在当前数据库目录中不可访问，请检查表权限或刷新数据源。";
             return BuildSchemaResponse(
                 "visibility_or_base_limited",
                 msg,
@@ -578,7 +578,7 @@ public sealed partial class OperationDispatcher
         if (projectEntry is null)
         {
             var partialCutting = EvaluateCuttingColumns(cuttingFields, foreignTableId);
-            var msg = $"自动推导的关联项目表（{foreignTableId}）在当前 Teable 目录中不可访问，请检查表权限或刷新数据源。";
+            var msg = $"自动推导的关联项目表（{foreignTableId}）在当前数据库目录中不可访问，请检查表权限或刷新数据源。";
             return BuildSchemaResponse(
                 "visibility_or_base_limited",
                 msg,
@@ -709,7 +709,7 @@ public sealed partial class OperationDispatcher
 
         var (configured, profile) = ResolveTeableProfile();
         if (!configured || profile is null)
-            throw new InvalidOperationException("请先在设置中配置 Teable 连接。");
+            throw new InvalidOperationException("请先在设置中配置数据库连接。");
 
         var settings = BusinessDatabaseSettingsStore.Load();
         var cuttingTableId = FindTarget(settings, ProductionMessageKinds.CuttingModuleKey)?.Id ?? string.Empty;
@@ -769,7 +769,7 @@ public sealed partial class OperationDispatcher
     {
         var (configured, profile) = ResolveTeableProfile();
         if (!configured || profile is null)
-            throw new InvalidOperationException("请先在设置中配置 Teable 连接。");
+            throw new InvalidOperationException("请先在设置中配置数据库连接。");
 
         var settings = BusinessDatabaseSettingsStore.Load();
         var cuttingTableId = FindTarget(settings, ProductionMessageKinds.CuttingModuleKey)?.Id ?? string.Empty;
@@ -816,7 +816,7 @@ public sealed partial class OperationDispatcher
     {
         var (configured, profile) = ResolveTeableProfile();
         if (!configured || profile is null)
-            throw new InvalidOperationException("请先在设置中配置 Teable 连接。");
+            throw new InvalidOperationException("请先在设置中配置数据库连接。");
 
         var settings = BusinessDatabaseSettingsStore.Load();
         var cuttingTableId = FindTarget(settings, ProductionMessageKinds.CuttingModuleKey)?.Id ?? string.Empty;

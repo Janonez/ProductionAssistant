@@ -18,7 +18,7 @@ public sealed class TeableBindingNeedsRebindException : InvalidOperationExceptio
     public TeableBindingNeedsRebindException(string sourceId, string tableId, BindingValidationResult validation)
         : base(validation.Issues.Count > 0
             ? string.Join("；", validation.Issues.Select(issue => issue.Message))
-            : "Teable 字段绑定已失效，请重新绑定后再试。")
+            : "数据库字段绑定已失效，请重新绑定后再试。")
     {
         SourceId = sourceId;
         TableId = tableId;
@@ -57,7 +57,7 @@ public sealed class TeableBusinessStore
         new NotionDataSourceOption(source.Id, source.Name, source.Path)).ToArray();
 
     private TeableQuerySource Source(string id) => _mapping.Sources.SingleOrDefault(source => Normalize(source.Id) == Normalize(id))
-        ?? throw new InvalidOperationException("目标生产数据库尚未映射到 Teable。");
+        ?? throw new InvalidOperationException("目标生产数据库尚未映射。");
 
     private static string Normalize(string id) => id.Replace("-", "", StringComparison.Ordinal);
 
@@ -359,24 +359,24 @@ public sealed class TeableBusinessStore
         for (var skip = 0; ; skip += 1000)
         {
             var page = (await client.ReadQueryRecordsAsync(source.TableId, projection, skip, cancellationToken: cancellationToken))["records"]?.AsArray()
-                ?? throw new InvalidOperationException("Teable 缺少记录数组。");
+                ?? throw new InvalidOperationException("数据库缺少记录数组。");
             foreach (var item in page)
             {
-                var record = item?.AsObject() ?? throw new InvalidOperationException("Teable 返回无效记录。");
-                var id = record["id"]?.GetValue<string>() ?? throw new InvalidOperationException("Teable 记录缺少 ID。");
-                if (!ids.Add(id)) throw new InvalidOperationException("Teable 分页出现重复记录，已停止读写。");
+                var record = item?.AsObject() ?? throw new InvalidOperationException("数据库返回无效记录。");
+                var id = record["id"]?.GetValue<string>() ?? throw new InvalidOperationException("数据库记录缺少 ID。");
+                if (!ids.Add(id)) throw new InvalidOperationException("数据库分页出现重复记录，已停止读写。");
                 _recordSources[id] = source.Id;
                 _snapshots[id] = record.DeepClone().AsObject();
                 records.Add(record);
             }
             if (page.Count < 1000) return records;
-            if (skip >= 99_000) throw new InvalidOperationException("Teable 查询达到十万条上限，已停止读写。");
+            if (skip >= 99_000) throw new InvalidOperationException("数据库查询达到十万条上限，已停止读写。");
         }
     }
 
     private static JsonObject ToPage(TeableQuerySource source, JsonObject record, JsonArray schema)
     {
-        var cells = record["fields"]?.AsObject() ?? throw new InvalidOperationException("Teable 记录缺少字段。");
+        var cells = record["fields"]?.AsObject() ?? throw new InvalidOperationException("数据库记录缺少字段。");
         var existingIds = schema.Select(field => field?["id"]?.GetValue<string>()).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var properties = new JsonObject();
         foreach (var field in source.Fields)
@@ -485,7 +485,7 @@ public sealed class TeableBusinessStore
             Directory.CreateDirectory(_journalDirectory);
             using var dateLock = new FileStream(journal + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             if (File.Exists(journal) && JsonNode.Parse(await File.ReadAllTextAsync(journal, cancellationToken))?["pending"]?.GetValue<bool>() == true)
-                throw new InvalidOperationException("该日期上次新增响应不确定，已阻止重复写入；请先核对 Teable 和写入日志。");
+                throw new InvalidOperationException("该日期上次新增响应不确定，已阻止重复写入；请先核对数据库和写入日志。");
             var existing = await ReadAllAsync(client, source, schema, cancellationToken);
             if (existing.Any(record => record["fields"]?[date.TeableId] is { } current && LocalDate(current)[..10] == day))
                 throw new InvalidOperationException("该业务日期已有记录，已停止新增；请重新检查后按字段确认更新。");

@@ -13,7 +13,7 @@ public static class BusinessDatabaseSettingsStore
         // 首次安装允许打开设置；缺少绑定时由业务入口提示初始化，不读取旧数据库。
         if (!File.Exists(FilePath)) return new() { UsesTeable = true, TeableConfigured = false };
         var settings = JsonSerializer.Deserialize<NotionSettings>(File.ReadAllText(FilePath))
-            ?? throw new InvalidOperationException("Teable 业务绑定无效。");
+            ?? throw new InvalidOperationException("数据库业务绑定无效。");
         settings.UsesTeable = true;
         settings.TeableConfigured = !string.IsNullOrWhiteSpace(TeableSettingsStore.Load().Token);
         settings.Token = settings.EncryptedToken = "";
@@ -24,7 +24,7 @@ public static class BusinessDatabaseSettingsStore
     {
         settings.UsesTeable = true;
         if (!string.IsNullOrEmpty(settings.Token) || !string.IsNullOrEmpty(settings.EncryptedToken))
-            throw new InvalidOperationException("Teable 业务绑定不可包含 Notion 凭据。");
+            throw new InvalidOperationException("数据库业务绑定不可包含旧版凭据。");
         Directory.CreateDirectory(RuntimeEnvironment.DataDirectory);
         File.WriteAllText(FilePath + ".tmp", JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(FilePath + ".tmp", FilePath, true);

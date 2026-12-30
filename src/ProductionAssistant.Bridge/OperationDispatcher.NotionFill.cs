@@ -182,7 +182,7 @@ public sealed partial class OperationDispatcher
             record.Succeeded = true;
             record.PlateWeight = summary.PlateWeight;
             record.SectionWeight = summary.SectionWeight;
-            record.Message = "93系统材料入库读取成功；本次未访问 Notion。";
+            record.Message = "93系统材料入库读取成功；本次未访问数据库。";
             return new
             {
                 succeeded = true,
@@ -252,7 +252,7 @@ public sealed partial class OperationDispatcher
     {
         var id = ReadString(payload, "id");
         return NotionFillSettingsStore.LoadCatalog().Jobs.FirstOrDefault(job => job.Id == id)
-            ?? throw new InvalidOperationException("找不到指定的 Teable 自动填报任务。");
+            ?? throw new InvalidOperationException("找不到指定的数据库自动填报任务。");
     }
 
     private static string NormalizeNotionFillSourcePageUrl(string value)

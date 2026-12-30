@@ -34,7 +34,7 @@ public sealed class TencentSheetNotionService(IDatabaseQueryProvider provider)
     public static TencentNotionBinding ReadBinding(JsonNode? node)
     {
         var binding = node?.Deserialize<TencentNotionBinding>(JsonOptions)
-            ?? throw new InvalidOperationException("请绑定 Notion 数据库和数值字段。");
+            ?? throw new InvalidOperationException("请绑定数据库和数值字段。");
         if (string.IsNullOrWhiteSpace(binding.SourceId) || string.IsNullOrWhiteSpace(binding.ValueFieldId) ||
             binding.QueryMode is not ("date" or "view") ||
             (binding.QueryMode == "view" && string.IsNullOrWhiteSpace(binding.DatasetId)) ||
@@ -116,7 +116,7 @@ public sealed class TencentSheetNotionService(IDatabaseQueryProvider provider)
     {
         if (!_snapshots.TryGetValue(jobId, out var snapshot) || snapshot.Token != token || snapshot.Date != date ||
             snapshot.Config != config.ToJsonString() || snapshot.Expires < DateTimeOffset.UtcNow)
-            throw new InvalidOperationException("取数结果已失效，请重新获取 Notion 数据后检查填报。");
+            throw new InvalidOperationException("取数结果已失效，请重新获取数据库数据后检查填报。");
         return snapshot.Values.DeepClone().AsObject();
     }
 }

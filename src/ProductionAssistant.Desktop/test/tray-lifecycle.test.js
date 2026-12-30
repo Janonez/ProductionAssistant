@@ -236,7 +236,7 @@ test('window close keeps Electron and Sidecar alive in tray and guards headless 
 
   assert.equal(h.windows.length, 1);
   assert.equal(h.trays.length, 1);
-  assert.equal(h.trays[0].tooltip, 'ProductionAssistant (测试版)');
+  assert.equal(h.trays[0].tooltip, 'Metis (测试版)');
 
   h.windows[0].closeForTest();
   assert.equal(h.quitCalls, 0);
@@ -267,7 +267,7 @@ test('--background and --hidden skip initial BrowserWindow while creating tray a
 
     assert.equal(h.windows.length, 0);
     assert.equal(h.trays.length, 1);
-    assert.equal(h.trays[0].tooltip, 'ProductionAssistant');
+    assert.equal(h.trays[0].tooltip, 'Metis');
     assert.ok(h.sidecarInstance);
 
     const openItem = h.trays[0].menu.find(item => item.label === '打开主界面');

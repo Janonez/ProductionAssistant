@@ -204,7 +204,7 @@ function Sidebar({
         >
           <SheetHeader className='sr-only'>
             <SheetTitle>业务导航</SheetTitle>
-            <SheetDescription>选择生产助手业务模块。</SheetDescription>
+            <SheetDescription>选择 Metis 业务模块。</SheetDescription>
           </SheetHeader>
           <div className='flex h-full w-full flex-col'>{children}</div>
         </SheetContent>

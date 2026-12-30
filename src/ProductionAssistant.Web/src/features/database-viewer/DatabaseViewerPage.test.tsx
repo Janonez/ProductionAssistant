@@ -222,7 +222,7 @@ describe('DatabaseViewerPage (数据查询)', () => {
 
     expect(container.textContent).toContain('已接入 2 张表')
     expect(container.querySelector('input[aria-label="查询关键词"]')).not.toBeNull()
-    const openTeableBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('打开 Teable'))!
+    const openTeableBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('打开数据库'))!
     expect(openTeableBtn).toBeDefined()
     await act(async () => { openTeableBtn.click() })
     await flushUi()

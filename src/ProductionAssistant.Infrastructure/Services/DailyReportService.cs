@@ -117,7 +117,7 @@ public sealed partial class DailyReportService
             tokens.Add((match.Value, legacyToken));
         }
         if (tokens.Count == 0 && FriendlyTokenRegex().IsMatch(template))
-            return new(false, "模板中存在已经失效的 Notion 字段引用，请删除后重新插入。", string.Empty);
+            return new(false, "模板中存在已经失效的数据库字段引用，请删除后重新插入。", string.Empty);
         if (tokens.Count == 0)
         {
             try

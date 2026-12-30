@@ -19,13 +19,13 @@ public static class TeableQuerySettingsStore
     public static string FilePath => Path.Combine(RuntimeEnvironment.DataDirectory, "teable-query-settings.json");
     public static TeableQuerySettings Load() => File.Exists(FilePath)
         ? JsonSerializer.Deserialize<TeableQuerySettings>(File.ReadAllText(FilePath))
-            ?? throw new InvalidOperationException("Teable 业务查询配置无效。")
+            ?? throw new InvalidOperationException("数据库业务查询配置无效。")
         : new(false, []);
 
     public static void Save(TeableQuerySettings settings)
     {
         if (settings.WritesEnabled && !settings.Enabled)
-            throw new InvalidOperationException("Teable 业务写入必须同时启用 Teable 查询，不能混用两份数据库。");
+            throw new InvalidOperationException("数据库业务写入必须同时启用查询，不能混用两份数据库。");
         Directory.CreateDirectory(RuntimeEnvironment.DataDirectory);
         File.WriteAllText(FilePath + ".tmp", JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(FilePath + ".tmp", FilePath, true);
@@ -78,7 +78,7 @@ public sealed class TeableDatabaseQueryProvider : IDatabaseQueryProvider
         new DatabaseSourceInfo(source.Id, source.Name, source.Path, DailyReportPresentation.BusinessSection(source.Path))).ToArray();
 
     private TeableQuerySource Source(string id) => _mapping.Sources.SingleOrDefault(source => source.Id == id)
-        ?? throw new InvalidOperationException("该数据库尚未迁移至 Teable。");
+        ?? throw new InvalidOperationException("该数据库尚未完成映射。");
 
     private static async Task<IReadOnlyDictionary<string, string>> ResolveSchemaAsync(
         TeableClient client,
@@ -93,7 +93,7 @@ public sealed class TeableDatabaseQueryProvider : IDatabaseQueryProvider
             var actualType = actual?["type"]?.GetValue<string>() ?? string.Empty;
             var actualCellValueType = actual?["cellValueType"]?.GetValue<string>();
             if (actual is null || !TeableBusinessStore.IsTeableTypeCompatible(field.Type, field.TeableType, actualType, actualCellValueType))
-                throw new InvalidOperationException("Teable 字段与迁移映射不一致，请核对业务字段后更新映射。");
+                throw new InvalidOperationException("数据库字段与迁移映射不一致，请核对业务字段后更新映射。");
             liveNames[field.Id] = actual["name"]?.GetValue<string>() ?? field.Name;
         }
         return liveNames;
@@ -156,7 +156,7 @@ public sealed class TeableDatabaseQueryProvider : IDatabaseQueryProvider
             var view = datasetId is null || datasetId == source.TableId ? null
                 : source.Views?.SingleOrDefault(view => view.Id == datasetId);
             if (datasetId is not null && datasetId != source.TableId && view is null)
-                throw new InvalidOperationException("该 View 尚未映射至 Teable，请核对视图迁移配置。");
+                throw new InvalidOperationException("该 View 尚未映射至数据库，请核对视图迁移配置。");
             if (dateFieldId is not null && (start > end || !source.Fields.Any(field => field.Id == dateFieldId && field.Type == "date")))
                 throw new InvalidOperationException("日期范围或日期字段无效。");
             using var client = _client();
@@ -167,7 +167,7 @@ public sealed class TeableDatabaseQueryProvider : IDatabaseQueryProvider
                 requests++;
                 var actual = await client.ReadViewAsync(source.TableId, view.TeableId, cancellationToken);
                 if (actual["type"]?.GetValue<string>() != "grid")
-                    throw new InvalidOperationException("Teable 视图与迁移映射不一致。");
+                    throw new InvalidOperationException("数据库视图与迁移映射不一致。");
                 dataset = actual["name"]?.GetValue<string>() ?? view.Name;
             }
             var records = new List<DatabaseRecord>();
@@ -178,12 +178,12 @@ public sealed class TeableDatabaseQueryProvider : IDatabaseQueryProvider
                 requests++;
                 var response = await client.ReadQueryRecordsAsync(source.TableId,
                     source.Fields.Select(field => field.TeableId).ToArray(), skip, view?.TeableId, cancellationToken);
-                var page = response["records"]?.AsArray() ?? throw new InvalidOperationException("Teable 响应缺少记录数组。");
+                var page = response["records"]?.AsArray() ?? throw new InvalidOperationException("数据库响应缺少记录数组。");
                 foreach (var item in page)
                 {
-                    var id = item?["id"]?.GetValue<string>() ?? throw new InvalidOperationException("Teable 记录缺少 ID。");
-                    if (!ids.Add(id)) throw new InvalidOperationException("Teable 分页出现重复记录，已停止统计。");
-                    var values = item!["fields"]?.AsObject() ?? throw new InvalidOperationException("Teable 记录缺少字段。");
+                    var id = item?["id"]?.GetValue<string>() ?? throw new InvalidOperationException("数据库记录缺少 ID。");
+                    if (!ids.Add(id)) throw new InvalidOperationException("数据库分页出现重复记录，已停止统计。");
+                    var values = item!["fields"]?.AsObject() ?? throw new InvalidOperationException("数据库记录缺少字段。");
                     var record = new DatabaseRecord(id, source.Fields.Select(field => new DatabaseFieldValue(
                         field.Id, liveNames.TryGetValue(field.Id, out var liveName) ? liveName : field.Name, field.Type, ReadValue(values[field.TeableId], field.Type))).ToArray());
                     if (dateFieldId is null || record.Fields.First(field => field.Id == dateFieldId).Value is DateTime date &&
@@ -191,7 +191,7 @@ public sealed class TeableDatabaseQueryProvider : IDatabaseQueryProvider
                         records.Add(record);
                 }
                 if (page.Count < 1000) break;
-                if (skip >= 99_000) throw new InvalidOperationException("Teable 查询达到十万条上限，已停止统计。");
+                if (skip >= 99_000) throw new InvalidOperationException("数据库查询达到十万条上限，已停止统计。");
             }
             return new(true, "数据库查询成功。", name, dataset, records, requests, timer.ElapsedMilliseconds);
         }
