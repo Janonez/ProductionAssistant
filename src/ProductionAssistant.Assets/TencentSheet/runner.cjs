@@ -127,13 +127,16 @@ async function writeFailureObservation(error,config,source) {
     const url=new URL(page?.url());
     if(url.origin+url.pathname.replace(/\/$/,'')===new URL(config.documentUrl).origin+new URL(config.documentUrl).pathname.replace(/\/$/,'')) {
       for(const frame of page.frames()) {
-        if(frame.url()!==page.url())continue;
-        if(await frame.locator('[role="alert"]:visible,.permission-tips:visible,.permission-denied:visible')
-          .filter({hasText:/无权访问|没有访问权限|申请访问|无权限查看/}).count()) {
-          return authenticated
-            ? {invalidation:'AccessDenied',...tag('AccessDenied')}
-            : {diagnostic:'PageIncomplete',...tag('AuthenticationUnknown')};
-        }
+        if(frame.isDetached?.())continue;
+        try {
+          if(frame.url()!==page.url())continue;
+          if(await frame.locator('[role="alert"]:visible,.permission-tips:visible,.permission-denied:visible')
+            .filter({hasText:/无权访问|没有访问权限|申请访问|无权限查看/}).count()) {
+            return authenticated
+              ? {invalidation:'AccessDenied',...tag('AccessDenied')}
+              : {diagnostic:'PageIncomplete',...tag('AuthenticationUnknown')};
+          }
+        } catch { continue; }
       }
     }
   } catch { /* A lost page is an incomplete observation. */ }

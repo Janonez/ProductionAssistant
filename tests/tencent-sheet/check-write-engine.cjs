@@ -3,9 +3,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { EventEmitter } = require('node:events');
 const { TencentDocsBrowser } = require('../../src/ProductionAssistant.Assets/TencentSheet/browser.cjs');
-const { WriteEngine, STAGE, valuesMatch, defaultSwitchToSheet } = require('../../src/ProductionAssistant.Assets/TencentSheet/write-engine.cjs');
+const { WriteEngine, STAGE, valuesMatch, defaultSwitchToSheet, evaluateInDocumentFrame } = require('../../src/ProductionAssistant.Assets/TencentSheet/write-engine.cjs');
 const { computeCellFingerprint } = require('../../src/ProductionAssistant.Assets/TencentSheet/preflight-inspector.cjs');
 
 const DOC_URL = 'https://docs.qq.com/sheet/TESTDOCB2';
@@ -58,7 +59,7 @@ function makeFakeBrowser({
       {
         url: () => DOC_URL,
         isDetached: () => false,
-        evaluate: async () => ({}),
+        evaluate: async () => ({ ready: true }),
       },
     ],
     reload: async () => {
@@ -915,6 +916,357 @@ async function testLocalCommitAsyncPollingAndTimeoutEscalation() {
   }
 }
 
+async function testD31WriteEngineStabilityAndBlackbox() {
+  const fp1 = computeCellFingerprint({ sheetId: 'sheet-1', address: 'A1', rawValue: '', displayText: '', hasFormula: false });
+  const fp2 = computeCellFingerprint({ sheetId: 'sheet-1', address: 'A2', rawValue: '10', displayText: '10', hasFormula: false });
+
+  // 1. evaluateInDocumentFrame timeout protection & timer cleanup.
+  {
+    const fakePage = {
+      isClosed: () => false,
+      frames: () => [
+        {
+          url: () => DOC_URL,
+          isDetached: () => false,
+          evaluate: () => new Promise(() => {}), // never resolves
+        },
+      ],
+    };
+    await assert.rejects(
+      () => evaluateInDocumentFrame(fakePage, DOC_URL, () => {}, undefined, () => {}, 30),
+      err => err?.code === 'EvaluateTimeout'
+    );
+  }
+
+  // 2. valuesMatch accounting "-", "89.00 ", "0"/"0.00", "1,234.00", \u00a0, zero-width chars.
+  {
+    assert.equal(valuesMatch('0', 0, '', '-'), true);
+    assert.equal(valuesMatch('0', 0, '', ' - \u00a0'), true);
+    assert.equal(valuesMatch('0', 0, '\u200B0.00\u00a0', '-'), true);
+    assert.equal(valuesMatch('89', 89, '89.00 ', '89.00 '), true);
+    assert.equal(valuesMatch('1234', 1234, '1,234.00', '1,234.00'), true);
+    assert.equal(valuesMatch('5', 5, '', '-'), false);
+    assert.equal(valuesMatch('物料\u00a0A', null, '物料 A\u200B', ''), true);
+  }
+
+  // 3. waitForDocumentSettled: normal 2-sample stability & timeout non-blocking downgrade.
+  {
+    const { browser } = makeFakeBrowser();
+    let tick = 0;
+    const eng = new WriteEngine(browser, { isRecording: () => false }, {
+      now: () => (tick += 100),
+      sleep: async () => {},
+      settledTimeoutMs: 1000,
+      settledStableIntervalMs: 300,
+    });
+    const settledRes = await eng.waitForDocumentSettled(browser.page, DOC_URL, () => {});
+    assert.equal(settledRes.settled, true);
+    assert.equal(settledRes.settledTimedOut, false);
+
+    // Timeout downgrade when frame stays detached.
+    const { browser: b2, page: p2 } = makeFakeBrowser();
+    p2.frames = () => [];
+    let tick2 = 0;
+    const eng2 = new WriteEngine(b2, { isRecording: () => false }, {
+      now: () => (tick2 += 120),
+      sleep: async () => {},
+      settledTimeoutMs: 200,
+      settledStableIntervalMs: 100,
+    });
+    const timedOutRes = await eng2.waitForDocumentSettled(p2, DOC_URL, () => {});
+    assert.equal(timedOutRes.settled, false);
+    assert.equal(timedOutRes.settledTimedOut, true);
+  }
+
+  // 4. waitForLocalCommit absorbs 2 consecutive FrameDetached errors with 150ms backoff; keyboard typed strictly once.
+  {
+    const { browser, page, emitSave200, metrics } = makeFakeBrowser();
+    let readCount = 0;
+    let phase = 'before';
+    const sleepArgs = [];
+    page._onPress = async () => { phase = 'after'; emitSave200(); };
+
+    const eng = new WriteEngine(browser, { isRecording: () => false }, {
+      switchToSheet: async () => ({ ok: true }),
+      readSheetSnapshot: async () => ({
+        snapshot: makeSnapshot({
+          sheetId: 'sheet-1',
+          sheetName: 'S1',
+          cellDetails: phase === 'after' ? { '0,0': { rawValue: '88', displayText: '88', isEmpty: false, hasFormula: false } } : {},
+        }),
+      }),
+      assertNoLogin: async () => {},
+      selectAndFocusCell: async () => ({ ok: true, sheetId: 'sheet-1', rowIndex: 0, colIndex: 0 }),
+      readLocalCell: async () => {
+        readCount++;
+        if (readCount <= 2) {
+          throw Object.assign(Error('frame was detached'), { code: 'FrameDetached' });
+        }
+        return { ok: true, rawValue: '88', rawNumeric: 88, displayText: '88' };
+      },
+      settledTimeoutMs: 0,
+      localCommitTimeoutMs: 2000,
+      localCommitDetachBackoffMs: 150,
+      cloudSyncTimeoutMs: 500,
+      sleep: async ms => { sleepArgs.push(ms); },
+    });
+
+    const res = await eng.executeWritePlan({
+      documentUrl: DOC_URL,
+      items: [{ businessId: 'b1', businessName: 'B1', valueText: '88', numericValue: 88, originalFingerprint: fp1, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 0, col: 0, address: 'A1' } }],
+    });
+    assert.equal(readCount, 3);
+    assert.equal(sleepArgs.filter(ms => ms === 150).length, 2);
+    assert.deepEqual(metrics.typedValues, ['88']);
+    assert.equal(res.items[0].status, 'completed');
+  }
+
+  // 5. In-place recovery boundaries + blackbox JSONL + URL sanitization + 5MB rotation.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-d31-diag-'));
+  try {
+    // 5a. Normal recovery on item 1 (0 extra typing, 0 reload during recovery), then item 2 succeeds -> blackbox log verified.
+    {
+      const { browser, page, emitSave200, metrics } = makeFakeBrowser();
+      let item1LocalReadCalls = 0;
+      let reloadCalls = 0;
+      let currentVal1 = '';
+      let currentVal2 = '10';
+      let tick = 0;
+      page.reload = async () => { reloadCalls++; };
+      page._onPress = async () => {
+        if (metrics.typedValues.length === 1) {
+          currentVal1 = '55';
+          emitSave200();
+        } else {
+          currentVal2 = '66';
+          emitSave200();
+        }
+      };
+
+      const eng = new WriteEngine(browser, { isRecording: () => false }, {
+        switchToSheet: async () => ({ ok: true }),
+        readSheetSnapshot: async () => ({
+          snapshot: makeSnapshot({
+            sheetId: 'sheet-1',
+            sheetName: 'S1',
+            cellDetails: {
+              '0,0': { rawValue: currentVal1, displayText: currentVal1, isEmpty: !currentVal1, hasFormula: false },
+              '1,0': { rawValue: currentVal2, displayText: currentVal2, isEmpty: false, hasFormula: false },
+            },
+          }),
+        }),
+        assertNoLogin: async () => {},
+        selectAndFocusCell: async (_p, _id, target) => ({ ok: true, sheetId: 'sheet-1', rowIndex: target.row, colIndex: target.col }),
+        readLocalCell: async (_p, _id, target) => {
+          if (target.row === 0) {
+            item1LocalReadCalls++;
+            if (item1LocalReadCalls <= 2) {
+              throw Object.assign(Error('Execution context was destroyed'), { code: 'FrameDetached' });
+            }
+            return { ok: true, rawValue: '55', rawNumeric: 55, displayText: '55' };
+          }
+          return { ok: true, rawValue: '66', rawNumeric: 66, displayText: '66' };
+        },
+        now: () => (tick += 5000),
+        settledTimeoutMs: 0,
+        localCommitTimeoutMs: 100,
+        localCommitDetachBackoffMs: 10,
+        inPlaceRecoveryTimeoutMs: 5000,
+        cloudSyncTimeoutMs: 5000,
+        diagLogDir: tmpDir,
+        sleep: async () => {},
+      });
+
+      const res = await eng.executeWritePlan({
+        documentUrl: `${DOC_URL}?tab=secret123#frag`,
+        targetDate: '2026-12-30',
+        items: [
+          { businessId: 'b1', businessName: 'B1', valueText: '55', numericValue: 55, originalFingerprint: fp1, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 0, col: 0, address: 'A1' } },
+          { businessId: 'b2', businessName: 'B2', valueText: '66', numericValue: 66, originalFingerprint: fp2, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 1, col: 0, address: 'A2' } },
+        ],
+      });
+      assert.equal(res.blockingError, null);
+      assert.deepEqual(metrics.typedValues, ['55', '66']);
+      assert.equal(reloadCalls, 1, 'only batch-end verifyAfterReload may reload; recovery must not reload');
+      assert.equal(res.items[0].recoveredByReadback, true);
+      assert.equal(res.items[0].status, 'completed');
+      assert.equal(res.items[1].status, 'completed');
+
+      const logPath = path.join(tmpDir, 'tencent-sheet-write-diag.jsonl');
+      const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n');
+      assert.equal(lines.length, 1);
+      const entry = JSON.parse(lines[0]);
+      assert.equal(entry.documentUrl, DOC_URL);
+      assert.equal(entry.finalStatus, 'completed');
+      assert.equal(entry.items.length, 2);
+      assert.equal(entry.items[0].recoveredByReadback, true);
+      assert.equal(entry.items[0].pageGenerationDrifted, false);
+    }
+
+    // 5b. failedSaveCount > 0 -> fast fail, NEVER marks success.
+    {
+      const { browser, page, contextEmitter, metrics } = makeFakeBrowser();
+      page._onPress = async () => {
+        const req = { method: () => 'POST', url: () => 'https://docs.qq.com/websocket/save', frame: () => ({ page: () => page }) };
+        contextEmitter.emit('request', req);
+        contextEmitter.emit('response', { request: () => req, status: () => 500 });
+        contextEmitter.emit('requestfinished', req);
+      };
+      let tick = 0;
+      const eng = new WriteEngine(browser, { isRecording: () => false }, {
+        switchToSheet: async () => ({ ok: true }),
+        readSheetSnapshot: async () => ({ snapshot: makeSnapshot({ sheetId: 'sheet-1', sheetName: 'S1' }) }),
+        assertNoLogin: async () => {},
+        selectAndFocusCell: async () => ({ ok: true, sheetId: 'sheet-1', rowIndex: 0, colIndex: 0 }),
+        readLocalCell: async () => ({ ok: true, rawValue: '', rawNumeric: null, displayText: '' }),
+        settledTimeoutMs: 0,
+        now: () => (tick += 100),
+        localCommitTimeoutMs: 200,
+        inPlaceRecoveryTimeoutMs: 5000,
+        sleep: async () => {},
+      });
+      const res = await eng.executeWritePlan({
+        documentUrl: DOC_URL,
+        items: [{ businessId: 'b1', businessName: 'B1', valueText: '55', numericValue: 55, originalFingerprint: fp1, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 0, col: 0, address: 'A1' } }],
+      });
+      assert.equal(res.items[0].status, 'uncertain');
+      assert.equal(res.items[0].rawErrorCode, 'CloudSaveFailed');
+      assert.equal(res.items[0].recoveredByReadback, false);
+      assert.deepEqual(metrics.typedValues, ['55']);
+    }
+
+    // 5c. inFlightSaveCount > 0 -> NEVER marks success, falls to uncertain.
+    {
+      const { browser, page, contextEmitter } = makeFakeBrowser();
+      page._onPress = async () => {
+        const req = { method: () => 'POST', url: () => 'https://docs.qq.com/websocket/save', frame: () => ({ page: () => page }) };
+        contextEmitter.emit('request', req);
+      };
+      let tick = 0;
+      let calls = 0;
+      const eng = new WriteEngine(browser, { isRecording: () => false }, {
+        switchToSheet: async () => ({ ok: true }),
+        readSheetSnapshot: async () => ({ snapshot: makeSnapshot({ sheetId: 'sheet-1', sheetName: 'S1' }) }),
+        assertNoLogin: async () => {},
+        selectAndFocusCell: async () => ({ ok: true, sheetId: 'sheet-1', rowIndex: 0, colIndex: 0 }),
+        readLocalCell: async () => (++calls <= 2 ? { ok: true, rawValue: '', rawNumeric: null, displayText: '' } : { ok: true, rawValue: '55', rawNumeric: 55, displayText: '55' }),
+        settledTimeoutMs: 0,
+        now: () => (tick += 5000),
+        localCommitTimeoutMs: 100,
+        inPlaceRecoveryTimeoutMs: 300,
+        cloudSyncTimeoutMs: 300,
+        sleep: async () => {},
+      });
+      const res = await eng.executeWritePlan({
+        documentUrl: DOC_URL,
+        items: [{ businessId: 'b1', businessName: 'B1', valueText: '55', numericValue: 55, originalFingerprint: fp1, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 0, col: 0, address: 'A1' } }],
+      });
+      assert.equal(res.items[0].status, 'uncertain');
+      assert.equal(res.items[0].recoveredByReadback, false);
+    }
+
+    // 5d. pageGeneration drifted -> conservative uncertain & pageGenerationDrifted: true in blackbox.
+    {
+      const { browser, pageEmitter } = makeFakeBrowser();
+      const rotDir = path.join(tmpDir, 'drift');
+      const eng = new WriteEngine(browser, { isRecording: () => false }, {
+        switchToSheet: async () => ({ ok: true }),
+        readSheetSnapshot: async () => ({ snapshot: makeSnapshot({ sheetId: 'sheet-1', sheetName: 'S1' }) }),
+        assertNoLogin: async () => {},
+        selectAndFocusCell: async () => ({ ok: true, sheetId: 'sheet-1', rowIndex: 0, colIndex: 0 }),
+        readLocalCell: async () => {
+          pageEmitter.emit('close'); // triggers invalidate() -> pageGeneration++
+          throw Object.assign(Error('frame was detached'), { code: 'FrameDetached' });
+        },
+        settledTimeoutMs: 0,
+        localCommitTimeoutMs: 50,
+        diagLogDir: rotDir,
+        sleep: async () => {},
+      });
+      const res = await eng.executeWritePlan({
+        documentUrl: DOC_URL,
+        items: [{ businessId: 'b1', businessName: 'B1', valueText: '55', numericValue: 55, originalFingerprint: fp1, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 0, col: 0, address: 'A1' } }],
+      });
+      assert.equal(res.items[0].status, 'uncertain');
+      const entry = JSON.parse(fs.readFileSync(path.join(rotDir, 'tencent-sheet-write-diag.jsonl'), 'utf8').trim());
+      assert.equal(entry.items[0].pageGenerationDrifted, true);
+    }
+
+    // 5e. Third-party unexpected value after transient detach -> conservative uncertain.
+    {
+      const { browser, page, emitSave200 } = makeFakeBrowser();
+      let calls = 0;
+      page._onPress = async () => { emitSave200(); };
+      const eng = new WriteEngine(browser, { isRecording: () => false }, {
+        switchToSheet: async () => ({ ok: true }),
+        readSheetSnapshot: async () => ({ snapshot: makeSnapshot({ sheetId: 'sheet-1', sheetName: 'S1' }) }),
+        assertNoLogin: async () => {},
+        selectAndFocusCell: async () => ({ ok: true, sheetId: 'sheet-1', rowIndex: 0, colIndex: 0 }),
+        readLocalCell: async () => {
+          calls++;
+          if (calls === 1) throw Object.assign(Error('frame was detached'), { code: 'FrameDetached' });
+          return { ok: true, rawValue: '999', rawNumeric: 999, displayText: '999' };
+        },
+        settledTimeoutMs: 0,
+        localCommitTimeoutMs: 50,
+        inPlaceRecoveryTimeoutMs: 200,
+        sleep: async () => {},
+      });
+      const res = await eng.executeWritePlan({
+        documentUrl: DOC_URL,
+        items: [{ businessId: 'b1', businessName: 'B1', valueText: '55', numericValue: 55, originalFingerprint: fp1, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 0, col: 0, address: 'A1' } }],
+      });
+      assert.equal(res.items[0].status, 'uncertain');
+      assert.equal(res.items[0].recoveredByReadback, false);
+    }
+
+    // 5f. No save activity + readback equals existingBefore after transient error -> LocalCommitMismatch.
+    {
+      const { browser } = makeFakeBrowser();
+      let calls = 0;
+      const eng = new WriteEngine(browser, { isRecording: () => false }, {
+        switchToSheet: async () => ({ ok: true }),
+        readSheetSnapshot: async () => ({ snapshot: makeSnapshot({ sheetId: 'sheet-1', sheetName: 'S1', cellDetails: { '1,0': { rawValue: '10', displayText: '10', isEmpty: false, hasFormula: false } } }) }),
+        assertNoLogin: async () => {},
+        selectAndFocusCell: async () => ({ ok: true, sheetId: 'sheet-1', rowIndex: 1, colIndex: 0 }),
+        readLocalCell: async () => {
+          calls++;
+          if (calls === 1) throw Object.assign(Error('frame was detached'), { code: 'FrameDetached' });
+          return { ok: true, rawValue: '10', rawNumeric: 10, displayText: '10' };
+        },
+        settledTimeoutMs: 0,
+        localCommitTimeoutMs: 50,
+        inPlaceRecoveryTimeoutMs: 100,
+        sleep: async () => {},
+      });
+      const res = await eng.executeWritePlan({
+        documentUrl: DOC_URL,
+        items: [{ businessId: 'b2', businessName: 'B2', valueText: '55', numericValue: 55, originalFingerprint: fp2, target: { sheetId: 'sheet-1', sheetName: 'S1', row: 1, col: 0, address: 'A2' } }],
+      });
+      assert.equal(res.items[0].status, 'failed');
+      assert.equal(res.items[0].errorCode, 'LocalCommitMismatch');
+      assert.equal(res.items[0].rawErrorCode, 'LocalCommitMismatch');
+    }
+
+    // 5g. Diag log rotation to .1 when exceeding diagLogMaxBytes.
+    {
+      const rotFile = path.join(tmpDir, 'rot-diag.jsonl');
+      const { browser } = makeFakeBrowser();
+      const eng = new WriteEngine(browser, { isRecording: () => false }, {
+        diagLogPath: rotFile,
+        diagLogMaxBytes: 50,
+      });
+      eng.appendDiagLog({ seq: 1, pad: 'x'.repeat(80) });
+      eng.appendDiagLog({ seq: 2 });
+      assert.equal(fs.existsSync(`${rotFile}.1`), true);
+      assert.equal(JSON.parse(fs.readFileSync(rotFile, 'utf8').trim()).seq, 2);
+      assert.equal(JSON.parse(fs.readFileSync(`${rotFile}.1`, 'utf8').trim()).seq, 1);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   await testCloudSaveTracker();
   await testNormalWriteWithZeroAndSingleBatchReload();
@@ -924,6 +1276,7 @@ async function main() {
   await testDefaultSwitchToSheetSemanticApi();
   await testLocalCommitAsyncPollingAndTimeoutEscalation();
   await testSourceHygieneAndValueMatching();
+  await testD31WriteEngineStabilityAndBlackbox();
   console.log('TencentSheet write engine checks passed.');
 }
 

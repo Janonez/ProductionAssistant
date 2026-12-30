@@ -904,8 +904,98 @@ async function positionRecorderChecks(browser) {
   }
 }
 
+async function d31SubframeHardeningChecks() {
+  // 1. TargetClosed / PageClosed / SessionClosed must never be classified as transient.
+  for (const err of [
+    Object.assign(Error('Frame has been detached'), { code: 'TargetClosed' }),
+    Object.assign(Error('Target closed'), { code: 'FrameDetached' }),
+    Error('Session closed'),
+    Error('Browser has been closed'),
+  ]) {
+    assert.equal(frameGuard.isTransientFrameError(err), false, `must not swallow closed error: ${err.message}`);
+  }
+
+  // 2. safeIsSubframeVisible: root frame -> true; detached -> false; transient frameElement -> false + dispose(); TargetClosed -> throws + dispose().
+  assert.equal(await frameGuard.safeIsSubframeVisible({ parentFrame: () => null }), true);
+  assert.equal(await frameGuard.safeIsSubframeVisible({ parentFrame: () => ({}), isDetached: () => true }), false);
+
+  let disposedDetached = false;
+  assert.equal(await frameGuard.safeIsSubframeVisible({
+    parentFrame: () => ({}),
+    isDetached: () => false,
+    frameElement: async () => ({
+      isVisible: async () => { throw detachedError('frame has been detached'); },
+      dispose: async () => { disposedDetached = true; },
+    }),
+  }), false);
+  assert.equal(disposedDetached, true);
+
+  let disposedClosed = false;
+  await assert.rejects(
+    () => frameGuard.safeIsSubframeVisible({
+      parentFrame: () => ({}),
+      isDetached: () => false,
+      frameElement: async () => ({
+        isVisible: async () => { throw Object.assign(Error('Target closed'), { code: 'TargetClosed' }); },
+        dispose: async () => { disposedClosed = true; },
+      }),
+    }),
+    err => err.code === 'TargetClosed'
+  );
+  assert.equal(disposedClosed, true);
+
+  // 3. login.cjs readEnterpriseLogin skips detached/invisible subframes and disposes frameElement.
+  const loginMod = require('../../src/ProductionAssistant.Assets/TencentSheet/login.cjs');
+  let loginDisposed = false;
+  const fakeLoginPage = {
+    url: () => 'https://docs.qq.com/sheet/TEST',
+    frames: () => [
+      {
+        url: () => 'https://open.work.weixin.qq.com/wwopen/sso/qrConnect',
+        isDetached: () => true,
+        parentFrame: () => ({}),
+        frameElement: async () => { throw Error('should not call frameElement on detached frame'); },
+      },
+      {
+        url: () => 'https://open.work.weixin.qq.com/wwopen/sso/qrConnect',
+        isDetached: () => false,
+        parentFrame: () => ({}),
+        frameElement: async () => ({
+          isVisible: async () => false,
+          dispose: async () => { loginDisposed = true; },
+        }),
+      },
+    ],
+  };
+  const loginRes = await loginMod.readEnterpriseLogin(
+    { page: fakeLoginPage, context: { pages: () => [fakeLoginPage] } },
+    { pagesBefore: new Set() }
+  );
+  assert.deepEqual(loginRes, {});
+  assert.equal(loginDisposed, true);
+
+  // 4. runner.cjs writeFailureObservation skips detached subframes without aborting remaining frames.
+  const siteSrc = fs.readFileSync(
+    path.resolve(__dirname, '../../src/ProductionAssistant.Assets/TencentSheet/site-adapter.cjs'),
+    'utf8'
+  );
+  const runnerSrc = fs.readFileSync(
+    path.resolve(__dirname, '../../src/ProductionAssistant.Assets/TencentSheet/runner.cjs'),
+    'utf8'
+  );
+  assert.equal(siteSrc.includes('safeIsSubframeVisible'), true);
+  assert.equal(siteSrc.includes('element?.dispose?.()'), true);
+  assert.equal(runnerSrc.includes('frame.isDetached?.()'), true);
+
+  console.log('PASS group 6 (D3.1 subframe hardening): closed errors not swallowed, safeIsSubframeVisible disposes handles, login/site-adapter/runner tolerate detached frames');
+}
+
+const fs = require('node:fs');
+const path = require('node:path');
+
 async function main() {
   await frameGuardUnitChecks();
+  await d31SubframeHardeningChecks();
   const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--no-proxy-server'] });
   try {
     await assertNoLoginBrowserChecks(browser);

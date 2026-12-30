@@ -3,6 +3,7 @@
 const {
   isTransientFrameError,
   isFrameDetached,
+  safeIsSubframeVisible,
   retryFrameRead,
 } = require('./frame-guard.cjs');
 
@@ -268,12 +269,21 @@ function ElementPicker({kind,session}) {
 async function framePath(frame) {
   const path=[];
   while(frame.parentFrame()) {
-    const element=await frame.frameElement();
-    const selector=await element.evaluate(el=>{
-      const attr=(name,value)=>'iframe['+name+'='+JSON.stringify(value)+']';
-      const candidates=[el.id?'#'+CSS.escape(el.id):'',...['name','title','src'].map(name=>el.getAttribute(name)?attr(name,el.getAttribute(name)):'')];
-      return candidates.find(value=>value && document.querySelectorAll(value).length===1) || '';
-    });
+    let element=null;
+    let selector='';
+    try {
+      element=await frame.frameElement();
+      selector=await element.evaluate(el=>{
+        const attr=(name,value)=>'iframe['+name+'='+JSON.stringify(value)+']';
+        const candidates=[el.id?'#'+CSS.escape(el.id):'',...['name','title','src'].map(name=>el.getAttribute(name)?attr(name,el.getAttribute(name)):'')];
+        return candidates.find(value=>value && document.querySelectorAll(value).length===1) || '';
+      });
+    } catch(error) {
+      if(isTransientFrameError(error))throw Object.assign(Error('文档框架已分离，请待页面稳定后重试。',{cause:error}),{code:'FrameDetached'});
+      throw error;
+    } finally {
+      await element?.dispose?.().catch(()=>{});
+    }
     if(!selector)throw Error('表格所在框架缺少稳定标识，无法保存可复用适配。');
     path.unshift(selector);frame=frame.parentFrame();
   }
@@ -284,8 +294,12 @@ async function recordControl(page, kind) {
   if(!controlNames[kind])throw Error('不支持的网页控件。');
   const frames=[];
   for(const frame of page.frames()) {
-    if(!await frame.locator('body').count())continue;
-    if(frame.parentFrame() && !await (await frame.frameElement()).isVisible())continue;
+    if(frame.isDetached?.())continue;
+    let bodyCount=0;
+    try { bodyCount=await frame.locator('body').count(); }
+    catch(error) { if(isTransientFrameError(error))continue; throw error; }
+    if(!bodyCount)continue;
+    if(!await safeIsSubframeVisible(frame))continue;
     frames.push(frame);
   }
   if(!frames.length)throw Error('网页尚未加载完成。');
