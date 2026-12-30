@@ -1,5 +1,6 @@
 'use strict';
 const {performance}=require('node:perf_hooks');
+const frameGuard=require('./frame-guard.cjs');
 
 function qrTiming(stage,started=performance.now()) {
   const file=process.env.PRODUCTIONASSISTANT_TENCENT_QR_TIMINGS;
@@ -58,12 +59,10 @@ function returnedHome(browser,job) {
 
 async function readEnterpriseLogin(browser,job,{findQr=false}={}) {
   for(const page of loginPages(browser,job))for(const frame of page.frames()) {
+    if(frame.isDetached?.())continue;
     let url;try{url=new URL(frame.url());}catch{continue;}
     if(url.protocol!=='https:'||!['open.work.weixin.qq.com','login.work.weixin.qq.com'].includes(url.hostname))continue;
-    if(frame.parentFrame()) {
-      const element=await frame.frameElement();
-      try {if(!await element.isVisible())continue;}finally {await element.dispose();}
-    }
+    if(!await frameGuard.safeIsSubframeVisible(frame))continue;
     const text=await frame.locator('body').innerText({timeout:800});
     if(/已拒绝|拒绝登录|已取消登录|取消了登录/.test(text))return {state:'rejected'};
     if(/二维码.*(?:失效|过期)|(?:已过期|已失效)|登录超时/.test(text))return {state:'expired'};

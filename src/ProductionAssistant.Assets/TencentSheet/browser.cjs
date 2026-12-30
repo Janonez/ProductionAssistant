@@ -35,15 +35,16 @@ class TencentDocsBrowser {
       },
     };
     this.sheetChunks=chunkTracker;
-    const inFlightSaves=new Set(),saveRequests=new WeakMap();
+    const inFlightSaves=new Set(),saveRequests=new WeakMap(),inFlightNavigations=new Set();
     let completedSaveCount=0,failedSaveCount=0,lastCompletedAt=0,lastFailedAt=0;
-    const isSaveRequest=request=>{try{if(request.method?.()!=='POST')return false;const framePage=request.frame?.()?.page?.();if(framePage&&framePage!==page)return false;const pathname=new URL(request.url()).pathname;return pathname.includes('/websocket/save');}catch{return false;}};
+    const isSaveRequest=request=>{try{if(request.method?.()!=='POST')return false;const pathname=new URL(request.url()).pathname;if(!pathname.includes('/websocket/save'))return false;let framePage=null;try{framePage=request.frame?.()?.page?.()??null;}catch{framePage=null;}if(framePage)return framePage===page;const pages=typeof this.context?.pages==='function'?this.context.pages():null;return this.page===page&&(!pages||pages.length<=1);}catch{return false;}};
     const saveTracker={
       reset(){inFlightSaves.clear();completedSaveCount=0;failedSaveCount=0;lastCompletedAt=0;lastFailedAt=0;},
       snapshot:()=>({inFlightSaveCount:inFlightSaves.size,completedSaveCount,failedSaveCount,lastCompletedAt,lastFailedAt,pageGeneration:this.pageGeneration}),
     };
     this.cloudSaves=saveTracker;
-    const invalidate=()=>{++this.pageGeneration;this.permissions?.reset();chunkTracker.reset();saveTracker.reset();};
+    this.hasInFlightNavigation=()=>inFlightNavigations.size>0;
+    const invalidate=()=>{++this.pageGeneration;this.permissions?.reset();chunkTracker.reset();saveTracker.reset();inFlightNavigations.clear();};
     const relevant=new WeakSet(),navigating=new WeakSet(),locations=new WeakMap();
     const frameIdentity=frame=>{try{const u=new URL(frame.url());return u.origin+u.pathname;}catch{return null;}};
     const documentFrame=frame=>{try{const u=new URL(frame.url()),target=new URL(this.documentUrl||page.url());return frame===page.mainFrame?.()||(u.origin===target.origin&&u.pathname===target.pathname);}catch{return frame===page.mainFrame?.();}};
@@ -55,12 +56,13 @@ class TencentDocsBrowser {
     const frameDetached=frame=>{if(documentFrame(frame)||relevant.has(frame))invalidate();};
     // Ignore unrelated login/telemetry subframes; invalidate the actual document realm only.
     page.on?.('framenavigated',frameChanged);page.on?.('framedetached',frameDetached);page.on?.('close',invalidate);
-    const navigation=request=>{try{const frame=request.frame();if(request.isNavigationRequest()&&frame.page()===page&&documentFrame(frame)){navigating.add(frame);invalidate();}}catch{}};
+    const navigation=request=>{try{const frame=request.frame();if(request.isNavigationRequest()&&frame.page()===page&&documentFrame(frame)){navigating.add(frame);invalidate();inFlightNavigations.add(request);}}catch{}};
+    const endNavigation=request=>{inFlightNavigations.delete(request);};
     const onChunkRequest=request=>{try{if(request.frame?.()?.page?.()!==page)return;const meta=parseSheetChunkMeta(request);if(!meta)return;const entry={...meta,status:null,pageGeneration:this.pageGeneration};chunkRequests.set(request,entry);inFlight.add(request);if(meta.sheetId){let set=inFlightBySheet.get(meta.sheetId);if(!set){set=new Set();inFlightBySheet.set(meta.sheetId,set);}set.add(request);}lastActivityAt=Date.now();}catch{}};
     const onChunkResponse=response=>{try{const req=response.request?.();const entry=req?chunkRequests.get(req):null;if(!entry)return;entry.status=typeof response.status==='function'?response.status():null;}catch{}};
     const releaseChunk=request=>{const entry=chunkRequests.get(request);if(!entry)return null;chunkRequests.delete(request);inFlight.delete(request);if(entry.sheetId)inFlightBySheet.get(entry.sheetId)?.delete(request);lastActivityAt=Date.now();return entry;};
-    const onChunkFinished=request=>{try{const entry=releaseChunk(request);if(!entry||entry.status!==200||entry.pageGeneration!==this.pageGeneration)return;if(entry.isFullSheet&&entry.sheetId){fullSheetBySheet.add(entry.sheetId);hasAnyRecord=true;return;}if(Number.isInteger(entry.blockStartCol)&&Number.isInteger(entry.blockEndCol)){const rect={startRow:entry.blockStartRow??0,endRow:entry.blockEndRow??Number.MAX_SAFE_INTEGER,startCol:entry.blockStartCol,endCol:entry.blockEndCol};if(entry.sheetId){let list=coveredRectsBySheet.get(entry.sheetId);if(!list){list=[];coveredRectsBySheet.set(entry.sheetId,list);}addRect(list,rect);hasAnyRecord=true;}else if(entry.isOpenDoc){addRect(unattributedOpenDocRects,rect);hasAnyRecord=true;}}}catch{}};
-    const onChunkFailed=request=>{try{releaseChunk(request);}catch{}};
+    const onChunkFinished=request=>{try{endNavigation(request);const entry=releaseChunk(request);if(!entry||entry.status!==200||entry.pageGeneration!==this.pageGeneration)return;if(entry.isFullSheet&&entry.sheetId){fullSheetBySheet.add(entry.sheetId);hasAnyRecord=true;return;}if(Number.isInteger(entry.blockStartCol)&&Number.isInteger(entry.blockEndCol)){const rect={startRow:entry.blockStartRow??0,endRow:entry.blockEndRow??Number.MAX_SAFE_INTEGER,startCol:entry.blockStartCol,endCol:entry.blockEndCol};if(entry.sheetId){let list=coveredRectsBySheet.get(entry.sheetId);if(!list){list=[];coveredRectsBySheet.set(entry.sheetId,list);}addRect(list,rect);hasAnyRecord=true;}else if(entry.isOpenDoc){addRect(unattributedOpenDocRects,rect);hasAnyRecord=true;}}}catch{}};
+    const onChunkFailed=request=>{try{endNavigation(request);releaseChunk(request);}catch{}};
     const onSaveRequest=request=>{try{if(!isSaveRequest(request))return;const entry={status:null,pageGeneration:this.pageGeneration};saveRequests.set(request,entry);inFlightSaves.add(request);}catch{}};
     const onSaveResponse=response=>{try{const req=response.request?.();const entry=req?saveRequests.get(req):null;if(!entry)return;entry.status=typeof response.status==='function'?response.status():null;}catch{}};
     const releaseSave=request=>{const entry=saveRequests.get(request);if(!entry)return null;saveRequests.delete(request);inFlightSaves.delete(request);return entry;};
@@ -99,7 +101,7 @@ class TencentDocsBrowser {
       this.context=context;
       this.authentication=new TencentAuthentication(context);
       this.permissions=new TencentPermissions(this);
-      context.on('close',()=>{if(this.context===context){this.unwatchPage?.();this.sheetChunks=null;this.cloudSaves=null;this.permissions?.dispose();this.permissions=null;this.authentication?.dispose();this.authentication=null;this.context=null;this.page=null;this.documentUrl=null;++this.generation;++this.pageGeneration;this.onContextClosed?.();}});
+      context.on('close',()=>{if(this.context===context){this.unwatchPage?.();this.sheetChunks=null;this.cloudSaves=null;this.hasInFlightNavigation=null;this.permissions?.dispose();this.permissions=null;this.authentication?.dispose();this.authentication=null;this.context=null;this.page=null;this.documentUrl=null;++this.generation;++this.pageGeneration;this.onContextClosed?.();}});
     }
     return this.context;
   }
@@ -151,7 +153,7 @@ class TencentDocsBrowser {
   }
   async close(){
     ++this.generation;
-    ++this.pageGeneration;this.sheetChunks=null;this.cloudSaves=null;this.permissions?.dispose();
+    ++this.pageGeneration;this.sheetChunks=null;this.cloudSaves=null;this.hasInFlightNavigation=null;this.permissions?.dispose();
     this.authentication?.dispose();
     if(this.closing)return this.closing;
     const context=this.context,launching=this.launching;
