@@ -35,10 +35,18 @@ export type GroupSubmissionWorkbenchState =
 
 export type StatusTone = 'success' | 'warning' | 'destructive' | 'info' | 'neutral'
 
+export type BackfillContext = {
+  targetDate: string
+  businessIds: string[]
+  uncertainBusinessIds: string[]
+  notWrittenBusinessIds: string[]
+}
+
 export type StatusPrimaryAction =
   | { kind: 'prepare'; label: string; variant: 'default' | 'outline' }
   | { kind: 'execute'; label: string; variant: 'default' | 'outline' }
   | { kind: 'authorize-run-conflicts'; runId: string; decisions: Record<string, 'overwrite' | 'skip'>; label: string; variant: 'default' | 'outline' }
+  | { kind: 'open-backfill'; label: string; variant: 'default' | 'outline'; backfill: BackfillContext }
   | { kind: 'retry-unwritten'; label: string; variant: 'default' | 'outline'; businessIds: string[] }
   | { kind: 'history'; label: string; variant: 'default' | 'outline' }
   | { kind: 'settings'; item: 'tencent' | 'teable'; label: string; variant: 'default' | 'outline' }
@@ -157,14 +165,97 @@ function filterMatchingRunsForDate(
   })
 }
 
+function buildBackfillContextFromRun(run: GroupSubmissionRunRecord): BackfillContext | null {
+  const uncertainBusinessIds: string[] = []
+  const notWrittenBusinessIds: string[] = []
+  const businessIds: string[] = []
+  const seen = new Set<string>()
+
+  for (const item of run.items ?? []) {
+    if (!item.businessId || item.status === 'completed' || item.status === 'already_same' || item.status === 'skipped') {
+      continue
+    }
+    if (!seen.has(item.businessId)) {
+      seen.add(item.businessId)
+      businessIds.push(item.businessId)
+    }
+    if (item.status === 'uncertain') {
+      if (!uncertainBusinessIds.includes(item.businessId)) {
+        uncertainBusinessIds.push(item.businessId)
+      }
+    } else if (item.status === 'failed' || item.status === 'blocked' || item.status === 'missing_data') {
+      if (!notWrittenBusinessIds.includes(item.businessId)) {
+        notWrittenBusinessIds.push(item.businessId)
+      }
+    }
+  }
+
+  if (businessIds.length === 0) return null
+  return {
+    targetDate: run.targetDate,
+    businessIds,
+    uncertainBusinessIds,
+    notWrittenBusinessIds,
+  }
+}
+
+function foldSameDayRunItems(runs: readonly GroupSubmissionRunRecord[]): {
+  items: NonNullable<GroupSubmissionRunRecord['items']>
+  latestRun: GroupSubmissionRunRecord | null
+} {
+  if (runs.length === 0) return { items: [], latestRun: null }
+  const ascending = [...runs].sort((a, b) => {
+    const timeA = parseTimestamp(a.updatedAt ?? a.finishedAt ?? a.startedAt)
+    const timeB = parseTimestamp(b.updatedAt ?? b.finishedAt ?? b.startedAt)
+    return timeA - timeB
+  })
+  const map = new Map<string, GroupSubmissionRunRecord['items'][number]>()
+  const order: string[] = []
+  for (const run of ascending) {
+    for (const item of run.items ?? []) {
+      if (!item.businessId) continue
+      const existing = map.get(item.businessId)
+      if (!existing) {
+        map.set(item.businessId, item)
+        order.push(item.businessId)
+        continue
+      }
+      const isConverged = existing.status === 'completed' || existing.status === 'already_same'
+      if (isConverged) {
+        if (item.status === 'completed' || (item.status === 'already_same' && existing.status === 'already_same')) {
+          map.set(item.businessId, item)
+        }
+        continue
+      }
+      map.set(item.businessId, item)
+    }
+  }
+  return {
+    items: order.map(id => map.get(id)!),
+    latestRun: ascending[ascending.length - 1] ?? null,
+  }
+}
+
 function isRunDoneForToday(
   runs: readonly GroupSubmissionRunRecord[],
   documentId?: string,
   documentUrl?: string,
   businessDate?: string,
 ): GroupSubmissionRunRecord | null {
-  const latestForDate = pickLatestRun(filterMatchingRunsForDate(runs, documentId, documentUrl, businessDate))
+  const matching = filterMatchingRunsForDate(runs, documentId, documentUrl, businessDate)
+  if (matching.length === 0) return null
+  const latestForDate = pickLatestRun(matching)
   if (!latestForDate) return null
+  const folded = foldSameDayRunItems(matching)
+  if (folded.items.length > 0) {
+    const allConverged = folded.items.every(
+      item => item.status === 'completed' || item.status === 'already_same' || item.status === 'skipped',
+    )
+    if (allConverged && (latestForDate.status === 'completed' || latestForDate.status === 'succeeded' || !latestForDate.blockingError)) {
+      return latestForDate
+    }
+    return null
+  }
   if (latestForDate.status !== 'completed' && latestForDate.status !== 'succeeded') return null
   return latestForDate
 }
@@ -290,14 +381,17 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
     }
 
     const runIssues = buildRunIssueItems(activeRun)
+    const activeBackfill = buildBackfillContextFromRun(activeRun)
     if (activeRun.status === 'uncertain' || (activeRun.summary?.uncertain ?? 0) > 0) {
       const uncertainCount = activeRun.summary?.uncertain || runIssues.length || 1
       return {
         state: 'uncertain',
         tone: 'warning',
         title: `${uncertainCount} 项不确定是否写入`,
-        description: '同步状态未知，请到文档里确认。',
-        primaryAction: { kind: 'prepare', label: '重新核对', variant: 'outline' },
+        description: activeRun.failureAttribution?.summaryText || '同步状态未知，请到文档里确认。',
+        primaryAction: activeBackfill
+          ? { kind: 'open-backfill', label: '核实并补填', variant: 'default', backfill: activeBackfill }
+          : { kind: 'prepare', label: '重新核对', variant: 'outline' },
         hideDetails: false,
         showLastRun: Boolean(latestRun),
         latestRun,
@@ -318,14 +412,19 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
         .map(item => item.businessId)
       const unwrittenCount = unwrittenIds.length ||
         ((activeRun.summary?.failed ?? 0) + (activeRun.summary?.blocked ?? 0) + (activeRun.summary?.conflictPending ?? 0))
+      const hasNotWritten = (activeRun.items ?? []).some(
+        item => item.status === 'failed' && (item.errorCode === 'AbortedAfterUncertainWrite' || item.errorCode === 'LocalCommitMismatch'),
+      )
       return {
         state: 'partial',
         tone: 'warning',
         title: `写入了 ${completedCount} 项，${unwrittenCount} 项没有写入`,
-        description: activeRun.blockingError?.message?.trim() || '部分指标未写入成功，请检查后重试未写入项。',
-        primaryAction: unwrittenIds.length > 0
-          ? { kind: 'retry-unwritten', label: '重试未写入项', variant: 'default', businessIds: unwrittenIds }
-          : { kind: 'prepare', label: '重试未写入项', variant: 'default' },
+        description: activeRun.failureAttribution?.summaryText || activeRun.blockingError?.message?.trim() || '部分指标未写入成功，请检查后重试未写入项。',
+        primaryAction: hasNotWritten && activeBackfill
+          ? { kind: 'open-backfill', label: '核实并补填', variant: 'default', backfill: activeBackfill }
+          : unwrittenIds.length > 0
+            ? { kind: 'retry-unwritten', label: '重试未写入项', variant: 'default', businessIds: unwrittenIds }
+            : { kind: 'prepare', label: '重试未写入项', variant: 'default' },
         hideDetails: false,
         showLastRun: Boolean(latestRun),
         latestRun,
@@ -634,13 +733,16 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
     }
   }
 
-  const latestScheduledForDate = pickLatestRun(
-    matchingRuns.filter(run => run.trigger === 'scheduled' || run.trigger === 'automatic'),
-  )
-  if (latestScheduledForDate && latestScheduledForDate.status !== 'completed' && latestScheduledForDate.status !== 'succeeded') {
+  const foldedSameDay = foldSameDayRunItems(matchingRuns)
+  const latestMatchingForDate = foldedSameDay.latestRun
+  if (latestMatchingForDate && foldedSameDay.items.length > 0) {
+    const foldedRun: GroupSubmissionRunRecord = {
+      ...latestMatchingForDate,
+      items: foldedSameDay.items,
+    }
     const writtenItems: WorkbenchNormalItem[] = []
     const autoSkipped: WorkbenchAutoSkippedItem[] = []
-    for (const item of latestScheduledForDate.items ?? []) {
+    for (const item of foldedSameDay.items) {
       if (item.status === 'completed' || item.status === 'already_same') {
         writtenItems.push({
           key: `written:${item.businessId}`,
@@ -662,12 +764,48 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
       }
     }
 
-    const actionRequired = buildRunIssueItems(latestScheduledForDate, {
+    const actionRequired = buildRunIssueItems(foldedRun, {
       includeMissingData: true,
       allowConflictDecision: true,
     })
 
-    if (writtenItems.length > 0 && actionRequired.length > 0) {
+    const hasUncertain = foldedSameDay.items.some(item => item.status === 'uncertain')
+    const hasUnwrittenFailures = foldedSameDay.items.some(
+      item => item.status === 'failed' && (item.errorCode === 'AbortedAfterUncertainWrite' || item.errorCode === 'LocalCommitMismatch'),
+    )
+    const backfill = buildBackfillContextFromRun(foldedRun)
+
+    if ((hasUncertain || hasUnwrittenFailures) && backfill) {
+      const uncertainCount = foldedSameDay.items.filter(item => item.status === 'uncertain').length
+      return {
+        state: hasUncertain ? 'uncertain' : writtenItems.length > 0 ? 'partial' : 'failed',
+        tone: hasUncertain || writtenItems.length > 0 ? 'warning' : 'destructive',
+        title: hasUncertain
+          ? `${uncertainCount} 项不确定是否写入`
+          : writtenItems.length > 0
+            ? `已写入 ${writtenItems.length} 项，${actionRequired.length} 项需要你处理`
+            : '上次填报未完成',
+        description: latestMatchingForDate.failureAttribution?.summaryText || '请对照表格核实写入结果并补填未完成指标。',
+        primaryAction: { kind: 'open-backfill', label: '核实并补填', variant: 'default', backfill },
+        hideDetails: false,
+        showLastRun: Boolean(latestRun),
+        latestRun,
+        dbConnectionAlert: null,
+        actionRequired,
+        autoSkipped,
+        normalItems: writtenItems,
+        readyItems: writtenItems.filter(item => !item.alreadySame),
+        alreadySameItems: writtenItems.filter(item => item.alreadySame),
+        writableCount: 0,
+        writtenSummaryLabel: writtenItems.length > 0 ? `已写入 ${writtenItems.length} 项` : undefined,
+      }
+    }
+
+    if (
+      (latestMatchingForDate.trigger === 'scheduled' || latestMatchingForDate.trigger === 'automatic') &&
+      writtenItems.length > 0 &&
+      actionRequired.length > 0
+    ) {
       const overwriteItems = actionRequired.filter(
         item => item.action.kind === 'conflict-decision' && input.conflictDecisions?.[item.action.businessId] === 'overwrite',
       )
@@ -676,7 +814,7 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
         const bId = overwriteItems[0].action.businessId
         primaryAction = {
           kind: 'authorize-run-conflicts',
-          runId: latestScheduledForDate.runId,
+          runId: latestMatchingForDate.runId,
           decisions: { [bId]: 'overwrite' },
           label: `写入${overwriteItems[0].title}（覆盖）`,
           variant: 'default',
@@ -690,18 +828,18 @@ export function deriveWorkbenchModel(input: DeriveWorkbenchInput): WorkbenchDeri
         }
         primaryAction = {
           kind: 'authorize-run-conflicts',
-          runId: latestScheduledForDate.runId,
+          runId: latestMatchingForDate.runId,
           decisions,
           label: `确认写入 ${overwriteItems.length} 项`,
           variant: 'default',
         }
       }
 
-      const nextRetryMs = parseTimestamp(latestScheduledForDate.nextRetryAt)
-      const nextRetryHHmm = nextRetryMs > nowMs ? formatLocalTimeHHmm(latestScheduledForDate.nextRetryAt) : null
+      const nextRetryMs = parseTimestamp(latestMatchingForDate.nextRetryAt)
+      const nextRetryHHmm = nextRetryMs > nowMs ? formatLocalTimeHHmm(latestMatchingForDate.nextRetryAt) : null
       const description = nextRetryHHmm
         ? `缺的数据补上后会自动重试，下次 ${nextRetryHHmm}`
-        : '请处理下方未完成项后手动重试或确认写入。'
+        : latestMatchingForDate.failureAttribution?.summaryText || '请处理下方未完成项后手动重试或确认写入。'
 
       return {
         state: 'mixed',

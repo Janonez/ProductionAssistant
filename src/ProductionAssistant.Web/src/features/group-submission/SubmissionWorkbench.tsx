@@ -19,6 +19,7 @@ import { Skeleton } from '../../components/ui/skeleton'
 import { BusinessDatePicker } from './BusinessDatePicker'
 import {
   deriveWorkbenchModel,
+  type BackfillContext,
   type GroupSubmissionWorkbenchState,
   type StatusPrimaryAction,
   type StatusTone,
@@ -139,6 +140,7 @@ export type SubmissionWorkbenchProps = {
   onPrepareRun?: () => void
   onExecuteRun?: () => void
   onAuthorizeRunConflicts?: (runId: string, decisions: Record<string, 'overwrite' | 'skip'>) => void
+  onOpenBackfill?: (backfill: BackfillContext) => void
   onRetryUnwritten?: (businessIds: string[]) => void
   onDateChange?: (nextDate: string) => void
   onResetDate?: () => void
@@ -179,6 +181,7 @@ export function SubmissionWorkbench({
   onPrepareRun,
   onExecuteRun,
   onAuthorizeRunConflicts,
+  onOpenBackfill,
   onRetryUnwritten,
   onDateChange,
   onResetDate,
@@ -228,6 +231,9 @@ export function SubmissionWorkbench({
         break
       case 'authorize-run-conflicts':
         onAuthorizeRunConflicts?.(action.runId, action.decisions)
+        break
+      case 'open-backfill':
+        onOpenBackfill?.(action.backfill)
         break
       case 'retry-unwritten':
         onRetryUnwritten?.(action.businessIds)
@@ -415,7 +421,7 @@ export function SubmissionWorkbench({
           </div>
         )}
 
-        <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
+        <div aria-hidden="true" className="mx-4 h-px bg-border" />
 
         <div
           aria-label="目标文档信息"
@@ -477,7 +483,7 @@ export function SubmissionWorkbench({
             type="button"
             variant="outline"
             size="sm"
-            className="h-7 shrink-0 gap-1 rounded-md border-black/10 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.04)] outline-none hover:bg-neutral-50 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:border-white/10 dark:bg-neutral-800 dark:hover:bg-neutral-700/80"
+            className="h-7 shrink-0 gap-1 rounded-md border-border-strong bg-surface-control px-2.5 text-xs font-medium whitespace-nowrap text-foreground shadow-xs outline-none hover:bg-surface-hover focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99]"
             disabled={!hasDocumentUrl || openingDocument || loading}
             onClick={() => onOpenDocument?.()}
           >
@@ -529,14 +535,6 @@ export function SubmissionWorkbench({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="pa-settings-row-title text-foreground">{item.title}</div>
                       <p className="pa-settings-row-desc m-0 text-muted-foreground">{item.reason}</p>
-                      {item.technicalDetail && (
-                        <details className="pt-0.5 text-xs text-muted-foreground">
-                          <summary className="cursor-pointer select-none hover:text-foreground">
-                            技术详情
-                          </summary>
-                          <p className="mt-1 mb-0 break-all">{item.technicalDetail}</p>
-                        </details>
-                      )}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center self-center">
@@ -688,23 +686,23 @@ export function SubmissionWorkbench({
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {latestRunMeta.variant === 'success' ? (
-                  <span data-slot="badge" data-variant="success" className="inline-flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
-                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                  <span data-slot="badge" data-variant="success" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
                     {latestRunMeta.label}
                   </span>
                 ) : latestRunMeta.variant === 'warning' ? (
-                  <span data-slot="badge" data-variant="warning" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+                  <span data-slot="badge" data-variant="warning" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium text-warn-text">
                     <AlertTriangle aria-hidden="true" className="size-3 shrink-0" />
                     {latestRunMeta.label}
                   </span>
                 ) : latestRunMeta.variant === 'destructive' ? (
-                  <span data-slot="badge" data-variant="destructive" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-red-500/12 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-400">
+                  <span data-slot="badge" data-variant="destructive" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-medium text-danger-text">
                     <XCircle aria-hidden="true" className="size-3 shrink-0" />
                     {latestRunMeta.label}
                   </span>
                 ) : (
-                  <span data-slot="badge" data-variant={latestRunMeta.variant} className="inline-flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
-                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-neutral-400 dark:bg-neutral-500" />
+                  <span data-slot="badge" data-variant={latestRunMeta.variant} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
                     {latestRunMeta.label}
                   </span>
                 )}

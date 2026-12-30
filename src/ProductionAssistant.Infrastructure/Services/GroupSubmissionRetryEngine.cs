@@ -72,6 +72,7 @@ public sealed class GroupSubmissionRetryEngine
 
     public event Action<GroupSubmissionMissedRunDetected>? MissedRunDetected;
     public event Action<GroupSubmissionRunRecord>? ScheduledRunCompleted;
+    public event Action<GroupSubmissionRunRecord, string>? ScheduledRunCompletedWithReason;
 
     public GroupSubmissionRetryEngine(
         Func<CancellationToken, Task<(GroupSubmissionConfigurationView Configuration, GroupSubmissionDocument? Document, string? DocumentUrl, string? DocumentName)>> contextLoader,
@@ -279,6 +280,141 @@ public sealed class GroupSubmissionRetryEngine
         {
             _tickLock.Release();
         }
+    }
+
+    public async Task<GroupSubmissionRunRecord> RunSafeRetryAsync(
+        string? documentId,
+        string targetDate,
+        string[]? requestedBusinessIds = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(targetDate) ||
+            !DateOnly.TryParseExact(targetDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        {
+            throw new ArgumentException("目标日期必须是有效的 yyyy-MM-dd 字符串。", nameof(targetDate));
+        }
+
+        var normalizedDate = targetDate.Trim();
+        var (configuration, document, documentUrl, documentName) = await _contextLoader(cancellationToken);
+        if (document is null)
+            throw new GroupSubmissionExecutionException("DocumentUnconfigured", "尚未绑定目标文档，无法执行安全重试。");
+
+        if (!string.IsNullOrWhiteSpace(documentId) &&
+            !string.Equals(documentId.Trim(), document.Id, StringComparison.Ordinal))
+        {
+            throw new GroupSubmissionExecutionException("DocumentNotFound", "目标文档已变更，请回到桌面端刷新后重试。");
+        }
+
+        var allRuns = _runsStore.ReadAll();
+        var sameDayRuns = allRuns
+            .Where(r =>
+                string.Equals(r.DocumentId?.Trim(), document.Id, StringComparison.Ordinal) &&
+                string.Equals(r.TargetDate?.Trim(), normalizedDate, StringComparison.Ordinal))
+            .ToArray();
+
+        var configuredIds = configuration.Businesses
+            .Select(b => b.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        var requestedSet = requestedBusinessIds is { Length: > 0 }
+            ? requestedBusinessIds
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id.Trim())
+                .Where(configuredIds.Contains)
+                .ToHashSet(StringComparer.Ordinal)
+            : null;
+
+        var nowLocal = TimeZoneInfo.ConvertTime(_timeProvider.GetUtcNow(), _timeZone);
+        var todayLocal = DateOnly.FromDateTime(nowLocal.DateTime);
+
+        if (sameDayRuns.Length == 0)
+        {
+            var initialIds = requestedSet is not null
+                ? requestedSet.ToArray()
+                : null;
+            if (initialIds is { Length: 0 })
+                return BuildSkippedRecord(configuration, document, documentUrl, documentName, normalizedDate, _timeProvider.GetUtcNow());
+
+            return await RunScheduledAttemptInternalAsync(
+                configuration,
+                document,
+                documentUrl,
+                documentName,
+                normalizedDate,
+                initialIds,
+                triggerReason: "feishu_retry",
+                scheduledDate: todayLocal,
+                cancellationToken);
+        }
+
+        var derived = GroupSubmissionSameDayStateDeriver.Derive(
+            document.Id,
+            normalizedDate,
+            sameDayRuns,
+            IsItemRetryable,
+            IsBlockingErrorRetryable);
+
+        if (derived.IsCompleted)
+        {
+            var completedItems = derived.EffectiveItemsByBusinessId.Values.ToArray();
+            var completedRecord = new GroupSubmissionRunRecord(
+                RunId: $"run-{_timeProvider.GetUtcNow():yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..31],
+                PlanToken: string.Empty,
+                ConfigurationRevision: configuration.Revision,
+                DocumentId: document.Id,
+                DocumentRevision: document.Revision,
+                DocumentUrl: documentUrl,
+                DocumentName: documentName,
+                TargetDate: normalizedDate,
+                BusinessDateMode: configuration.Rules.BusinessDateMode,
+                ConflictPolicy: configuration.Rules.ConflictPolicy,
+                Trigger: "scheduled",
+                Status: "completed",
+                StartedAt: _timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture),
+                FinishedAt: _timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture),
+                BlockingError: null,
+                Summary: GroupSubmissionExecutionService.Summarize(completedItems),
+                Diagnostics: new GroupSubmissionRunDiagnostics(false),
+                Items: completedItems,
+                UpdatedAt: _timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture),
+                FailureAttribution: null);
+            ScheduledRunCompleted?.Invoke(completedRecord);
+            ScheduledRunCompletedWithReason?.Invoke(completedRecord, "feishu_retry");
+            return completedRecord;
+        }
+
+        var uncertainItemsToReconcile = derived.UncertainBusinessIds
+            .Select(id => derived.EffectiveItemsByBusinessId[id])
+            .ToArray();
+
+        string[]? writeBusinessIds;
+        if (derived.RetryableBusinessIds.Length > 0)
+        {
+            var safeIds = derived.RetryableBusinessIds
+                .Where(configuredIds.Contains)
+                .Where(id => requestedSet is null || requestedSet.Contains(id))
+                .ToArray();
+            writeBusinessIds = safeIds;
+        }
+        else if (derived.EffectiveItemsByBusinessId.Count == 0 && IsBlockingErrorRetryable(sameDayRuns[^1].BlockingError))
+        {
+            writeBusinessIds = requestedSet is not null ? requestedSet.ToArray() : null;
+        }
+        else
+        {
+            writeBusinessIds = [];
+        }
+
+        return await RunScheduledAttemptInternalAsync(
+            configuration,
+            document,
+            documentUrl,
+            documentName,
+            normalizedDate,
+            writeBusinessIds,
+            triggerReason: "feishu_retry",
+            scheduledDate: todayLocal,
+            cancellationToken,
+            uncertainItemsToReconcile);
     }
 
     public async Task<GroupSubmissionRunRecord> RunScheduledAttemptAsync(
@@ -538,6 +674,7 @@ public sealed class GroupSubmissionRetryEngine
 
         var persisted = _runsStore.UpsertScheduledRun(record, attempt, nextRetryAt);
         ScheduledRunCompleted?.Invoke(persisted);
+        ScheduledRunCompletedWithReason?.Invoke(persisted, triggerReason);
         return persisted;
     }
 

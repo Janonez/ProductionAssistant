@@ -6,7 +6,8 @@ import { cn } from '../../components/layout/utils'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../../components/ui/sheet'
-import { sortRunsByUpdatedAt } from './state'
+import { sanitizeUserFacingMessage } from './issue-copy'
+import { sortRunsByUpdatedAt, type BackfillContext } from './state'
 import type { GroupSubmissionRunItem, GroupSubmissionRunRecord } from './types'
 
 const triggerLabels: Record<string, string> = {
@@ -76,15 +77,15 @@ function isZeroItemValue(item: GroupSubmissionRunItem): boolean {
 function renderStatusIndicator(label: string, variant: BadgeVariant) {
   if (variant === 'success') {
     return (
-      <span data-slot="badge" data-variant="success" className="inline-flex shrink-0 items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
-        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+      <span data-slot="badge" data-variant="success" className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
         {label}
       </span>
     )
   }
   if (variant === 'warning') {
     return (
-      <span data-slot="badge" data-variant="warning" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+      <span data-slot="badge" data-variant="warning" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium text-warn-text">
         <AlertTriangle aria-hidden="true" className="size-3 shrink-0" />
         {label}
       </span>
@@ -92,15 +93,15 @@ function renderStatusIndicator(label: string, variant: BadgeVariant) {
   }
   if (variant === 'destructive') {
     return (
-      <span data-slot="badge" data-variant="destructive" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-red-500/12 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-400">
+      <span data-slot="badge" data-variant="destructive" className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-medium text-danger-text">
         <XCircle aria-hidden="true" className="size-3 shrink-0" />
         {label}
       </span>
     )
   }
   return (
-    <span data-slot="badge" data-variant={variant} className="inline-flex shrink-0 items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
-      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-neutral-400 dark:bg-neutral-500" />
+    <span data-slot="badge" data-variant={variant} className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
       {label}
     </span>
   )
@@ -121,14 +122,44 @@ function getItemMeta(status: string) {
   return itemStatusMeta[status] ?? { label: status || '未知', variant: 'outline' as const }
 }
 
+function buildSheetBackfillContext(run: GroupSubmissionRunRecord): BackfillContext | null {
+  const uncertainBusinessIds: string[] = []
+  const notWrittenBusinessIds: string[] = []
+  const businessIds: string[] = []
+  const seen = new Set<string>()
+  for (const item of run.items ?? []) {
+    if (!item.businessId || item.status === 'completed' || item.status === 'already_same' || item.status === 'skipped') {
+      continue
+    }
+    if (!seen.has(item.businessId)) {
+      seen.add(item.businessId)
+      businessIds.push(item.businessId)
+    }
+    if (item.status === 'uncertain') {
+      uncertainBusinessIds.push(item.businessId)
+    } else if (item.status === 'failed' || item.status === 'blocked' || item.status === 'missing_data') {
+      notWrittenBusinessIds.push(item.businessId)
+    }
+  }
+  if (businessIds.length === 0 || !run.targetDate) return null
+  return {
+    targetDate: run.targetDate,
+    businessIds,
+    uncertainBusinessIds,
+    notWrittenBusinessIds,
+  }
+}
+
 export function SubmissionHistory({
   id,
   refreshNonce = 0,
   onLoadingChange,
+  onOpenBackfill,
 }: {
   id?: string
   refreshNonce?: number
   onLoadingChange?: (loading: boolean) => void
+  onOpenBackfill?: (backfill: BackfillContext) => void
 }) {
   const local = useLocalData()
   const [runs, setRuns] = useState<GroupSubmissionRunRecord[]>(
@@ -191,7 +222,7 @@ export function SubmissionHistory({
       <SectionHeader
         title="执行记录"
         meta={runs.length > 0 ? (
-          <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
+          <span className="text-xs text-muted-foreground tabular-nums">
             共 {runs.length} 条
           </span>
         ) : undefined}
@@ -200,7 +231,7 @@ export function SubmissionHistory({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium text-neutral-600 outline-none hover:bg-black/[0.04] hover:text-neutral-900 focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground focus-visible:shadow-[var(--hig-focus-ring)] active:scale-[0.99]"
             aria-label="刷新记录"
             disabled={!id || loading}
             onClick={() => void load(true)}
@@ -231,7 +262,7 @@ export function SubmissionHistory({
               const triggerText = triggerLabels[run.trigger] ?? run.trigger ?? '未记录'
               return (
                 <li key={run.runId} className="relative">
-                  {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />}
+                  {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
                   <button
                     type="button"
                     onClick={() => setSelectedRun(run)}
@@ -279,28 +310,58 @@ export function SubmissionHistory({
                     <span className="pa-settings-row-desc text-muted-foreground">填报日期</span>
                     <span className="pa-settings-row-title text-foreground tabular-nums">{selectedRun.targetDate || '未记录'}</span>
                   </div>
-                  <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
+                  <div aria-hidden="true" className="mx-4 h-px bg-border" />
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                     <span className="pa-settings-row-desc text-muted-foreground">执行时间</span>
                     <span className="pa-settings-row-title text-foreground tabular-nums">
                       {formatDateTime(selectedRun.updatedAt ?? selectedRun.finishedAt ?? selectedRun.startedAt, true)}
                     </span>
                   </div>
-                  <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
+                  <div aria-hidden="true" className="mx-4 h-px bg-border" />
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                     <span className="pa-settings-row-desc text-muted-foreground">执行结果</span>
                     {renderStatusIndicator(selectedMeta.label, selectedMeta.variant)}
                   </div>
                 </div>
 
+                {selectedRun.failureAttribution?.summaryText && (
+                  <Alert>
+                    <AlertDescription>{selectedRun.failureAttribution.summaryText}</AlertDescription>
+                  </Alert>
+                )}
+
                 {selectedRun.blockingError && (
                   <Alert variant="destructive">
-                    <AlertDescription>{selectedRun.blockingError.message}</AlertDescription>
+                    <AlertDescription>
+                      {sanitizeUserFacingMessage(selectedRun.blockingError.message, selectedRun.blockingError.code)}
+                    </AlertDescription>
                   </Alert>
                 )}
 
                 <div>
-                  <SectionHeader as="h3" title="指标写入明细" />
+                  <SectionHeader
+                    as="h3"
+                    title="指标写入明细"
+                    actions={
+                      onOpenBackfill && buildSheetBackfillContext(selectedRun) ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={() => {
+                            const ctx = buildSheetBackfillContext(selectedRun)
+                            if (ctx) {
+                              setSelectedRun(null)
+                              onOpenBackfill(ctx)
+                            }
+                          }}
+                        >
+                          核实并补填
+                        </Button>
+                      ) : undefined
+                    }
+                  />
                   {selectedRun.items.length > 0 ? (
                     <div className="overflow-hidden rounded-xl border border-border bg-surface-group">
                       {selectedRun.items.map((item, index) => {
@@ -310,9 +371,12 @@ export function SubmissionHistory({
                           .map(part => cleanParenSpacing(part))
                           .join(' / ')
                         const zeroValue = isZeroItemValue(item)
+                        const cleanItemError = item.errorMessage
+                          ? sanitizeUserFacingMessage(item.errorMessage, item.errorCode)
+                          : null
                         return (
                           <div key={`${item.businessId}-${index}`}>
-                            {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />}
+                            {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
                             <div className="space-y-1 px-4 py-3">
                               <div className="flex items-center justify-between gap-3">
                                 <div className="flex min-w-0 items-center gap-2">
@@ -329,8 +393,11 @@ export function SubmissionHistory({
                               {location && (
                                 <div className="pa-settings-row-desc text-muted-foreground tabular-nums">{location}</div>
                               )}
-                              {item.errorMessage && (
-                                <p className="m-0 text-xs break-words text-danger-text">{item.errorMessage}</p>
+                              {item.recoveredByReadback === true && (
+                                <p className="m-0 text-xs text-muted-foreground">二次核验已确认写入</p>
+                              )}
+                              {cleanItemError && (
+                                <p className="m-0 text-xs break-words text-danger-text">{cleanItemError}</p>
                               )}
                             </div>
                           </div>
@@ -356,11 +423,13 @@ export function SubmissionHistory({
                           const summaryParts: string[] = []
                           if (writtenCount > 0) summaryParts.push(`写入 ${writtenCount} 项`)
                           if (pendingCount > 0) summaryParts.push(`待处理 ${pendingCount} 项`)
-                          if (attempt.blockingError?.message) summaryParts.push(attempt.blockingError.message)
+                          if (attempt.blockingError?.message) {
+                            summaryParts.push(sanitizeUserFacingMessage(attempt.blockingError.message, attempt.blockingError.code))
+                          }
                           const summaryText = summaryParts.join(' · ') || '已核对，无变更'
                           return (
                             <div key={`${attempt.attemptIndex}-${attempt.startedAt}`}>
-                              {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-black/[0.06] dark:bg-white/[0.08]" />}
+                              {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-border" />}
                               <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                                 <span className="pa-settings-row-title shrink-0 text-foreground tabular-nums">
                                   {formatDateTime(attempt.startedAt, true)}
@@ -375,6 +444,30 @@ export function SubmissionHistory({
                     </div>
                   </div>
                 )}
+
+                <details className="rounded-xl border border-border bg-surface-group px-4 py-3 text-xs text-muted-foreground">
+                  <summary className="cursor-pointer font-medium select-none hover:text-foreground">
+                    技术详情
+                  </summary>
+                  <div className="mt-2.5 space-y-2 break-all tabular-nums">
+                    <div>运行编号：{selectedRun.runId}</div>
+                    {selectedRun.blockingError?.code && (
+                      <div>阻塞码：{selectedRun.blockingError.code}</div>
+                    )}
+                    {selectedRun.items.map((item, idx) => (
+                      <div key={`tech-${item.businessId}-${idx}`} className="border-t border-border pt-1.5">
+                        <div>{item.businessName}（{item.businessId}）· 状态：{item.status}</div>
+                        {item.writeStage && <div>阶段：{item.writeStage}</div>}
+                        {item.errorCode && <div>错误码：{item.errorCode}</div>}
+                        {item.rawErrorCode && <div>原始错误码：{item.rawErrorCode}</div>}
+                        {item.rawErrorMessage && <div>原始错误：{item.rawErrorMessage}</div>}
+                        {item.recoveredByReadback !== undefined && item.recoveredByReadback !== null && (
+                          <div>二次回读转正：{item.recoveredByReadback ? '是' : '否'}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </details>
               </div>
             </>
           )}

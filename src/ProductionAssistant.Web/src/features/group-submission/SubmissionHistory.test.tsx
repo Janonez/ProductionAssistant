@@ -215,4 +215,58 @@ describe('SubmissionHistory', () => {
     sheet = document.querySelector('[data-slot="sheet-content"]')!
     expect(sheet.textContent).not.toContain('重试记录')
   })
+
+  it('renders failureAttribution, readback recovery label, and default-collapsed technical details in Sheet', async () => {
+    const run = makeRun({
+      runId: 'run-d33-sheet',
+      status: 'partial',
+      failureAttribution: {
+        pendingVerificationItems: [],
+        notWrittenItems: ['焊接量'],
+        preWriteFailedItems: [],
+        summaryText: '未填报项：焊接量（F10）',
+      },
+      items: [
+        {
+          businessId: 'b-1',
+          businessName: '下料量',
+          status: 'completed',
+          valueText: '12.5',
+          numericValue: 12.5,
+          unit: '吨',
+          recoveredByReadback: true,
+          rawErrorCode: 'LocalCommitTimeout',
+          rawErrorMessage: '初次回读超时',
+        },
+        {
+          businessId: 'b-2',
+          businessName: '焊接量',
+          status: 'failed',
+          valueText: '8.2',
+          numericValue: 8.2,
+          unit: '吨',
+          errorCode: 'AbortedAfterUncertainWrite',
+          errorMessage: 'AbortedAfterUncertainWrite',
+        },
+      ],
+    })
+    invoke.mockResolvedValue({ runs: [run] })
+
+    await act(async () => {
+      root.render(<SubmissionHistory id="doc-1" />)
+    })
+
+    const row = container.querySelector<HTMLButtonElement>('[aria-label="集团填报历史"] button')!
+    await act(async () => row.click())
+
+    const sheet = document.querySelector('[data-slot="sheet-content"]')!
+    expect(sheet.textContent).toContain('未填报项：焊接量（F10）')
+    expect(sheet.textContent).toContain('二次核验已确认写入')
+
+    const details = sheet.querySelector('details')!
+    expect(details).not.toBeNull()
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(details.textContent).toContain('LocalCommitTimeout')
+    expect(details.textContent).toContain('run-d33-sheet')
+  })
 })

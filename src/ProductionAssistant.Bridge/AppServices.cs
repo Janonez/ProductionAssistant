@@ -119,7 +119,7 @@ internal static class AppServices
         }
         finally
         {
-            await dispatcher.DrainPendingNotificationsAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            await dispatcher.DrainPendingNotificationsAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
         }
     }
 

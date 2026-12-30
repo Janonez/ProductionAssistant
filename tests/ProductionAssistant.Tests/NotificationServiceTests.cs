@@ -161,12 +161,20 @@ public sealed class NotificationServiceTests
                     CreateItem("b2", "conflict_pending", "ValueConflict")
                 ]));
 
-            // 6. Uncertain -> NO retry button, NO RetryCardHint
+            // 6. Uncertain only -> NO retry button, NO RetryCardHint
             await GroupSubmissionNotificationDispatcher.NotifyScheduledRunAsync(
                 service,
                 CreateRun("uncertain", null, [
                     CreateItem("b1", "uncertain", "WriteStateUncertain")
                 ]));
+
+            // 6b. Uncertain + safe retryable AbortedAfterUncertainWrite -> MUST have retry button + RetryCardHint + attribution copy
+            await GroupSubmissionNotificationDispatcher.NotifyScheduledRunAsync(
+                service,
+                CreateRun("uncertain", null, [
+                    CreateItem("b1", "uncertain", "WriteStateUncertain"),
+                    CreateItem("b2", "failed", "AbortedAfterUncertainWrite")
+                ]) with { TargetDate = "2026-12-16" });
 
             // 7. Login required -> NO retry button, NO RetryCardHint
             await GroupSubmissionNotificationDispatcher.NotifyScheduledRunAsync(
@@ -201,29 +209,32 @@ public sealed class NotificationServiceTests
                 service);
             Assert.True(sentWeld);
 
-            Assert.Equal("软件未在后台运行时，点击重试无响应", FeishuNotificationClient.RetryCardHint);
-            Assert.Equal(8, handler.MessagePayloads.Count);
+            Assert.Equal("软件未打开时，点击重试无响应", FeishuNotificationClient.RetryCardHint);
+            Assert.Equal(9, handler.MessagePayloads.Count);
 
-            // Retryable cards (indices 0, 1, 3) MUST contain retry button & RetryCardHint
-            foreach (var idx in new[] { 0, 1, 3 })
+            // Retryable cards (indices 0, 1, 3, 6) MUST contain retry button & RetryCardHint
+            foreach (var idx in new[] { 0, 1, 3, 6 })
             {
                 var cardJson = ExtractCardContent(handler.MessagePayloads[idx]);
                 Assert.Contains("立即重试", cardJson, StringComparison.Ordinal);
                 Assert.Contains(FeishuNotificationClient.RetryCardHint, cardJson, StringComparison.Ordinal);
             }
 
-            // Non-retryable cards (indices 2, 4, 5, 6, 7) MUST NOT contain retry button or RetryCardHint
-            foreach (var idx in new[] { 2, 4, 5, 6, 7 })
+            // Non-retryable cards (indices 2, 4, 5, 7, 8) MUST NOT contain retry button or RetryCardHint
+            foreach (var idx in new[] { 2, 4, 5, 7, 8 })
             {
                 var cardJson = ExtractCardContent(handler.MessagePayloads[idx]);
                 Assert.DoesNotContain("立即重试", cardJson, StringComparison.Ordinal);
                 Assert.DoesNotContain(FeishuNotificationClient.RetryCardHint, cardJson, StringComparison.Ordinal);
             }
 
-            // ALL cards MUST NOT contain shutdown notice
+            // ALL cards MUST NOT contain shutdown notice or technical jargon
             foreach (var payload in handler.MessagePayloads)
             {
                 Assert.DoesNotContain("电脑关机时发不出告警", payload, StringComparison.Ordinal);
+                Assert.DoesNotContain("WriteStateUncertain", payload, StringComparison.Ordinal);
+                Assert.DoesNotContain("AbortedAfterUncertainWrite", payload, StringComparison.Ordinal);
+                Assert.DoesNotContain("LOCAL_COMMIT", payload, StringComparison.Ordinal);
             }
         }
         finally

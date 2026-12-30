@@ -558,10 +558,11 @@ function start() {
       tray.destroy();
       tray = null;
     }
-    Promise.all([
-      Promise.resolve(feishuWsManager?.stop?.()),
-      Promise.resolve(client?.shutdown()),
-    ]).then(() => {
+    Promise.resolve()
+      .then(() => feishuWsManager?.stop?.())
+      .catch(error => { log('feishu-ws-stop-failed', { error: error?.message || String(error) }); })
+      .then(() => client?.shutdown())
+      .then(() => {
       try {
         if (JSON.parse(fs.readFileSync(identityFile, 'utf8')).startupId === startupId) fs.unlinkSync(identityFile);
       } catch (error) { if (error.code !== 'ENOENT') log('instance-identity-cleanup-failed', { error: error.name }); }

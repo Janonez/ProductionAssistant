@@ -26,6 +26,7 @@ export function createFeishuWsManager({
   onStateChange = () => {},
   onCaptureEvent = () => {},
   captureTimeoutMs = 60_000,
+  stopDrainTimeoutMs = 5_000,
   log = () => {},
   sdk = DefaultLark,
 } = {}) {
@@ -36,6 +37,7 @@ export function createFeishuWsManager({
   let stopped = false;
   let captureMode = false;
   let captureTimer = null;
+  const inFlightCardTasks = new Set();
 
   function setState(status, message, detail = '') {
     state = normalizeState(status, message, detail);
@@ -119,6 +121,10 @@ export function createFeishuWsManager({
   }
 
   async function handleCardAction(event) {
+    if (stopped) {
+      return toast('warning', '软件正在退出，请稍后再试');
+    }
+
     const value = event?.action?.value;
     const action = typeof value?.action === 'string' ? value.action.trim() : '';
 
@@ -141,31 +147,31 @@ export function createFeishuWsManager({
 
     log('feishu-card-retry-accepted', { targetDate, hasDocumentId: Boolean(documentId) });
 
-    // 异步通过 Sidecar 安全执行：仅允许 prepareRun + 无冲突覆盖 executeRun，绝不调用 authorizeConflict。
-    setTimeout(() => {
-      void (async () => {
-        try {
-          const plan = await invokeSidecar('groupSubmission.prepareRun', {
+    // 异步通过 Sidecar 单次安全重试入口执行：只读对账转正 + 仅补填安全空格，绝不重放 uncertain 或调用 authorizeConflict。
+    let taskPromise;
+    taskPromise = (async () => {
+      try {
+        await invokeSidecar(
+          'groupSubmission.executeRun',
+          {
+            mode: 'feishu_safe_retry',
             ...(documentId ? { documentId } : {}),
             targetDate,
             ...(businessIds && businessIds.length > 0 ? { businessIds } : {}),
-            trigger: 'scheduled',
-          });
-          if (plan?.planToken) {
-            await invokeSidecar('groupSubmission.executeRun', {
-              planToken: plan.planToken,
-              conflictDecisions: null,
-            });
-          }
-          log('feishu-card-retry-completed', { targetDate });
-        } catch (error) {
-          log('feishu-card-retry-failed', {
-            targetDate,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      })();
-    }, 0);
+          },
+          120_000,
+        );
+        log('feishu-card-retry-completed', { targetDate });
+      } catch (error) {
+        log('feishu-card-retry-failed', {
+          targetDate,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        inFlightCardTasks.delete(taskPromise);
+      }
+    })();
+    inFlightCardTasks.add(taskPromise);
 
     return toast('info', '已收到重试请求，正在安全执行…');
   }
@@ -266,6 +272,17 @@ export function createFeishuWsManager({
   async function stop() {
     stopped = true;
     await stopActiveClient();
+    if (inFlightCardTasks.size > 0) {
+      let timer;
+      await Promise.race([
+        Promise.allSettled([...inFlightCardTasks]),
+        new Promise(resolve => {
+          timer = setTimeout(resolve, stopDrainTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+    }
     return setState('unconfigured', '长连接已停止');
   }
 

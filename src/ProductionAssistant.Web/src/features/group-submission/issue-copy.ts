@@ -236,6 +236,46 @@ const KNOWN_ERROR_COPY: Record<string, IssueCopy> = {
     description: '腾讯文档会话已结束，请重新点击核对建立会话。',
     category: 'busy',
   },
+  WriteStateUncertain: {
+    title: '写入结果待核实',
+    description: '写入状态未能确认，请核对表格实际内容后决定是否补填。',
+    category: 'busy',
+  },
+  AbortedAfterUncertainWrite: {
+    title: '因前序待核实已安全中止',
+    description: '前序指标结果待确认，该项已安全中止且未写入表格。',
+    category: 'busy',
+  },
+  LocalCommitMismatch: {
+    title: '表格内容未更新',
+    description: '表格当前仍为原值，本次未写入成功，可核实后补填。',
+    category: 'busy',
+  },
+  LocalCommitTimeout: {
+    title: '写入确认超时',
+    description: '未能及时确认表格写入结果，请核对表格实际内容。',
+    category: 'busy',
+  },
+  CloudSyncTimeout: {
+    title: '云端同步超时',
+    description: '腾讯文档云端同步响应超时，请核对表格实际内容。',
+    category: 'busy',
+  },
+  ReloadVerifyFailed: {
+    title: '刷新回读未确认',
+    description: '刷新表格后未能确认写入结果，请对照表格核实。',
+    category: 'busy',
+  },
+  WriteFailed: {
+    title: '未能写入表格',
+    description: '本次未能写入目标单元格，请核实后补填。',
+    category: 'busy',
+  },
+  MissingWorkerResult: {
+    title: '未收到写入结果',
+    description: '未能收到表格写入回执，请核对表格实际内容。',
+    category: 'busy',
+  },
 }
 
 const SEVERITY_ORDER: Record<IssueSeverity, number> = {
@@ -359,6 +399,25 @@ export function formatSheetNotFoundReason(message?: string | null, targetDate?: 
     reason: month ? `共享表里还没有 ${month} 月的工作表，请先新建` : '共享表里还没有对应月份的工作表，请先新建',
     sheetName,
   }
+}
+
+const TECHNICAL_JARGON_PATTERN =
+  /\b(LOCAL_COMMIT|PRE_INPUT|CLOUD_SYNC|RELOAD_VERIFY|WriteStateUncertain|AbortedAfterUncertainWrite|LocalCommitMismatch|LocalCommitTimeout|CloudSyncTimeout|ReloadVerifyFailed|rawErrorCode|rawErrorMessage)\b/i
+
+export function sanitizeUserFacingMessage(
+  message?: string | null,
+  code?: string | null,
+  fallback = '该项未能确认写入，请对照表格核实或补填。',
+): string {
+  const trimmed = message?.trim()
+  if (trimmed && !TECHNICAL_JARGON_PATTERN.test(trimmed)) {
+    return trimmed
+  }
+  const normalizedCode = code?.trim()
+  if (normalizedCode && KNOWN_ERROR_COPY[normalizedCode]) {
+    return KNOWN_ERROR_COPY[normalizedCode].description
+  }
+  return fallback
 }
 
 function buildTechnicalDetail(code?: string | null, message?: string | null, extra?: string | null): string | undefined {
@@ -791,7 +850,7 @@ export function buildRunIssueItems(
         key: `run-uncertain:${item.businessId}`,
         businessId: item.businessId,
         title: item.businessName,
-        reason: item.errorMessage?.trim() || '同步状态未知，请到文档里确认。',
+        reason: sanitizeUserFacingMessage(item.errorMessage, item.errorCode || 'WriteStateUncertain', '同步状态未知，请到文档里确认。'),
         severity: 'blocking',
         category: 'busy',
         action: { kind: 'open-document', label: '打开文档核对' },
@@ -821,7 +880,7 @@ export function buildRunIssueItems(
         key: `run-missing:${item.businessId}`,
         businessId: item.businessId,
         title: item.businessName,
-        reason: item.errorMessage?.trim() || '数据来源暂未录完，补齐后会自动重试',
+        reason: sanitizeUserFacingMessage(item.errorMessage, item.errorCode || 'MissingData', '数据来源暂未录完，补齐后会自动重试'),
         severity: 'blocking',
         category: 'missing_data',
         action: { kind: 'configure', label: '查看配置' },
@@ -835,7 +894,7 @@ export function buildRunIssueItems(
         key: `run-failed:${item.businessId}`,
         businessId: item.businessId,
         title: item.businessName,
-        reason: item.errorMessage?.trim() || '该项未能写入，请打开文档确认或重试。',
+        reason: sanitizeUserFacingMessage(item.errorMessage, item.errorCode || 'WriteFailed', '该项未能写入，请打开文档确认或补填。'),
         severity: 'blocking',
         category: 'unknown',
         action: { kind: 'open-document', label: '打开文档' },

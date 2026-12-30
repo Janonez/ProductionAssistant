@@ -302,6 +302,43 @@ public sealed partial class OperationDispatcher
         if (payload.ValueKind != JsonValueKind.Object)
             throw new ArgumentException("请求参数必须是 JSON 对象。");
 
+        if (payload.TryGetProperty("mode", out var modeEl) &&
+            modeEl.ValueKind == JsonValueKind.String &&
+            string.Equals(modeEl.GetString()?.Trim(), "feishu_safe_retry", StringComparison.Ordinal))
+        {
+            string? documentId = null;
+            if (payload.TryGetProperty("documentId", out var docEl) && docEl.ValueKind != JsonValueKind.Null)
+            {
+                if (docEl.ValueKind != JsonValueKind.String)
+                    throw new ArgumentException("文档标识必须是字符串。");
+                documentId = docEl.GetString()?.Trim();
+            }
+
+            var targetDate = ReadString(payload, "targetDate").Trim();
+            if (string.IsNullOrWhiteSpace(targetDate))
+                throw new ArgumentException("缺少目标日期（targetDate）。");
+
+            string[]? businessIds = null;
+            if (payload.TryGetProperty("businessIds", out var idsEl) && idsEl.ValueKind != JsonValueKind.Null)
+            {
+                if (idsEl.ValueKind != JsonValueKind.Array)
+                    throw new ArgumentException("业务筛选列表必须是字符串数组。");
+                var parsedIds = new List<string>();
+                foreach (var item in idsEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String)
+                        throw new ArgumentException("业务筛选列表中的每项必须是字符串。");
+                    var val = item.GetString()?.Trim();
+                    if (!string.IsNullOrEmpty(val))
+                        parsedIds.Add(val);
+                }
+                businessIds = parsedIds.ToArray();
+            }
+
+            var engine = CreateGroupSubmissionRetryEngine(useOuterExclusiveLease: true);
+            return await engine.RunSafeRetryAsync(documentId, targetDate, businessIds, cancellationToken);
+        }
+
         var planToken = ReadString(payload, "planToken").Trim();
         if (string.IsNullOrWhiteSpace(planToken))
             throw new ArgumentException("缺少有效的预检方案令牌（planToken）。");
@@ -902,22 +939,37 @@ public sealed partial class OperationDispatcher
             TaskScheduler.Default);
     }
 
-    internal async Task DrainPendingNotificationsAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    public async Task DrainPendingNotificationsAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
     {
-        var pending = _pendingNotifications.Values.ToArray();
-        if (pending.Length == 0)
-            return;
+        var deadline = DateTime.UtcNow + (timeout <= TimeSpan.Zero ? TimeSpan.Zero : timeout);
+        while (true)
+        {
+            var pending = _pendingNotifications.Values.ToArray();
+            if (pending.Length == 0)
+                return;
 
-        try
-        {
-            var allTask = Task.WhenAll(pending);
-            var completed = await Task.WhenAny(allTask, Task.Delay(timeout, cancellationToken));
-            if (completed != allTask)
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+            {
                 _host.Mark($"group-submission-notification-drain-timeout:{timeout.TotalSeconds:0.#}s");
-        }
-        catch (OperationCanceledException)
-        {
-            _host.Mark("group-submission-notification-drain-cancelled");
+                return;
+            }
+
+            try
+            {
+                var allTask = Task.WhenAll(pending);
+                var completed = await Task.WhenAny(allTask, Task.Delay(remaining, cancellationToken));
+                if (completed != allTask)
+                {
+                    _host.Mark($"group-submission-notification-drain-timeout:{timeout.TotalSeconds:0.#}s");
+                    return;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                _host.Mark("group-submission-notification-drain-cancelled");
+                return;
+            }
         }
     }
 
@@ -925,7 +977,9 @@ public sealed partial class OperationDispatcher
         TimeProvider? timeProvider = null,
         TimeZoneInfo? timeZone = null,
         Func<GroupSubmissionMissedRunDetected, Task>? notifyMissedRunAsync = null,
-        Func<GroupSubmissionRunRecord, Task>? notifyScheduledRunAsync = null)
+        Func<GroupSubmissionRunRecord, Task>? notifyScheduledRunAsync = null,
+        bool useOuterExclusiveLease = false,
+        GroupSubmissionNotificationStateStore? notificationStateStore = null)
     {
         var runsStore = AppServices.CreateGroupSubmissionRunsStore(diagnostic: _host.Mark);
         DataCatalog? lastLiveCatalog = null;
@@ -967,30 +1021,35 @@ public sealed partial class OperationDispatcher
                 return await execution.ExecuteRunAsync(req, ct, persistToStore: false);
             },
             runsStore: runsStore,
-            exclusiveExecuteGate: async (action, ct) =>
-            {
-                using var lease = _registry.Begin(
-                    $"sched-{Guid.NewGuid():N}",
-                    "groupSubmission.executeRun",
-                    exclusive: true);
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.Token);
-                return await action(linked.Token);
-            },
+            exclusiveExecuteGate: useOuterExclusiveLease
+                ? (action, ct) => action(ct)
+                : async (action, ct) =>
+                {
+                    using var lease = _registry.Begin(
+                        $"sched-{Guid.NewGuid():N}",
+                        "groupSubmission.executeRun",
+                        exclusive: true);
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.Token);
+                    return await action(linked.Token);
+                },
             timeProvider: timeProvider,
             timeZone: timeZone,
             diagnostic: _host.Mark);
 
+        var resolvedStateStore = notificationStateStore ?? new GroupSubmissionNotificationStateStore(diagnostic: _host.Mark);
+
         engine.MissedRunDetected += missed =>
         {
             TrackNotification(
-                () => (notifyMissedRunAsync ?? (m => GroupSubmissionNotificationDispatcher.NotifyMissedRunAsync(_groupSubmissionNotifications, m)))(missed),
+                () => (notifyMissedRunAsync ?? (m => GroupSubmissionNotificationDispatcher.NotifyMissedRunAsync(_groupSubmissionNotifications, m, resolvedStateStore, forceNotify: false, timeProvider: timeProvider)))(missed),
                 "missed-run");
         };
 
-        engine.ScheduledRunCompleted += run =>
+        engine.ScheduledRunCompletedWithReason += (run, triggerReason) =>
         {
+            var forceNotify = string.Equals(triggerReason, "feishu_retry", StringComparison.Ordinal);
             TrackNotification(
-                () => (notifyScheduledRunAsync ?? (r => GroupSubmissionNotificationDispatcher.NotifyScheduledRunAsync(_groupSubmissionNotifications, r)))(run),
+                () => (notifyScheduledRunAsync ?? (r => GroupSubmissionNotificationDispatcher.NotifyScheduledRunAsync(_groupSubmissionNotifications, r, resolvedStateStore, forceNotify: forceNotify, timeProvider: timeProvider)))(run),
                 "scheduled-run");
         };
 

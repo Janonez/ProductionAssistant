@@ -43,16 +43,17 @@ public sealed class NotificationService(FeishuNotificationClient? feishuClient =
         string markdownBody,
         string? levelOverride = null,
         FeishuRetryAction? retryAction = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool ignoreRuleToggle = false)
     {
         var settings = NotificationSettingsStore.Load();
         var rule = settings.Rules.FirstOrDefault(item => item.EventType == eventType);
-        if (!settings.FeishuEnabled || rule?.Enabled != true) return new(true, "当前通知规则已关闭。", 0);
+        if (!settings.FeishuEnabled || (!ignoreRuleToggle && rule?.Enabled != true)) return new(true, "当前通知规则已关闭。", 0);
         var appSecret = NotificationSettingsStore.ReadFeishuAppSecret(settings);
         if (string.IsNullOrWhiteSpace(settings.FeishuAppId) || string.IsNullOrWhiteSpace(appSecret) || string.IsNullOrWhiteSpace(settings.FeishuReceiveId))
             return new(false, "飞书通知渠道未配置完整。");
 
-        var resolvedLevel = string.IsNullOrWhiteSpace(levelOverride) ? rule.Level : levelOverride;
+        var resolvedLevel = string.IsNullOrWhiteSpace(levelOverride) ? (rule?.Level ?? "info") : levelOverride;
         return await _feishuClient.SendCardAsync(settings, appSecret, title, markdownBody, resolvedLevel, retryAction, cancellationToken);
     }
 

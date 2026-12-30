@@ -2,15 +2,14 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138）、生产消息重构全链路切片 **PM0–PM6**（白名单维持 `M = 96`），以及集团填报写入稳定性专项切片 **D3.1–D3.2**（写入引擎稳态门禁、原位自愈核验、纯 C# 单一 4 态只读对账器、同日读时派生收敛与三类报错归因，白名单维持 `M = 96`）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138）、生产消息重构全链路切片 **PM0–PM6**（白名单维持 `M = 96`），以及集团填报写入稳定性专项全链路切片 **D3.1–D3.3**（写入引擎稳态门禁、原位自愈核验、纯 C# 4 态只读对账器与同日读时派生收敛、飞书告警去重/恢复闭环与退出排空、安全重试回调及桌面端按项核实补填 UI 闭环，白名单维持 `M = 96`）。
 - **数据层重构**：切片 1–5 已完成并验收（详见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **集团填报写入稳定性专项切片 D3.3**：基于 D3.2 的只读对账器与三类报错归因，推进飞书通知纯中文文案改造、去重与安全重试回调，以及桌面端待核实项按项补填入口。
-2. **老业务模块数据层迁移与生产消息方案调整（按需）**：生产消息重构切片 PM0–PM6 已全部完成并验收；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
-3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
+1. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）与生产消息重构切片（PM0–PM6）均已全部完成并验收；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
+2. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
 ## 待人工验收与待决策
 
@@ -21,6 +20,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-30`：完成集团填报写入稳定性专项终态切片 **D3.3**（专项 D3.1–D3.3 全部完成）：新增跨进程持久化 `GroupSubmissionNotificationStateStore`（30 天自动裁剪）按 `{documentId}|{targetDate}` 指纹去重并支持活跃告警收敛后补发「集团填报已恢复完成」；`GroupSubmissionNotificationDispatcher` 接入 `FailureAttribution` 纯中文三类归因、区分取数/写入失败标题并收敛 `RetryCardHint` 为「软件未打开时，点击重试无响应」；新增 `GroupSubmissionRetryEngine.RunSafeRetryAsync` 经 `groupSubmission.executeRun` `feishu_safe_retry` 模式挂载（仅只读对账转正 + 补填安全空格，绝不重放 `uncertain` 或触发 `authorizeConflict`）；补齐无头与托盘 `StdioHost` 退出通知排空及 `main.js` 串行 `WSClient` 断连；前端落地 `VerifyAndBackfillDialog` 按项核实补填弹窗、同日跨 `manual+scheduled` 折叠、语义 Token 与右侧 `top-11` 详情 Sheet 归因及折叠「技术详情」区；白名单维持 `M = 96` 零增删，xUnit（543 项）、Desktop（135 项）、Vitest（68 文件 538 项）、`check-ui.cjs` 6 项壳层几何断言与 `verify.ps1 -SkipRestore` 全绿通过。
 
 - `2026-12-30`：完成集团填报写入稳定性专项切片 **D3.2**：新增共享单元格等值比较器 `GroupSubmissionCellValueComparer`（统一 `\u00A0`、零宽字符、千分位、会计 `"-"` 与 `1e-6` 容差并由预检服务复用）；扩展 `GroupSubmissionRunModels` 与 `GroupSubmissionExecutionService` 透传 `rawErrorCode` / `rawErrorMessage` / `recoveredByReadback`（均 `WhenWritingNull` 兼容旧版 JSON）；新增纯 C# 4 态只读对账器 `GroupSubmissionReconciler`（`ConfirmedWritten` 收敛为 `already_same`，其余 3 态严格保持 `uncertain` 零自动重放）；新增同日读时派生器 `GroupSubmissionSameDayStateDeriver`（跨 `manual` + `scheduled` 折叠已收敛保护、防空转并生成纯中文零黑话三类归因 `FailureAttribution`）；更新 `GroupSubmissionRetryEngine` 与 `GroupSubmissionRunsStore` 显式放行 `LocalCommitMismatch` / `AbortedAfterUncertainWrite`、对 `uncertain` 项仅走只读对账并保持 `manual` / `scheduled` 记账分离；白名单维持 `M = 96`，540 项 xUnit 单测与 `verify.ps1 -SkipRestore` 全绿通过。
 

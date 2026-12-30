@@ -377,12 +377,20 @@ describe('SubmissionWorkbench', () => {
     expect(onRetryUnwritten).toHaveBeenCalledWith(['b2'])
 
     // 3. uncertain
+    const onOpenBackfill = vi.fn()
     await renderWorkbench({
       runs: [baseRun],
+      onOpenBackfill,
       activeRun: {
         ...baseRun,
         status: 'uncertain',
         summary: { ...baseRun.summary, total: 1, completed: 0, uncertain: 1 },
+        failureAttribution: {
+          pendingVerificationItems: ['下料'],
+          notWrittenItems: [],
+          preWriteFailedItems: [],
+          summaryText: '待核实项：下料（F9）',
+        },
         items: [
           { businessId: 'b1', businessName: '下料', status: 'uncertain', errorCode: 'WriteStateUncertain', errorMessage: '同步未知' },
         ],
@@ -390,7 +398,11 @@ describe('SubmissionWorkbench', () => {
     })
     expect(container.querySelector('[data-workbench-state="uncertain"]')).not.toBeNull()
     expect(container.textContent).toContain('1 项不确定是否写入')
-    expect(findButton('打开文档核对')).toBeDefined()
+    expect(container.textContent).not.toContain('技术详情')
+    await act(async () => findButton('核实并补填')!.click())
+    expect(onOpenBackfill).toHaveBeenCalledWith(
+      expect.objectContaining({ businessIds: ['b1'], uncertainBusinessIds: ['b1'] }),
+    )
 
     // 4. failed
     await renderWorkbench({ runs: [baseRun], writeFailureMessage: '网络连接中断' })
@@ -688,5 +700,43 @@ describe('SubmissionWorkbench', () => {
 
     const lastRunSection = container.querySelector('section[aria-label="最近一次运行"]')!
     expect(lastRunSection.textContent).toContain('自动填报')
+  })
+
+  it('keeps persisted 0-written uncertain run out of unfetched state and offers backfill button', async () => {
+    const onOpenBackfill = vi.fn()
+    await renderWorkbench({
+      onOpenBackfill,
+      businessDate: '2026-12-25',
+      runs: [
+        {
+          ...baseRun,
+          runId: 'run-incident',
+          trigger: 'scheduled',
+          status: 'uncertain',
+          targetDate: '2026-12-25',
+          failureAttribution: {
+            pendingVerificationItems: ['焊接'],
+            notWrittenItems: ['下料'],
+            preWriteFailedItems: [],
+            summaryText: '待核实项：焊接（AD19）；未填报项：下料（AD20）',
+          },
+          items: [
+            { businessId: 'weld', businessName: '焊接', status: 'uncertain', errorCode: 'WriteStateUncertain', errorMessage: '写入中断' },
+            { businessId: 'cut', businessName: '下料', status: 'failed', errorCode: 'AbortedAfterUncertainWrite', errorMessage: '已中止' },
+          ],
+        },
+      ],
+    })
+
+    expect(container.querySelector('[data-workbench-state="uncertain"]')).not.toBeNull()
+    expect(container.textContent).toContain('待核实项：焊接（AD19）；未填报项：下料（AD20）')
+    await act(async () => findButton('核实并补填')!.click())
+    expect(onOpenBackfill).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetDate: '2026-12-25',
+        uncertainBusinessIds: ['weld'],
+        notWrittenBusinessIds: ['cut'],
+      }),
+    )
   })
 })
