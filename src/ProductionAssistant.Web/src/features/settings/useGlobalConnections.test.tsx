@@ -157,4 +157,34 @@ describe('useGlobalConnections', () => {
     await act(async () => root.render(<Probe />))
     expect(container.querySelector('[data-id="intranet"]')?.textContent).toBe('unconfigured:未配置账号密码')
   })
+
+  it('fetches missing intranet state when a full-scope consumer mounts after a scoped consumer', async () => {
+    invoke.mockImplementation(async (operation: string) => {
+      if (operation === 'settings.open') return settingsPayload
+      if (operation === 'settings.tencentSessionStatus') {
+        return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
+      }
+      if (operation === 'report.getState') {
+        return { reportUrl: 'https://fr.internal.local', authenticated: true, credentialsConfigured: true }
+      }
+      return {}
+    })
+
+    function ScopedProbe() {
+      useGlobalConnections({ ids: ['tencent', 'teable'] })
+      return null
+    }
+
+    await act(async () => root.render(<>
+      <ScopedProbe />
+    </>))
+    expect(invoke).not.toHaveBeenCalledWith('report.getState')
+
+    await act(async () => root.render(<>
+      <ScopedProbe />
+      <Probe />
+    </>))
+    expect(invoke).toHaveBeenCalledWith('report.getState')
+    expect(container.querySelector('[data-id="intranet"]')?.textContent).toBe('ready:已连接')
+  })
 })
