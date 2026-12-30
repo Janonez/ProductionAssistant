@@ -259,11 +259,26 @@ export async function refreshGlobalConnections(options?: {
     ])
 
     const nextErrors = { ...snapshot.errors }
-    if (tencentRes.status === 'fulfilled' && tencentRes.value && typeof tencentRes.value.state === 'string') {
-      if (tencentRes.value.state === 'unavailable') {
-        nextErrors.tencent = { summary: '连接失败', detail: tencentRes.value.message }
-      } else {
-        nextErrors.tencent = null
+    if (targetIds.has('teable')) {
+      nextErrors.teable = settingsRes.status === 'rejected'
+        ? { summary: '连接失败', detail: settingsRes.reason instanceof Error ? settingsRes.reason.message : String(settingsRes.reason) }
+        : null
+    }
+    if (targetIds.has('intranet')) {
+      nextErrors.intranet = reportRes.status === 'rejected'
+        ? { summary: '连接失败', detail: reportRes.reason instanceof Error ? reportRes.reason.message : String(reportRes.reason) }
+        : null
+    }
+    if (targetIds.has('tencent')) {
+      if (tencentRes.status === 'rejected') {
+        nextErrors.tencent = {
+          summary: '连接失败',
+          detail: tencentRes.reason instanceof Error ? tencentRes.reason.message : String(tencentRes.reason),
+        }
+      } else if (tencentRes.value && typeof tencentRes.value.state === 'string') {
+        nextErrors.tencent = tencentRes.value.state === 'unavailable'
+          ? { summary: '连接失败', detail: tencentRes.value.message }
+          : null
       }
     }
 
@@ -286,7 +301,6 @@ export async function refreshGlobalConnections(options?: {
 function startPolling() {
   let previousRoute = new URLSearchParams(window.location.search).get('route') ?? ''
   const refreshIfVisible = () => { if (!document.hidden) void refreshGlobalConnections({ force: true }) }
-  void refreshGlobalConnections({ force: false })
   const timer = window.setInterval(refreshIfVisible, POLL_INTERVAL_MS)
   const unsubscribeRoute = subscribeRoute(() => {
     const nextRoute = new URLSearchParams(window.location.search).get('route') ?? ''
@@ -305,13 +319,8 @@ function startPolling() {
 
 function subscribeStore(listener: () => void) {
   listeners.add(listener)
-  if (listeners.size === 1) stopPolling = startPolling()
   return () => {
     listeners.delete(listener)
-    if (listeners.size === 0) {
-      stopPolling?.()
-      stopPolling = undefined
-    }
   }
 }
 
@@ -332,28 +341,37 @@ export function resetGlobalConnectionsStore() {
 export function useGlobalConnections(options?: { enabled?: boolean; ids?: readonly GlobalConnectionId[] }) {
   const enabled = options?.enabled ?? true
   const local = useLocalData()
-  const scopeRef = useRef<readonly GlobalConnectionId[]>(options?.ids ?? ALL_CONNECTION_IDS)
-  scopeRef.current = options?.ids ?? ALL_CONNECTION_IDS
-
-  if (enabled) {
-    activeLocalData = local
-    activeScopes.add(scopeRef.current)
-  }
+  const scopeIds = options?.ids ?? ALL_CONNECTION_IDS
+  const idsKey = scopeIds.join(',')
+  const scopeRef = useRef<readonly GlobalConnectionId[]>(scopeIds)
+  scopeRef.current = scopeIds
 
   const state = useSyncExternalStore(enabled ? subscribeStore : noopSubscribe, getSnapshot, getSnapshot)
 
   useEffect(() => {
     if (!enabled) return
     const scope = scopeRef.current
+    const isFirstSubscriber = !stopPolling
+    activeLocalData = local
     activeScopes.add(scope)
-    const missingIds = scope.filter(id => !snapshot.loaded[id] && !inFlightIds.has(id))
+    if (isFirstSubscriber) stopPolling = startPolling()
+
+    const missingIds = (isFirstSubscriber
+      ? scope
+      : scope.filter(id => !snapshot.loaded[id]))
+      .filter(id => !inFlightIds.has(id))
     if (missingIds.length > 0) {
       void refreshGlobalConnections({ force: false, ids: missingIds, local })
     }
     return () => {
       activeScopes.delete(scope)
+      if (activeScopes.size === 0) {
+        stopPolling?.()
+        stopPolling = undefined
+        activeLocalData = null
+      }
     }
-  }, [enabled, local])
+  }, [enabled, idsKey, local])
 
   const connections: Record<GlobalConnectionId, GlobalConnectionInfo> = {
     tencent: {
