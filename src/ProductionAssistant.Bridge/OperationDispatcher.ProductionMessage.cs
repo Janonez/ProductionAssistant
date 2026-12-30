@@ -26,23 +26,113 @@ public sealed partial class OperationDispatcher
         ("所属月份", ["link"])
     ];
 
-    internal async Task<object> GetProductionBindingsAsync(
+    private static readonly TimeSpan ProductionTableListCatalogTtl = TimeSpan.FromSeconds(60);
+    private readonly object _productionTableListCatalogLock = new();
+    private (string CacheKey, DateTimeOffset CachedAtUtc, DataCatalog Catalog)? _productionTableListCatalogCache;
+    private readonly Dictionary<string, Task<DataCatalog>> _productionTableListCatalogInFlight = new(StringComparer.Ordinal);
+
+    internal void InvalidateProductionTableListCatalogCache()
+    {
+        lock (_productionTableListCatalogLock)
+        {
+            _productionTableListCatalogCache = null;
+            _productionTableListCatalogInFlight.Clear();
+        }
+    }
+
+    private Task<DataCatalog> GetProductionTableListCatalogAsync(
+        DataConnectionProfile profile,
+        CancellationToken cancellationToken,
+        DataProviderRegistry? providers = null,
+        bool forceRefresh = false)
+    {
+        var provider = (providers ?? AppServices.DataProviders).Get(profile.ProviderType);
+        // Custom/stub providers in tests do not share production cache and implement GetCatalogAsync directly.
+        if (providers is not null && provider is not TeableDataProvider)
+            return provider.GetCatalogAsync(profile, cancellationToken);
+
+        var cacheKey = $"{profile.ConnectionId}|{profile.Endpoint}|{profile.Secret}";
+        Task<DataCatalog> fetchTask;
+        lock (_productionTableListCatalogLock)
+        {
+            if (!forceRefresh &&
+                _productionTableListCatalogCache is { } cached &&
+                string.Equals(cached.CacheKey, cacheKey, StringComparison.Ordinal) &&
+                DateTimeOffset.UtcNow - cached.CachedAtUtc <= ProductionTableListCatalogTtl)
+            {
+                return Task.FromResult(cached.Catalog);
+            }
+
+            if (forceRefresh || !_productionTableListCatalogInFlight.TryGetValue(cacheKey, out fetchTask!))
+            {
+                fetchTask = FetchAndCacheProductionCatalogAsync(cacheKey, profile, provider);
+                _productionTableListCatalogInFlight[cacheKey] = fetchTask;
+            }
+        }
+
+        return cancellationToken.CanBeCanceled ? fetchTask.WaitAsync(cancellationToken) : fetchTask;
+    }
+
+    private async Task<DataCatalog> FetchAndCacheProductionCatalogAsync(
+        string cacheKey,
+        DataConnectionProfile profile,
+        IDataProvider provider)
+    {
+        try
+        {
+            var catalog = provider is TeableDataProvider teableProvider
+                ? await teableProvider.GetTableListCatalogAsync(profile, CancellationToken.None)
+                : await provider.GetCatalogAsync(profile, CancellationToken.None);
+            lock (_productionTableListCatalogLock)
+            {
+                _productionTableListCatalogCache = (cacheKey, DateTimeOffset.UtcNow, catalog);
+            }
+            return catalog;
+        }
+        finally
+        {
+            lock (_productionTableListCatalogLock)
+            {
+                _productionTableListCatalogInFlight.Remove(cacheKey);
+            }
+        }
+    }
+
+    internal Task<object> GetProductionBindingsAsync(
+        CancellationToken cancellationToken,
+        DataProviderRegistry? providers = null) =>
+        GetProductionBindingsCoreAsync(liveCatalog: true, cancellationToken, providers);
+
+    internal Task<object> GetProductionBindingsAsync(
+        JsonElement payload,
         CancellationToken cancellationToken,
         DataProviderRegistry? providers = null)
     {
+        var liveCatalog = payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("liveCatalog", out var liveEl) &&
+            liveEl.ValueKind == JsonValueKind.True;
+        return GetProductionBindingsCoreAsync(liveCatalog, cancellationToken, providers);
+    }
+
+    private async Task<object> GetProductionBindingsCoreAsync(
+        bool liveCatalog,
+        CancellationToken cancellationToken,
+        DataProviderRegistry? providers = null)
+    {
+
         var settings = BusinessDatabaseSettingsStore.Load();
         var (configured, profile) = ResolveTeableProfile();
         var tables = new List<LiveTableEntry>();
-        var catalogStatus = configured ? "live" : "unconfigured";
+        var catalogStatus = configured
+            ? (liveCatalog ? "live" : (settings.CachedDataSources.Count > 0 ? "cached" : "stale"))
+            : "unconfigured";
         var catalogError = string.Empty;
 
-        if (configured && profile is not null)
+        if (configured && profile is not null && liveCatalog)
         {
             try
             {
-                var catalog = await (providers ?? AppServices.DataProviders)
-                    .Get(profile.ProviderType)
-                    .GetCatalogAsync(profile, cancellationToken);
+                var catalog = await GetProductionTableListCatalogAsync(profile, cancellationToken, providers);
                 tables.AddRange(FlattenCatalogTables(catalog));
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -156,9 +246,7 @@ public sealed partial class OperationDispatcher
         var liveTables = new List<LiveTableEntry>();
         try
         {
-            var catalog = await (providers ?? AppServices.DataProviders)
-                .Get(profile.ProviderType)
-                .GetCatalogAsync(profile, cancellationToken);
+            var catalog = await GetProductionTableListCatalogAsync(profile, cancellationToken, providers, forceRefresh: true);
             liveTables.AddRange(FlattenCatalogTables(catalog));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -256,6 +344,7 @@ public sealed partial class OperationDispatcher
 
         settings.TeableConfigured = true;
         BusinessDatabaseSettingsStore.Save(settings);
+        InvalidateProductionTableListCatalogCache();
         return new { saved = true };
     }
 
@@ -395,9 +484,7 @@ public sealed partial class OperationDispatcher
         DataCatalog catalog;
         try
         {
-            catalog = await (providers ?? AppServices.DataProviders)
-                .Get(profile.ProviderType)
-                .GetCatalogAsync(profile, cancellationToken);
+            catalog = await GetProductionTableListCatalogAsync(profile, cancellationToken, providers);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -439,6 +526,10 @@ public sealed partial class OperationDispatcher
                 projectLoadError: includeProjects ? msg : null);
         }
 
+        using var sharedTeableClient = readFieldsOverride is null
+            ? new TeableClient(profile.Endpoint, profile.Secret)
+            : null;
+
         JsonArray cuttingFields;
         try
         {
@@ -448,8 +539,7 @@ public sealed partial class OperationDispatcher
             }
             else
             {
-                using var client = new TeableClient(profile.Endpoint, profile.Secret);
-                cuttingFields = await client.ReadFieldsAsync(cuttingEntry.TableId, cancellationToken);
+                cuttingFields = await sharedTeableClient!.ReadFieldsAsync(cuttingEntry.TableId, cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -518,8 +608,7 @@ public sealed partial class OperationDispatcher
             }
             else
             {
-                using var client = new TeableClient(profile.Endpoint, profile.Secret);
-                projectFields = await client.ReadFieldsAsync(projectEntry.TableId, cancellationToken);
+                projectFields = await sharedTeableClient!.ReadFieldsAsync(projectEntry.TableId, cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

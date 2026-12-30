@@ -63,6 +63,9 @@ async function fixture(environment = 'Development', { emitOnThemeSource = true }
     __dirname: desktopRoot, URL, Response, Buffer,
     process: { argv: [], env: {}, versions: {}, platform: 'win32', arch: 'x64', uptime: () => 0 },
     setInterval: () => ({ unref() {} }),
+    setImmediate,
+    setTimeout,
+    clearTimeout,
     require(name) {
       if (name === 'electron') return electron;
       if (name === 'node:fs') return {
@@ -82,7 +85,7 @@ async function fixture(environment = 'Development', { emitOnThemeSource = true }
       return require(name.startsWith('.') ? path.join(desktopRoot, name) : name);
     },
   });
-  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(() => setImmediate(resolve)));
   assert.deepEqual(errors, []);
   assert.ok(options);
   const event = { sender: contents, senderFrame: contents.mainFrame };

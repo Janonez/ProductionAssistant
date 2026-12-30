@@ -125,8 +125,10 @@ function start() {
   let quitDrainConfirmed = false;
   let rendererVerified = false;
   let feishuWsManager = null;
+  let feishuInitTimer = null;
   let feishuWsState = { status: 'unconfigured', message: '未配置飞书长连接', detail: '', updatedAt: new Date().toISOString() };
   let internalRequestSeq = 0;
+  const earlyRequests = [];
   const internalRequests = new Map();
   const openDialogs = new Set();
   const forwarded = new Map();
@@ -228,8 +230,23 @@ function start() {
   }
   async function refreshFeishuWsConnection() {
     try {
-      const manager = await ensureFeishuWsManager();
       const credentials = await invokeSidecarInternal('settings.getFeishuRuntimeCredentials');
+      const enabled = Boolean(credentials?.enabled);
+      const appId = typeof credentials?.appId === 'string' ? credentials.appId.trim() : '';
+      const appSecret = typeof credentials?.appSecret === 'string' ? credentials.appSecret.trim() : '';
+      const shouldConnect = enabled && Boolean(appId) && Boolean(appSecret);
+      if (!shouldConnect && !feishuWsManager) {
+        feishuWsState = {
+          status: 'unconfigured',
+          message: enabled ? '未配置飞书应用凭据' : '通知渠道已关闭',
+          detail: '',
+          updatedAt: new Date().toISOString(),
+        };
+        emitToRenderer({ type: 'feishu.wsState', data: feishuWsState });
+        updateTrayMenu();
+        return;
+      }
+      const manager = await ensureFeishuWsManager();
       await manager.syncCredentials(credentials);
     } catch (error) {
       log('feishu-ws-sync-failed', { error: error instanceof Error ? error.message : String(error) });
@@ -406,7 +423,7 @@ function start() {
         nativeTheme.themeSource = request.theme;
         updateTitleBar();
       } else if (request.kind === 'service-status') {
-        reply({ type: 'service.state', data: client.snapshot });
+        reply({ type: 'service.state', data: client ? client.snapshot : { state: 'Starting', protocolVersion: 1, startupId, pid: null, phase: 'spawn' } });
       } else if (request.kind === 'feishu-ws-status') {
         emitToRenderer({ type: 'feishu.wsState', data: feishuWsState });
       } else if (request.kind === 'feishu-capture-start') {
@@ -451,6 +468,10 @@ function start() {
         const operation = /^[A-Za-z0-9.]+$/.test(message.operation) ? message.operation : '<已省略>';
         forwarded.set(request.id, { operation, startedT: now() });
         log('request-forward', { requestId: request.id, operation });
+        if (!client) {
+          earlyRequests.push(request);
+          return;
+        }
         if (!client.send(request) && forwarded.has(request.id)) reply({ id: request.id, ok: false, error: '本地服务不可用，请重新启动应用。', errorCode: 'SIDECAR_UNAVAILABLE', state: client.snapshot.state, retryable: false });
       }
     };
@@ -462,6 +483,13 @@ function start() {
     if (environment !== 'Production') viewMenu.push({ label: '开发者工具', role: 'toggleDevTools', accelerator: 'CmdOrCtrl+Shift+I' });
     Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: '视图', submenu: viewMenu }]));
     win.setMenuBarVisibility(false);
+    win.on('close', event => {
+      if (!isQuitting) {
+        event.preventDefault();
+        win.hide();
+        log('window-hidden');
+      }
+    });
     win.on('closed', () => {
       feishuWsManager?.cancelReceiveIdCapture?.(true);
       ipcMain.removeListener('bridge:message', onBridgeMessage);
@@ -553,6 +581,10 @@ function start() {
     }
     quitting = true;
     isQuitting = true;
+    if (feishuInitTimer) {
+      clearTimeout(feishuInitTimer);
+      feishuInitTimer = null;
+    }
     event.preventDefault();
     if (tray && !tray.isDestroyed()) {
       tray.destroy();
@@ -590,27 +622,6 @@ function start() {
       app.exit(3);
       return;
     }
-    client = new SidecarClient({
-      executable, environment, env: { ...process.env, METIS_STARTUP_ID: startupId }, onMessage: reply,
-      onState: state => {
-        log(state.state === 'Ready' ? 'sidecar-ready' : 'sidecar-state', { state: state.state, phase: state.phase, sidecarPid: state.pid, errorCode: state.errorCode });
-        reply({ type: 'service.state', data: state });
-        if (state.state === 'Ready') void refreshFeishuWsConnection();
-      },
-      onFirstOutput: () => log('sidecar-first-output'),
-      onDiagnostic: diagnostic => {
-        if (diagnostic.kind === 'mark') log('sidecar-mark', {
-          phase: diagnostic.phase, operation: diagnostic.operation, durationMs: diagnostic.durationMs,
-        });
-        else if (diagnostic.kind === 'startup') log('sidecar-phase', { phase: diagnostic.phase, status: diagnostic.status, elapsedMs: diagnostic.elapsedMs });
-        else log('sidecar-stderr-other', { length: diagnostic.length });
-      },
-      onExit: ({ code, signal, error }) => {
-        forwarded.clear();
-        log('sidecar-exit', { code, signal, error: error?.name });
-      },
-    });
-    log('sidecar-spawn', { pid: client.child.pid ?? null });
     protocol.handle('pa', async request => {
       const startedT = now();
       const stats = resourceStats;
@@ -644,6 +655,44 @@ function start() {
     } else {
       createWindow();
     }
+    const startSidecar = () => {
+      if (isQuitting || client) return;
+      client = new SidecarClient({
+        executable, environment, env: { ...process.env, METIS_STARTUP_ID: startupId }, onMessage: reply,
+        onState: state => {
+          log(state.state === 'Ready' ? 'sidecar-ready' : 'sidecar-state', { state: state.state, phase: state.phase, sidecarPid: state.pid, errorCode: state.errorCode });
+          reply({ type: 'service.state', data: state });
+          if (state.state === 'Ready') {
+            if (feishuInitTimer) clearTimeout(feishuInitTimer);
+            feishuInitTimer = setTimeout(() => {
+              feishuInitTimer = null;
+              if (!isQuitting) void refreshFeishuWsConnection();
+            }, 1500);
+            feishuInitTimer.unref?.();
+          }
+        },
+        onFirstOutput: () => log('sidecar-first-output'),
+        onDiagnostic: diagnostic => {
+          if (diagnostic.kind === 'mark') log('sidecar-mark', {
+            phase: diagnostic.phase, operation: diagnostic.operation, durationMs: diagnostic.durationMs,
+          });
+          else if (diagnostic.kind === 'startup') log('sidecar-phase', { phase: diagnostic.phase, status: diagnostic.status, elapsedMs: diagnostic.elapsedMs });
+          else log('sidecar-stderr-other', { length: diagnostic.length });
+        },
+        onExit: ({ code, signal, error }) => {
+          forwarded.clear();
+          log('sidecar-exit', { code, signal, error: error?.name });
+        },
+      });
+      log('sidecar-spawn', { pid: client.child.pid ?? null });
+      while (earlyRequests.length > 0) {
+        const queued = earlyRequests.shift();
+        if (!client.send(queued) && forwarded.has(queued.id)) {
+          reply({ id: queued.id, ok: false, error: '本地服务不可用，请重新启动应用。', errorCode: 'SIDECAR_UNAVAILABLE', state: client.snapshot.state, retryable: false });
+        }
+      }
+    };
+    setImmediate(startSidecar);
   }).catch(error => {
     log('startup-failed', { error: error.name });
     dialog.showErrorBox('启动失败', '桌面外壳启动失败，请检查应用日志。');

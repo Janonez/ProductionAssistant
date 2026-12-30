@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { settleModuleImports } from '../test-utils/settle-module-imports'
 import { App } from './App'
 
 const { invoke, notifyReady, service } = vi.hoisted(() => ({ invoke: vi.fn(), notifyReady: vi.fn(), service: { state: 'Ready' } }))
@@ -55,6 +56,7 @@ it.each([
   const navigate = (query: string) => act(async () => { history.pushState({}, '', query); window.dispatchEvent(new PopStateEvent('popstate')) })
   try {
     await act(async () => root.render(<App />))
+    await settleModuleImports()
     await clickTab('配置')
     const settings = container.querySelector('[aria-label="集团填报设置"]')!
     expect(settings).not.toBeNull()
@@ -96,6 +98,7 @@ it('reports renderer readiness while local service initialization still gates bu
   const root = createRoot(container)
   try {
     await act(async () => root.render(<App />))
+    await settleModuleImports()
     expect(notifyReady).toHaveBeenCalledWith('production-message', 'service-pending')
     expect(invoke).not.toHaveBeenCalled()
     expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent).toBe('生产消息')
@@ -135,7 +138,7 @@ it('renders fixed content on the first commit for every sidebar destination whil
     expect(container.querySelector('[data-page-route="production-message"] h2')?.textContent).toBe('原始消息')
     for (const [label, name, selector, expectedText] of destinations) {
       const link = container.querySelector<HTMLButtonElement>(`.sidebar-nav button[aria-label="${label}"]`)!
-      act(() => link.click())
+      await act(async () => { link.click(); await vi.dynamicImportSettled() })
       const route = container.querySelector(`[data-page-route="${name}"]:not([hidden])`)!
       expect(container.querySelector('[data-sidebar="content"] button[aria-current="page"]')?.textContent, label).toBe(label)
       const marker = route?.querySelector(selector)
@@ -154,4 +157,4 @@ it('renders fixed content on the first commit for every sidebar destination whil
     history.replaceState({}, '', oldUrl)
     vi.unstubAllGlobals()
   }
-})
+}, 15000)

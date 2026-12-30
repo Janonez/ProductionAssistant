@@ -22,7 +22,7 @@ export function LocalDataProvider({ children }: { children: ReactNode }) {
         if (!entry) {
           const previous = entries.get(key)
           const next: Entry = { value: previous?.value, pending: Promise.resolve() }
-          next.pending = (payload === undefined ? invoke(operation) : invoke(operation, payload)).then(value => {
+          next.pending = Promise.resolve(payload === undefined ? invoke(operation) : invoke(operation, payload)).then(value => {
             next.value = structuredClone(value)
             return next.value
           }).catch(error => { if (entries.get(key) === next) { if (previous?.value !== undefined) entries.set(key, previous); else entries.delete(key) } throw error })
@@ -46,17 +46,27 @@ export function LocalDataBootstrap({ enabled = true }: { enabled?: boolean }) {
     if (service.state !== 'Ready') return
     void startConnectionMigration().catch(() => {})
     if (!enabled) return
-    // Independent local reads start together. No remote checks, authentication or writes here.
-    for (const operation of ['settings.open', 'production.getBindings', 'weld.getState', 'database.getState', 'report.getState']) void data.read(operation).catch(() => {})
-    void data.read<{ tasks: { id: string; taskType: string }[] }>('automation.list').then(({ tasks }) => {
-      for (const task of tasks ?? []) {
-        const prefix = ({ daily_report: 'daily', notion_fill: 'notionFill', tencent_sheet_fill: 'tencentSheet' } as Record<string, string>)[task.taskType]
-        if (prefix) {
-          void data.read(`${prefix}.get`, { id: task.id }).catch(() => {})
-          void data.read(`${prefix}.runs`, { id: task.id }).catch(() => {})
+    let cancelled = false
+    const runPrefetch = () => {
+      if (cancelled) return
+      // Defer non-critical local reads until after first screen settles.
+      for (const operation of ['settings.open', 'weld.getState', 'database.getState', 'report.getState']) void data.read(operation).catch(() => {})
+      void data.read<{ tasks: { id: string; taskType: string }[] }>('automation.list').then(({ tasks }) => {
+        if (cancelled) return
+        for (const task of tasks ?? []) {
+          const prefix = ({ daily_report: 'daily', notion_fill: 'notionFill', tencent_sheet_fill: 'tencentSheet' } as Record<string, string>)[task.taskType]
+          if (prefix) {
+            void data.read(`${prefix}.get`, { id: task.id }).catch(() => {})
+            void data.read(`${prefix}.runs`, { id: task.id }).catch(() => {})
+          }
         }
-      }
-    }).catch(() => {})
+      }).catch(() => {})
+    }
+    const timer = window.setTimeout(runPrefetch, 1500)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
   }, [data, enabled, service.state])
   return null
 }

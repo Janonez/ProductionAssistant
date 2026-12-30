@@ -157,4 +157,73 @@ describe('useGlobalConnections', () => {
     await act(async () => root.render(<Probe />))
     expect(container.querySelector('[data-id="intranet"]')?.textContent).toBe('unconfigured:未配置账号密码')
   })
+
+  it('fetches missing intranet state when a full-scope consumer mounts after a scoped consumer', async () => {
+    invoke.mockImplementation(async (operation: string) => {
+      if (operation === 'settings.open') return settingsPayload
+      if (operation === 'settings.tencentSessionStatus') {
+        return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
+      }
+      if (operation === 'report.getState') {
+        return { reportUrl: 'https://fr.internal.local', authenticated: true, credentialsConfigured: true }
+      }
+      return {}
+    })
+
+    function ScopedProbe() {
+      useGlobalConnections({ ids: ['tencent', 'teable'] })
+      return null
+    }
+
+    await act(async () => root.render(<>
+      <ScopedProbe />
+    </>))
+    expect(invoke).not.toHaveBeenCalledWith('report.getState')
+
+    await act(async () => root.render(<>
+      <ScopedProbe />
+      <Probe />
+    </>))
+    expect(invoke).toHaveBeenCalledWith('report.getState')
+    expect(container.querySelector('[data-id="intranet"]')?.textContent).toBe('ready:已连接')
+  })
+
+  it('surfaces error status when report.getState or settings.open rejects instead of falling back to unconfigured', async () => {
+    invoke.mockImplementation(async (operation: string) => {
+      if (operation === 'settings.open') throw new Error('settings failed')
+      if (operation === 'report.getState') throw new Error('report failed')
+      if (operation === 'settings.tencentSessionStatus') {
+        return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
+      }
+      return {}
+    })
+
+    await act(async () => root.render(<Probe />))
+    expect(container.querySelector('[data-id="teable"]')?.textContent).toBe('error:连接失败')
+    expect(container.querySelector('[data-id="intranet"]')?.textContent).toBe('error:连接失败')
+  })
+
+  it('fetches newly added ids when a consumer dynamically expands its subscribed ids', async () => {
+    invoke.mockImplementation(async (operation: string) => {
+      if (operation === 'settings.tencentSessionStatus') {
+        return { state: 'closed', browserOpen: false, authentication: 'unknown', documentAccess: 'unknown', editPermission: 'unknown', verifiedAt: null, message: '' }
+      }
+      if (operation === 'report.getState') {
+        return { reportUrl: 'https://fr.internal.local', authenticated: true, credentialsConfigured: true }
+      }
+      return settingsPayload
+    })
+
+    function DynamicProbe({ ids }: { ids: ('tencent' | 'intranet' | 'teable')[] }) {
+      const { connections } = useGlobalConnections({ ids })
+      return <span data-id="intranet">{connections.intranet.status}:{connections.intranet.summary}</span>
+    }
+
+    await act(async () => root.render(<DynamicProbe ids={['tencent']} />))
+    expect(invoke).not.toHaveBeenCalledWith('report.getState')
+
+    await act(async () => root.render(<DynamicProbe ids={['tencent', 'intranet']} />))
+    expect(invoke).toHaveBeenCalledWith('report.getState')
+    expect(container.querySelector('[data-id="intranet"]')?.textContent).toBe('ready:已连接')
+  })
 })

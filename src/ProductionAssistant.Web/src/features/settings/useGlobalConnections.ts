@@ -207,6 +207,7 @@ const POLL_INTERVAL_MS = 30000
 let snapshot: StoreSnapshot = initialSnapshot()
 const listeners = new Set<() => void>()
 const activeScopes = new Set<readonly GlobalConnectionId[]>()
+const inFlightIds = new Set<GlobalConnectionId>()
 let activeLocalData: LocalData | null = null
 let stopPolling: (() => void) | undefined
 
@@ -232,6 +233,7 @@ export async function refreshGlobalConnections(options?: {
   const force = options?.force ?? true
   const local = options?.local ?? activeLocalData
   const targetIds = options?.ids ? new Set(options.ids) : activeConnectionIds()
+  for (const id of targetIds) inFlightIds.add(id)
 
   const readSettings = () =>
     local && local.peek('settings.open') !== undefined && !force
@@ -247,40 +249,58 @@ export async function refreshGlobalConnections(options?: {
         ? local.read<ReportCenterState>('report.getState', undefined, force)
         : Promise.resolve().then(() => invoke<ReportCenterState>('report.getState'))
 
-  const [settingsRes, tencentRes, reportRes] = await Promise.allSettled([
-    targetIds.has('teable') ? readSettings() : Promise.resolve(null),
-    targetIds.has('tencent')
-      ? Promise.resolve().then(() => invoke<TencentSessionStatus>('settings.tencentSessionStatus', {}, 15000))
-      : Promise.resolve(null),
-    targetIds.has('intranet') ? readReport() : Promise.resolve(null),
-  ])
+  try {
+    const [settingsRes, tencentRes, reportRes] = await Promise.allSettled([
+      targetIds.has('teable') ? readSettings() : Promise.resolve(null),
+      targetIds.has('tencent')
+        ? Promise.resolve().then(() => invoke<TencentSessionStatus>('settings.tencentSessionStatus', {}, 15000))
+        : Promise.resolve(null),
+      targetIds.has('intranet') ? readReport() : Promise.resolve(null),
+    ])
 
-  const nextErrors = { ...snapshot.errors }
-  if (tencentRes.status === 'fulfilled' && tencentRes.value && typeof tencentRes.value.state === 'string') {
-    if (tencentRes.value.state === 'unavailable') {
-      nextErrors.tencent = { summary: '连接失败', detail: tencentRes.value.message }
-    } else {
-      nextErrors.tencent = null
+    const nextErrors = { ...snapshot.errors }
+    if (targetIds.has('teable')) {
+      nextErrors.teable = settingsRes.status === 'rejected'
+        ? { summary: '连接失败', detail: settingsRes.reason instanceof Error ? settingsRes.reason.message : String(settingsRes.reason) }
+        : null
     }
+    if (targetIds.has('intranet')) {
+      nextErrors.intranet = reportRes.status === 'rejected'
+        ? { summary: '连接失败', detail: reportRes.reason instanceof Error ? reportRes.reason.message : String(reportRes.reason) }
+        : null
+    }
+    if (targetIds.has('tencent')) {
+      if (tencentRes.status === 'rejected') {
+        nextErrors.tencent = {
+          summary: '连接失败',
+          detail: tencentRes.reason instanceof Error ? tencentRes.reason.message : String(tencentRes.reason),
+        }
+      } else if (tencentRes.value && typeof tencentRes.value.state === 'string') {
+        nextErrors.tencent = tencentRes.value.state === 'unavailable'
+          ? { summary: '连接失败', detail: tencentRes.value.message }
+          : null
+      }
+    }
+
+    const nextLoaded = { ...snapshot.loaded }
+    for (const id of targetIds) nextLoaded[id] = true
+
+    patch({
+      ...(settingsRes.status === 'fulfilled' && settingsRes.value?.notion && settingsRes.value.notification ? { settingsState: settingsRes.value } : {}),
+      ...(tencentRes.status === 'fulfilled' && tencentRes.value && typeof tencentRes.value.state === 'string' ? { tencentSession: tencentRes.value } : {}),
+      ...(reportRes.status === 'fulfilled' && reportRes.value && typeof reportRes.value === 'object' ? { reportState: reportRes.value } : {}),
+      loaded: nextLoaded,
+      errors: nextErrors,
+      loading: false,
+    })
+  } finally {
+    for (const id of targetIds) inFlightIds.delete(id)
   }
-
-  const nextLoaded = { ...snapshot.loaded }
-  for (const id of targetIds) nextLoaded[id] = true
-
-  patch({
-    ...(settingsRes.status === 'fulfilled' && settingsRes.value?.notion && settingsRes.value.notification ? { settingsState: settingsRes.value } : {}),
-    ...(tencentRes.status === 'fulfilled' && tencentRes.value && typeof tencentRes.value.state === 'string' ? { tencentSession: tencentRes.value } : {}),
-    ...(reportRes.status === 'fulfilled' && reportRes.value && typeof reportRes.value === 'object' ? { reportState: reportRes.value } : {}),
-    loaded: nextLoaded,
-    errors: nextErrors,
-    loading: false,
-  })
 }
 
 function startPolling() {
   let previousRoute = new URLSearchParams(window.location.search).get('route') ?? ''
   const refreshIfVisible = () => { if (!document.hidden) void refreshGlobalConnections({ force: true }) }
-  void refreshGlobalConnections({ force: false })
   const timer = window.setInterval(refreshIfVisible, POLL_INTERVAL_MS)
   const unsubscribeRoute = subscribeRoute(() => {
     const nextRoute = new URLSearchParams(window.location.search).get('route') ?? ''
@@ -299,13 +319,8 @@ function startPolling() {
 
 function subscribeStore(listener: () => void) {
   listeners.add(listener)
-  if (listeners.size === 1) stopPolling = startPolling()
   return () => {
     listeners.delete(listener)
-    if (listeners.size === 0) {
-      stopPolling?.()
-      stopPolling = undefined
-    }
   }
 }
 
@@ -318,6 +333,7 @@ export function resetGlobalConnectionsStore() {
   stopPolling = undefined
   listeners.clear()
   activeScopes.clear()
+  inFlightIds.clear()
   activeLocalData = null
   snapshot = initialSnapshot()
 }
@@ -325,30 +341,37 @@ export function resetGlobalConnectionsStore() {
 export function useGlobalConnections(options?: { enabled?: boolean; ids?: readonly GlobalConnectionId[] }) {
   const enabled = options?.enabled ?? true
   const local = useLocalData()
-  const scopeRef = useRef<readonly GlobalConnectionId[]>(options?.ids ?? ALL_CONNECTION_IDS)
-  scopeRef.current = options?.ids ?? ALL_CONNECTION_IDS
+  const scopeIds = options?.ids ?? ALL_CONNECTION_IDS
+  const idsKey = scopeIds.join(',')
+  const scopeRef = useRef<readonly GlobalConnectionId[]>(scopeIds)
+  scopeRef.current = scopeIds
 
-  if (enabled) {
-    activeLocalData = local
-    activeScopes.add(scopeRef.current)
-  }
+  const state = useSyncExternalStore(enabled ? subscribeStore : noopSubscribe, getSnapshot, getSnapshot)
 
   useEffect(() => {
     if (!enabled) return
     const scope = scopeRef.current
+    const isFirstSubscriber = !stopPolling
+    activeLocalData = local
     activeScopes.add(scope)
-    if (listeners.size > 1) {
-      const missingIds = scope.filter(id => !snapshot.loaded[id])
-      if (missingIds.length > 0) {
-        void refreshGlobalConnections({ force: false, ids: missingIds, local })
-      }
+    if (isFirstSubscriber) stopPolling = startPolling()
+
+    const missingIds = (isFirstSubscriber
+      ? scope
+      : scope.filter(id => !snapshot.loaded[id]))
+      .filter(id => !inFlightIds.has(id))
+    if (missingIds.length > 0) {
+      void refreshGlobalConnections({ force: false, ids: missingIds, local })
     }
     return () => {
       activeScopes.delete(scope)
+      if (activeScopes.size === 0) {
+        stopPolling?.()
+        stopPolling = undefined
+        activeLocalData = null
+      }
     }
-  }, [enabled, local])
-
-  const state = useSyncExternalStore(enabled ? subscribeStore : noopSubscribe, getSnapshot, getSnapshot)
+  }, [enabled, idsKey, local])
 
   const connections: Record<GlobalConnectionId, GlobalConnectionInfo> = {
     tencent: {

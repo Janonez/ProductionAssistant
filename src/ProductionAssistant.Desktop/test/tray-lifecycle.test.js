@@ -60,15 +60,18 @@ function createHarness({
     });
     const win = Object.assign(new EventEmitter(), {
       destroyed: false,
+      visible: true,
       minimized: false,
       shownCount: 0,
+      hiddenCount: 0,
       focusedCount: 0,
       restoredCount: 0,
       isDestroyed() { return this.destroyed; },
-      isVisible: () => true,
+      isVisible() { return this.visible; },
       isMinimized() { return this.minimized; },
       restore() { this.minimized = false; this.restoredCount += 1; },
-      show() { this.shownCount += 1; },
+      show() { this.visible = true; this.shownCount += 1; },
+      hide() { this.visible = false; this.hiddenCount += 1; },
       focus() { this.focusedCount += 1; },
       webContents: contents,
       loadURL: () => Promise.resolve(),
@@ -146,6 +149,7 @@ function createHarness({
       uptime: () => 0,
     },
     setInterval: () => ({ unref() {} }),
+    setImmediate,
     setTimeout,
     clearTimeout,
     require(name) {
@@ -202,9 +206,29 @@ function createHarness({
     emitSidecarState(state) { sidecarOnState?.(state); },
     setFeishuStateCallback(cb) { feishuStateCallback = cb; },
     get feishuStateCallback() { return feishuStateCallback; },
-    ready: () => new Promise(resolve => setImmediate(resolve)),
+    ready: () => new Promise(resolve => setImmediate(() => setImmediate(resolve))),
   };
 }
+
+test('window close hides window to tray and reuses it on tray click', async () => {
+  const h = createHarness({ environment: 'Development' });
+  await h.ready();
+
+  assert.equal(h.windows.length, 1);
+  let prevented = false;
+  h.windows[0].emit('close', { preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(h.windows[0].hiddenCount, 1);
+  assert.equal(h.windows[0].isVisible(), false);
+  assert.equal(h.windows[0].isDestroyed(), false);
+  assert.equal(h.quitCalls, 0);
+
+  h.trays[0].emit('click');
+  assert.equal(h.windows.length, 1);
+  assert.equal(h.windows[0].shownCount, 1);
+  assert.equal(h.windows[0].focusedCount, 1);
+  assert.equal(h.windows[0].isVisible(), true);
+});
 
 test('window close keeps Electron and Sidecar alive in tray and guards headless broadcasts', async () => {
   const h = createHarness({ environment: 'Development' });

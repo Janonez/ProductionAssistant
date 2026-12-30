@@ -132,7 +132,7 @@ public sealed partial class OperationDispatcher
             "production.parse" => await ParseAsync(payload, cancellationToken),
             "production.check" => await ImportAsync(payload, checkOnly: true, cancellationToken),
             "production.write" => await WriteProductionAsync(payload, cancellationToken),
-            "production.getBindings" => await GetProductionBindingsAsync(cancellationToken),
+            "production.getBindings" => await GetProductionBindingsAsync(payload, cancellationToken),
             "production.saveBindings" => await SaveProductionBindingsAsync(payload, cancellationToken),
             "production.checkSchema" => await CheckProductionSchemaAsync(payload, cancellationToken),
             "production.listRecords" => await ListProductionRecordsAsync(payload, cancellationToken),
