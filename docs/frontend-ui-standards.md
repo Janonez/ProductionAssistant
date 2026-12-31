@@ -60,9 +60,9 @@ shadcn-admin 部分组件已在 shadcn/ui 基础上定制，不能仅因官方�
 
 不允许每个业务页面形成独立视觉风格，禁止“盒子套盒子”和硬编码色值。没有明确需求时，不自行增加渐变、装饰性卡片、复杂动画或其他上游不存在的元素。
 
-**标准字体栈：`"Inter Variable", "Noto Sans SC Variable", sans-serif`。**
+**标准字体栈：`"PaSans", "Inter Variable", "PingFang SC", "MiSans VF", "MiSans", sans-serif`。**
 
-- 英文、数字优先 Inter，中文回退到 Noto Sans SC；使用已本地安装的可变字体，仅允许 `400`、`500`、`600` 标准字重（禁用 Thin/Light）。
+- 英文、数字优先 Inter Variable，中文优先本机 PingFang SC 并内置 MiSans VF（Apache-2.0 可变字体），禁用微软雅黑回退，仅允许 `400`、`500`、`600` 标准字重（禁用 Thin/Light）。
 - 字体核查需同时检查 computed 样式、实际资源加载和渲染字形来源；仅有 CSS 声明或 `document.fonts.check` 不能证明实际中文字体正确。
 
 迁移按授权阶段推进。尚未迁移的旧页面、iframe 和旧 portal 可暂时保留现有样式边界；不能通过全局 reset 或覆盖旧 token 强行统一。完整主题适配按对应阶段验收，不将过渡状态作为新增独立风格的依据。

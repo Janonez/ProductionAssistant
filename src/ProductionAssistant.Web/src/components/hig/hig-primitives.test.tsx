@@ -40,5 +40,10 @@ describe('Pure Apple HIG token and legacy orange cleanup contract', () => {
     expect(shadcnShell).not.toContain('liquid-glass.css')
     expect(shadcnShell).not.toContain('pa-liquid-glass-surface')
     expect(shadcnShell).toMatch(/@layer components\s*\{[\s\S]*\.pa-settings-page-title[\s\S]*\.pa-settings-group-title/)
+
+    const typography = cssSources['../../typography.css']
+    expect(typography).toContain('"MiSans VF"')
+    expect(typography).not.toContain('Microsoft YaHei UI')
+    expect(typography).not.toContain('PaZhComp')
   })
 })

@@ -161,7 +161,7 @@ describe('ProductionMessageEntryWorkbench', () => {
     expect(rows).toHaveLength(16)
     expect(container.textContent).toContain('全部 16')
     expect(container.textContent).toContain('就绪 16')
-    expect(container.querySelectorAll('tbody tr[data-row-id].h-\\[38px\\]')).toHaveLength(16)
+    expect(container.querySelectorAll('tbody tr[data-row-id].h-\\[40px\\]')).toHaveLength(16)
 
     // Toggle stripChatHeader off via config dialog
     await act(async () => {

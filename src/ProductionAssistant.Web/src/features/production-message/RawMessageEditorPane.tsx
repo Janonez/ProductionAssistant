@@ -28,7 +28,7 @@ export interface RawMessageEditorPaneProps {
 }
 
 const SHARED_TEXT_LAYER_CLASS =
-  'px-3.5 py-3 font-sans text-xs leading-[1.75] whitespace-pre-wrap break-all [tab-size:4]'
+  'px-3.5 py-3 font-sans text-[13px] leading-[1.75] whitespace-pre-wrap break-all [tab-size:4]'
 
 export function RawMessageEditorPane({
   text,

@@ -322,7 +322,7 @@ export function StagingReviewTablePane({
         }}
         className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background"
       >
-        <table className="w-full min-w-[580px] table-fixed border-collapse text-xs">
+        <table className="w-full min-w-[580px] table-fixed border-collapse text-[13px]">
           <colgroup>
             <col className="w-[6%]" />
             <col className="w-[18%]" />
@@ -331,7 +331,7 @@ export function StagingReviewTablePane({
             <col className="w-[12%]" />
             <col className="w-[12%]" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border bg-surface-group text-muted-foreground">
+          <thead className="sticky top-0 z-10 border-b border-border bg-surface-group text-xs text-muted-foreground">
             <tr className="h-8">
               <th className="px-2 text-center font-medium">
                 {showSelectColumnControl || tableHovered ? (
@@ -385,7 +385,7 @@ export function StagingReviewTablePane({
                         data-row-id={row.id}
                         onMouseEnter={() => onHoverRow(row.id)}
                         className={cn(
-                          'h-[38px] border-b border-border/80 transition-colors hover:bg-surface-hover',
+                          'h-[40px] border-b border-border/80 transition-colors hover:bg-surface-hover',
                           isFocusedRow && 'bg-primary/5',
                           row.selected && 'bg-primary/8',
                         )}
@@ -422,7 +422,7 @@ export function StagingReviewTablePane({
                               onUpdateField(row.id, 'date', event.target.value)
                             }
                             className={cn(
-                              'h-7 w-full rounded-md border bg-transparent px-1.5 text-xs tabular-nums outline-none transition-[border-color,box-shadow] focus-visible:border-[var(--hig-focus-border-input)] focus-visible:bg-input focus-visible:shadow-[var(--hig-focus-ring-input)]',
+                              'h-7 w-full rounded-md border bg-transparent px-1.5 text-[13px] tabular-nums outline-none transition-[border-color,box-shadow] focus-visible:border-[var(--hig-focus-border-input)] focus-visible:bg-input focus-visible:shadow-[var(--hig-focus-ring-input)]',
                               diag.date
                                 ? 'border-warning/60 bg-warning/12 text-warn-text'
                                 : 'border-transparent hover:border-border',
@@ -472,7 +472,7 @@ export function StagingReviewTablePane({
                               onUpdateField(row.id, 'n', event.target.value)
                             }
                             className={cn(
-                              'h-7 w-full rounded-md border bg-transparent px-1.5 text-right text-xs tabular-nums outline-none transition-[border-color,box-shadow] focus-visible:border-[var(--hig-focus-border-input)] focus-visible:bg-input focus-visible:shadow-[var(--hig-focus-ring-input)]',
+                              'h-7 w-full rounded-md border bg-transparent px-1.5 text-right text-[13px] tabular-nums outline-none transition-[border-color,box-shadow] focus-visible:border-[var(--hig-focus-border-input)] focus-visible:bg-input focus-visible:shadow-[var(--hig-focus-ring-input)]',
                               diag.n
                                 ? 'border-warning/60 bg-warning/12 text-warn-text'
                                 : 'border-transparent hover:border-border',
@@ -495,7 +495,7 @@ export function StagingReviewTablePane({
                               onUpdateField(row.id, 'w', event.target.value)
                             }
                             className={cn(
-                              'h-7 w-full rounded-md border bg-transparent px-1.5 text-right text-xs tabular-nums outline-none transition-[border-color,box-shadow] focus-visible:border-[var(--hig-focus-border-input)] focus-visible:bg-input focus-visible:shadow-[var(--hig-focus-ring-input)]',
+                              'h-7 w-full rounded-md border bg-transparent px-1.5 text-right text-[13px] tabular-nums outline-none transition-[border-color,box-shadow] focus-visible:border-[var(--hig-focus-border-input)] focus-visible:bg-input focus-visible:shadow-[var(--hig-focus-ring-input)]',
                               diag.w
                                 ? 'border-warning/60 bg-warning/12 text-warn-text'
                                 : 'border-transparent hover:border-border',
@@ -516,7 +516,7 @@ export function StagingReviewTablePane({
                               data-cell-key={`${row.id}:shift`}
                               onFocus={() => onFocusCell(row.id, 'shift')}
                               className={cn(
-                                'h-7 w-full gap-1 rounded-md px-2 text-xs shadow-none data-[size=sm]:h-7',
+                                'h-7 w-full gap-1 rounded-md px-2 text-[13px] shadow-none data-[size=sm]:h-7',
                                 diag.shift
                                   ? 'border-warning/60 bg-warning/12 text-warn-text'
                                   : 'border-transparent bg-transparent hover:border-border hover:bg-input',
@@ -526,7 +526,7 @@ export function StagingReviewTablePane({
                             </SelectTrigger>
                             <SelectContent position="popper">
                               {SHIFT_OPTIONS.map((option) => (
-                                <SelectItem key={option} value={option} className="text-xs">
+                                <SelectItem key={option} value={option} className="text-[13px]">
                                   {option}
                                 </SelectItem>
                               ))}
