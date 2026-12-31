@@ -1,6 +1,6 @@
 # 前端设计与组件复用规范
 
-本规范适用于 ProductionAssistant 后续所有前端开发、组件引入、页面迁移和 UI 修复。实施前必须阅读；不能以构建通过代替设计与业务验收。
+本规范适用于 Metis 后续所有前端开发、组件引入、页面迁移和 UI 修复。实施前必须阅读；不能以构建通过代替设计与业务验收。
 
 ## 前后端协同设计原则
 
@@ -30,9 +30,9 @@
 | --- | --- |
 | [shadcn-admin](https://github.com/satnaing/shadcn-admin) | 应用外壳、导航结构、Sidebar、Header、页面布局和整体视觉设计 |
 | [shadcn/ui](https://github.com/shadcn-ui/ui) 与[官方组件文档](https://ui.shadcn.com/docs/components) | Button、Input、Dialog、Table、Select、Sheet、DropdownMenu、Tooltip 等基础组件 |
-| ProductionAssistant | 业务数据、页面内容、功能流程、业务适配代码及 .NET 服务 |
+| Metis | 业务数据、页面内容、功能流程、业务适配代码及 .NET 服务 |
 
-**界面视觉以 shadcn-admin 为准，基础组件以 shadcn/ui 为准，业务内容以 ProductionAssistant 为准。**
+**界面视觉以 shadcn-admin 为准，基础组件以 shadcn/ui 为准，业务内容以 Metis 为准。**
 
 当前已移植组件的上游提交、文件对应、许可证及必要适配见 [shadcn-admin 移植说明](third-party/shadcn-admin.md)。引入组件时以兼容并核对过的源码为依据，不能仅凭截图仿制。
 

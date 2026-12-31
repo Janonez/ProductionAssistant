@@ -1,10 +1,10 @@
-# 生产助手 (ProductionAssistant)
+# Metis
 
 面向生产业务的 Windows x64 桌面工具，基于 **Electron + React + .NET 8 Sidecar** 构建。
 
 ## 功能模块
 
-- **数据同步**：生产消息入库（Teable）、每日焊接模拟、只读数据查询
+- **数据同步**：生产消息入库（数据库）、每日焊接模拟、只读数据查询
 - **文件处理**：挂网计划 PDF 校验与导出、生产会资料拆分、文件统计汇总（FineReport）
 - **自动化任务**：生产日报定时推送、原材料自动入库、集团填报（腾讯文档自动写入、定时调度与飞书交互式通知）
 
@@ -45,7 +45,7 @@ npm.cmd --prefix src\ProductionAssistant.Desktop start -- --environment Developm
 ```text
 src/
 ├── ProductionAssistant.Core            # 业务模型、解析与纯计算逻辑
-├── ProductionAssistant.Infrastructure  # Teable、飞书、Excel/PDF、DPAPI 与任务调度
+├── ProductionAssistant.Infrastructure  # 数据库（Teable 驱动）、飞书、Excel/PDF、DPAPI 与任务调度
 ├── ProductionAssistant.Bridge          # 请求分发与独占/会话管理
 ├── ProductionAssistant.Sidecar         # .NET 8 无窗口 WinExe 后端进程（Stdio JSON）
 ├── ProductionAssistant.Assets          # 静态资源、字体、脚本与运行环境配置
