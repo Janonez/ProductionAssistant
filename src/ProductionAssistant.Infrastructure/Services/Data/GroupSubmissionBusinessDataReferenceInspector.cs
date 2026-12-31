@@ -11,15 +11,15 @@ public sealed class GroupSubmissionBusinessDataReferenceInspector : IBusinessDat
     private const string NotionFillTargetTableName = "原材料入库数据库";
 
     private readonly string _configurationPath;
-    private readonly NotionSettings? _businessBindings;
+    private readonly DatabaseSettings? _businessBindings;
     private readonly TeableQuerySettings? _legacyMapping;
-    private readonly NotionFillJobCatalog? _notionFillCatalog;
+    private readonly DatabaseFillJobCatalog? _notionFillCatalog;
 
     public GroupSubmissionBusinessDataReferenceInspector(
         string? configurationPath = null,
-        NotionSettings? businessBindings = null,
+        DatabaseSettings? businessBindings = null,
         TeableQuerySettings? legacyMapping = null,
-        NotionFillJobCatalog? notionFillCatalog = null)
+        DatabaseFillJobCatalog? notionFillCatalog = null)
     {
         _configurationPath = configurationPath
             ?? Path.Combine(RuntimeEnvironment.DataDirectory, GroupSubmissionConfigurationStore.FileName);
@@ -31,9 +31,9 @@ public sealed class GroupSubmissionBusinessDataReferenceInspector : IBusinessDat
     public static GroupSubmissionBusinessDataReferenceInspector CreateDefault() =>
         new(
             configurationPath: null,
-            businessBindings: TryLoad(() => BusinessDatabaseSettingsStore.Load(), static () => new NotionSettings()),
+            businessBindings: TryLoad(() => BusinessDatabaseSettingsStore.Load(), static () => new DatabaseSettings()),
             legacyMapping: TryLoad(() => TeableQuerySettingsStore.Load(), static () => new TeableQuerySettings(false, [])),
-            notionFillCatalog: TryLoad(() => NotionFillSettingsStore.LoadCatalog(), static () => new NotionFillJobCatalog()));
+            notionFillCatalog: TryLoad(() => DatabaseFillSettingsStore.LoadCatalog(), static () => new DatabaseFillJobCatalog()));
 
     public string? ResolveSourceModuleKey(string? sourceId)
     {
@@ -58,7 +58,7 @@ public sealed class GroupSubmissionBusinessDataReferenceInspector : IBusinessDat
             }
         }
 
-        var businessBindings = _businessBindings ?? TryLoad(() => BusinessDatabaseSettingsStore.Load(), static () => new NotionSettings());
+        var businessBindings = _businessBindings ?? TryLoad(() => BusinessDatabaseSettingsStore.Load(), static () => new DatabaseSettings());
         foreach (var target in businessBindings.Targets)
         {
             if (!string.IsNullOrWhiteSpace(target.Id) &&
@@ -69,7 +69,7 @@ public sealed class GroupSubmissionBusinessDataReferenceInspector : IBusinessDat
             }
         }
 
-        var notionFillCatalog = _notionFillCatalog ?? TryLoad(() => NotionFillSettingsStore.LoadCatalog(), static () => new NotionFillJobCatalog());
+        var notionFillCatalog = _notionFillCatalog ?? TryLoad(() => DatabaseFillSettingsStore.LoadCatalog(), static () => new DatabaseFillJobCatalog());
         foreach (var job in notionFillCatalog.Jobs)
         {
             if (!string.IsNullOrWhiteSpace(job.TargetDataSourceId) &&

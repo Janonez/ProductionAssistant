@@ -183,9 +183,9 @@ public sealed class NotificationServiceTests
 
             // 8. Weld month not decomposed -> NO retry button, NO RetryCardHint
             TeableSettingsStore.Save(new TeableSettings { ServerUrl = "https://app.teable.cn", Token = "test-token" });
-            BusinessDatabaseSettingsStore.Save(new NotionSettings
+            BusinessDatabaseSettingsStore.Save(new DatabaseSettings
             {
-                Targets = [new NotionTargetSettings { ModuleKey = "daily-weld-simulation", Id = "tbl_weld" }]
+                Targets = [new DatabaseTargetSettings { ModuleKey = "daily-weld-simulation", Id = "tbl_weld" }]
             });
             var fakeNow = new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.FromHours(8));
             var notifier = new WeldMonthReminderNotifier(new FixedTimeProvider(fakeNow), TimeZoneInfo.CreateCustomTimeZone("CST", TimeSpan.FromHours(8), "CST", "CST"));

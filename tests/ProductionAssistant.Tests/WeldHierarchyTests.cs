@@ -27,10 +27,10 @@ public sealed class WeldHierarchyTests : IDisposable
     public async Task Import_follows_month_relation_and_preserves_legacy_weeks(
         bool legacy, bool existing, bool duplicate)
     {
-        NotionSettingsStore.Save(new NotionSettings
+        NotionSettingsStore.Save(new DatabaseSettings
         {
             Token = "test-token",
-            Targets = [new NotionTargetSettings
+            Targets = [new DatabaseTargetSettings
             {
                 ModuleKey = "daily-weld-simulation", Id = "day", Name = "焊接数据库",
                 TitleProperty = "业务", DateProperty = "日期", QuantityProperty = "焊接（吨）"
@@ -77,7 +77,7 @@ public sealed class WeldHierarchyTests : IDisposable
             writes.Add((path, body.RootElement.Clone()));
             return Json("""{"id":"created-page"}""");
         });
-        var service = new NotionImportService(new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") });
+        var service = new DatabaseImportService(new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") });
         var result = await service.ImportWeldHierarchyAsync(new([new(new DateTime(2026, 9, 1), 12)]));
 
         if (duplicate)

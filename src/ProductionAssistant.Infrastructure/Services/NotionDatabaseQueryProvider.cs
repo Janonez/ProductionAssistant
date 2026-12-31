@@ -9,18 +9,18 @@ public sealed class NotionDatabaseQueryProvider : IDatabaseQueryProvider
 {
     private const string ApiVersion = "2026-03-11";
     private readonly HttpClient _client;
-    private readonly Func<NotionSettings> _settings;
-    private readonly INotionImportService _notion;
+    private readonly Func<DatabaseSettings> _settings;
+    private readonly IDatabaseImportService _notion;
 
     public NotionDatabaseQueryProvider(
         HttpClient? client = null,
-        Func<NotionSettings>? settings = null,
-        INotionImportService? notion = null)
+        Func<DatabaseSettings>? settings = null,
+        IDatabaseImportService? notion = null)
     {
         _client = client ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         _client.BaseAddress ??= new Uri("https://api.notion.com/v1/");
         _settings = settings ?? NotionSettingsStore.Load;
-        _notion = notion ?? new NotionImportService();
+        _notion = notion ?? new DatabaseImportService();
     }
 
     public string Name => "Notion";

@@ -5,13 +5,13 @@ using System.Text.Json.Nodes;
 
 namespace ProductionAssistant.Services;
 
-public sealed record TencentNotionBinding(string SourceId, string ValueFieldId, string QueryMode,
+public sealed record TencentDatabaseBinding(string SourceId, string ValueFieldId, string QueryMode,
     string DateFieldId = "", string DatasetId = "", string Period = "day");
 public sealed record TencentDataRow(string Id, string Name, double Value, string Unit, string Source, string Period, int RecordCount);
 public sealed record TencentDataResult(string DataToken, string Date, JsonObject Values, IReadOnlyList<TencentDataRow> Rows);
 public sealed class TencentDataPendingException(string message) : InvalidOperationException(message);
 
-public sealed class TencentSheetNotionService(IDatabaseQueryProvider provider)
+public sealed class TencentSheetDatabaseService(IDatabaseQueryProvider provider)
 {
     private sealed record Snapshot(string Token, string Config, DateOnly Date, DateTimeOffset Expires, JsonObject Values);
     private readonly ConcurrentDictionary<string, Snapshot> _snapshots = new();
@@ -31,9 +31,9 @@ public sealed class TencentSheetNotionService(IDatabaseQueryProvider provider)
         }
     }
 
-    public static TencentNotionBinding ReadBinding(JsonNode? node)
+    public static TencentDatabaseBinding ReadBinding(JsonNode? node)
     {
-        var binding = node?.Deserialize<TencentNotionBinding>(JsonOptions)
+        var binding = node?.Deserialize<TencentDatabaseBinding>(JsonOptions)
             ?? throw new InvalidOperationException("请绑定数据库和数值字段。");
         if (string.IsNullOrWhiteSpace(binding.SourceId) || string.IsNullOrWhiteSpace(binding.ValueFieldId) ||
             binding.QueryMode is not ("date" or "view") ||

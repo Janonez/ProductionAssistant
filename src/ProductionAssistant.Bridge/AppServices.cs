@@ -36,14 +36,14 @@ internal static class AppServices
         var resolvedDefinitionService = definitionService ?? CreateBusinessDataDefinitionService(resolvedProviders, resolvedConnections, resolvedStore);
         return new(resolvedStore, resolvedProviders, resolvedConnections, resolvedDefinitionService);
     }
-    internal static INotionImportService Notion { get; } = BusinessImportFactory.Create();
+    internal static IDatabaseImportService DatabaseImport { get; } = BusinessImportFactory.Create();
     internal static IDatabaseQueryProvider DatabaseProvider { get; } = DatabaseProviderFactory.Create();
-    internal static TencentSheetNotionService TencentNotion { get; } = new(DatabaseProvider);
+    internal static TencentSheetDatabaseService TencentDatabase { get; } = new(DatabaseProvider);
     internal static DatabaseQueryService DatabaseQueries { get; } = new(DatabaseProvider);
     internal static DailyReportService DailyReports { get; } = new(database: DatabaseProvider);
     internal static DailyReportTaskHandler DailyReportTasks { get; } = new();
-    internal static NotionFillTaskHandler NotionFillTasks { get; } = new();
-    internal static TencentSheetTaskHandler TencentSheetTasks { get; } = new(TencentNotion);
+    internal static DatabaseFillTaskHandler DatabaseFillTasks { get; } = new();
+    internal static TencentSheetTaskHandler TencentSheetTasks { get; } = new(TencentDatabase);
     internal static GroupSubmissionPlanStore GroupSubmissionPlans { get; } = new();
     internal static GroupSubmissionPreflightService CreateGroupSubmissionPreflightService(
         DataProviderRegistry? providers = null,
@@ -136,7 +136,7 @@ internal static class AppServices
     internal static SettingsTencentSessionService SettingsTencentSessions { get; } = new(TencentSheetTasks.Service);
     internal static TencentDocumentAuthService TencentDocumentAuth { get; } = new(SettingsTencentSessions);
     internal static TencentSessionService TencentSessions { get; } = new(TencentSheetTasks.Service, SettingsTencentSessions);
-    internal static AutomationTaskHandlerRegistry AutomationTaskHandlers { get; } = new([DailyReportTasks, NotionFillTasks, TencentSheetTasks]);
+    internal static AutomationTaskHandlerRegistry AutomationTaskHandlers { get; } = new([DailyReportTasks, DatabaseFillTasks, TencentSheetTasks]);
     internal static AutomationTaskRunner AutomationTasks { get; } = new(AutomationTaskHandlers);
     internal static PlanPdfService PlanPdf { get; } = new();
     internal static ProductionMeetingExportService ProductionMeeting { get; } = new();

@@ -19,7 +19,7 @@ import { Separator } from '../../../components/ui/separator';
 import { Spinner } from '../../../components/ui/spinner';
 import { Switch } from '../../../components/ui/switch';
 import { formatDate } from '../../../lib/calendar';
-import type { NotionFillJobDetail, NotionFillRun, NotionFillRunNowResult, NotionFillSourceTestResult, NotionFillTestResult } from '../../../lib/types';
+import type { DatabaseFillJobDetail, DatabaseFillRun, DatabaseFillRunNowResult, DatabaseFillSourceTestResult, DatabaseFillTestResult } from '../../../lib/types';
 import { openSettingsRoute } from '../../../routes/navigation';
 import type { CrossModuleNavigationParams } from '../../../routes/routeTable';
 import { GlobalConnectionRefs } from '../../settings/GlobalConnectionRefs';
@@ -36,7 +36,7 @@ const formatWeight = (value: number) => value.toLocaleString('zh-CN', { minimumF
 
 export function NotionFillPage({ id, ...callbacks }: Callbacks & { id: string }) {
   const local = useLocalData();
-  const [job, setJob] = useState<NotionFillJobDetail>();
+  const [job, setJob] = useState<DatabaseFillJobDetail>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -44,7 +44,7 @@ export function NotionFillPage({ id, ...callbacks }: Callbacks & { id: string })
     let disposed = false;
     setLoading(true);
     setError('');
-    local.read<NotionFillJobDetail>('notionFill.get', { id }).then(value => {
+    local.read<DatabaseFillJobDetail>('notionFill.get', { id }).then(value => {
       if (!disposed) { setJob(value); setLoading(false); }
     }).catch(reason => {
       if (!disposed) { setError(String(reason?.message || reason)); setLoading(false); }
@@ -69,18 +69,18 @@ export function NotionFillPage({ id, ...callbacks }: Callbacks & { id: string })
   return <NotionFillWorkbench initial={job} {...callbacks} readLocal={local.read} />;
 }
 
-export function NotionFillWorkbench({ initial, back, changed, openSettings, readLocal: injectedReadLocal, navigationParams }: Callbacks & { initial: NotionFillJobDetail }) {
+export function NotionFillWorkbench({ initial, back, changed, openSettings, readLocal: injectedReadLocal, navigationParams }: Callbacks & { initial: DatabaseFillJobDetail }) {
   const readLocal: LocalData['read'] = injectedReadLocal ?? ((operation, payload) => invoke(operation, payload));
   const pageActive = usePageActive();
   const contextRouteParams = useActiveRouteParams();
   const routeParams = navigationParams ?? contextRouteParams;
   const lastConsumedNavRef = useRef('');
-  const [job, setJob] = useState<NotionFillJobDetail>(() => ({ ...initial, runTime: initial.runTime || '00:00' }));
+  const [job, setJob] = useState<DatabaseFillJobDetail>(() => ({ ...initial, runTime: initial.runTime || '00:00' }));
   const [selectedDate, setSelectedDate] = useState(yesterday);
   const [dateOpen, setDateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [sourceSummary, setSourceSummary] = useState<NotionFillSourceTestResult>();
-  const [preview, setPreview] = useState<NotionFillTestResult>();
+  const [sourceSummary, setSourceSummary] = useState<DatabaseFillSourceTestResult>();
+  const [preview, setPreview] = useState<DatabaseFillTestResult>();
   const [stalePreview, setStalePreview] = useState(false);
   const [sourceEmptyTitle, setSourceEmptyTitle] = useState('选择日期，查看入库汇总');
   const [targetEmptyTitle, setTargetEmptyTitle] = useState('尚未生成预览');
@@ -93,7 +93,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [runsLoading, setRunsLoading] = useState(false);
   const [runsError, setRunsError] = useState('');
-  const [runs, setRuns] = useState<NotionFillRun[]>([]);
+  const [runs, setRuns] = useState<DatabaseFillRun[]>([]);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -147,7 +147,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
     setRunsError('');
     const version = ++runsRevisionRef.current;
     try {
-      const result = await readLocal<{ runs: NotionFillRun[] }>('notionFill.runs', { id: job.id }, refresh);
+      const result = await readLocal<{ runs: DatabaseFillRun[] }>('notionFill.runs', { id: job.id }, refresh);
       if (!disposedRef.current && version === runsRevisionRef.current) {
         setRuns(result.runs);
         setRunsLoaded(true);
@@ -174,7 +174,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
     setFeedback({ text: '', error: false });
     const version = revisionRef.current;
     try {
-      const result = await invoke<NotionFillTestResult>(sourceOnly ? 'notionFill.testSource' : 'notionFill.test', { id: job.id, businessDate: selectedDate }, 120000);
+      const result = await invoke<DatabaseFillTestResult>(sourceOnly ? 'notionFill.testSource' : 'notionFill.test', { id: job.id, businessDate: selectedDate }, 120000);
       if (disposedRef.current || version !== revisionRef.current) return;
       if (!result.succeeded) throw new Error(result.message || '读取失败');
       setSourceSummary(result);
@@ -212,7 +212,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
     setBusy(true);
     setFeedback({ text: '', error: false });
     try {
-      const result = await invoke<NotionFillRunNowResult>('notionFill.runNow', { id: job.id, businessDate: date }, 120000);
+      const result = await invoke<DatabaseFillRunNowResult>('notionFill.runNow', { id: job.id, businessDate: date }, 120000);
       if (disposedRef.current) return;
       if (!result.succeeded) throw new Error(result.message || '执行失败');
       // Execution re-reads source data. Preview weights are not the values actually written.
@@ -267,7 +267,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
         if (result.enabled !== desiredEnabled) throw new Error(result.message || '定时任务状态未更新');
         saved = true;
       }
-      const fresh = await readLocal<NotionFillJobDetail>('notionFill.get', { id: job.id }, true);
+      const fresh = await readLocal<DatabaseFillJobDetail>('notionFill.get', { id: job.id }, true);
       if (disposedRef.current) return;
       setJob({ ...fresh, runTime: fresh.runTime || '00:00' });
       setDraftEnabled(fresh.isEnabled);
@@ -291,7 +291,7 @@ export function NotionFillWorkbench({ initial, back, changed, openSettings, read
     const onUpdated = () => {
       if (busy || disposedRef.current) return;
       const version = revisionRef.current;
-      readLocal<NotionFillJobDetail>('notionFill.get', { id: job.id }).then(fresh => {
+      readLocal<DatabaseFillJobDetail>('notionFill.get', { id: job.id }).then(fresh => {
         if (disposedRef.current || busy || version !== revisionRef.current) return;
         setJob({ ...fresh, runTime: fresh.runTime || '00:00' });
         clearPreview('系统设置已更新，请重新预览');

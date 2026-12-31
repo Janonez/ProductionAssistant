@@ -404,7 +404,7 @@ public sealed class DailyReportServiceTests
                     Json(JsonSerializer.Serialize(new { results = pages, has_more = false, next_cursor = (string?)null })),
                 _ => new HttpResponseMessage(HttpStatusCode.NotFound)
             })) { BaseAddress = new Uri("https://api.notion.com/v1/") },
-            notionSettings: () => new NotionSettings { Token = "token" });
+            notionSettings: () => new DatabaseSettings { Token = "token" });
         var job = ViewJob("tower", "塔筒数据库", [ViewField("{value}", "tower", "塔筒数据库", "custom", "任意名称")]);
 
         var result = await service.BuildAsync(job, "合计={value}", new DateTime(2026, 8, 31));
@@ -418,7 +418,7 @@ public sealed class DailyReportServiceTests
     {
         var job = ViewJob("source", "任意数据库",
             [new() { Placeholder = "{old}", Token = new("source", "任意数据库", "weld", "焊接（吨）", "number") }]);
-        var service = new DailyReportService(notionSettings: () => new NotionSettings { Token = "token" });
+        var service = new DailyReportService(notionSettings: () => new DatabaseSettings { Token = "token" });
 
         var result = await service.BuildAsync(job, "旧={old}", new DateTime(2026, 8, 31));
 
@@ -443,7 +443,7 @@ public sealed class DailyReportServiceTests
         });
         var service = new DailyReportService(
             new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") },
-            notionSettings: () => new NotionSettings
+            notionSettings: () => new DatabaseSettings
             {
                 Token = "token",
             });
@@ -492,7 +492,7 @@ public sealed class DailyReportServiceTests
         });
         var service = new DailyReportService(
             new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") },
-            notionSettings: () => new NotionSettings { Token = "token" });
+            notionSettings: () => new DatabaseSettings { Token = "token" });
         var job = ViewJob("material", "数据库改名也不影响",
         [
             ViewField("{day}", "material", "数据库改名也不影响", "day-view", "今日入库"),
@@ -530,7 +530,7 @@ public sealed class DailyReportServiceTests
         });
         var service = new DailyReportService(
             new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") },
-            notionSettings: () => new NotionSettings { Token = "token" });
+            notionSettings: () => new DatabaseSettings { Token = "token" });
         var job = ViewJob("material", "任意数据库",
         [
             ViewField("{day}", "material", "任意数据库", "current", "本年截止今日", "day"),
@@ -570,7 +570,7 @@ public sealed class DailyReportServiceTests
         });
         var service = new DailyReportService(
             new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") },
-            notionSettings: () => new NotionSettings { Token = "token" });
+            notionSettings: () => new DatabaseSettings { Token = "token" });
         var job = ViewJob("plan", "下料每月计划数据库",
         [
             new DailyReportFieldDefinition
@@ -610,7 +610,7 @@ public sealed class DailyReportServiceTests
         });
         var service = new DailyReportService(
             new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") },
-            notionSettings: () => new NotionSettings { Token = "token" });
+            notionSettings: () => new DatabaseSettings { Token = "token" });
         var job = ViewJob("plan", "任意数据库",
         [
             new DailyReportFieldDefinition
@@ -633,7 +633,7 @@ public sealed class DailyReportServiceTests
     [Fact]
     public async Task Business_date_supports_separate_year_month_day_and_full_date_tokens()
     {
-        var service = new DailyReportService(notionSettings: () => new NotionSettings { Token = "token" });
+        var service = new DailyReportService(notionSettings: () => new DatabaseSettings { Token = "token" });
 
         var result = await service.BuildAsync(new DailyReportJob(),
             "today(\"yyyy年\") today(\"M月\") today(\"d日\") today(\"yyyy年M月d日\")",
@@ -831,7 +831,7 @@ public sealed class DailyReportServiceTests
         });
         var service = new DailyReportService(
             new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") },
-            notionSettings: () => new NotionSettings { Token = "token" });
+            notionSettings: () => new DatabaseSettings { Token = "token" });
         var job = new DailyReportJob
         {
             Sources =

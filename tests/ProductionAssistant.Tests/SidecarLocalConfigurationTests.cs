@@ -56,8 +56,8 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     [Fact]
     public async Task Task_categories_roundtrip_through_real_handler_storage_and_sidecar_restart()
     {
-        var inbound = new NotionFillJob { Name = "分类测试任务" };
-        NotionFillSettingsStore.SaveJob(inbound);
+        var inbound = new DatabaseFillJob { Name = "分类测试任务" };
+        DatabaseFillSettingsStore.SaveJob(inbound);
         string dailyId, tencentId;
         await using (var sidecar = await SidecarSession.StartAsync(_folder))
         {
@@ -192,6 +192,71 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
         Assert.Empty(ExpectedAllowedOperations.Intersect(ExpectedUnmigratedOperations));
         Assert.True(PrototypeBridgeProtocol.AllowedOperations.SetEquals(ExpectedAllowedOperations.Concat(ExpectedUnmigratedOperations)));
         Assert.All(RetiredLoginOperations, operation => Assert.DoesNotContain(operation, PrototypeBridgeProtocol.AllowedOperations));
+    }
+
+    [Fact]
+    public void Legacy_database_settings_and_fill_catalog_json_deserialize_without_loss()
+    {
+        const string legacySettingsJson = """
+            {
+              "ConfigVersion": 2,
+              "RootPageId": "root-1",
+              "ActiveTargetId": "tbl1",
+              "ProjectMasterTableId": "tblProj",
+              "ProjectMasterTableName": "项目主表",
+              "ProjectFieldMappings": { "proj": "fldProj" },
+              "Targets": [
+                {
+                  "ModuleKey": "daily-weld",
+                  "ModuleName": "每日焊接",
+                  "Id": "tbl1",
+                  "Name": "焊接库",
+                  "Path": "生产数据 / 焊接库",
+                  "TitleProperty": "业务",
+                  "DateProperty": "日期",
+                  "QuantityProperty": "产量"
+                }
+              ],
+              "CachedDataSources": [
+                { "Id": "tbl1", "Name": "焊接库", "Path": "生产数据 / 焊接库" }
+              ]
+            }
+            """;
+
+        var settings = System.Text.Json.JsonSerializer.Deserialize<DatabaseSettings>(legacySettingsJson);
+        Assert.NotNull(settings);
+        Assert.Equal("tbl1", settings!.ActiveTargetId);
+        Assert.Equal("tblProj", settings.ProjectMasterTableId);
+        Assert.Single(settings.Targets);
+        Assert.Equal("daily-weld", settings.Targets[0].ModuleKey);
+        Assert.Single(settings.CachedDataSources);
+
+        const string legacyCatalogJson = """
+            {
+              "ConfigVersion": 1,
+              "Jobs": [
+                {
+                  "Id": "job-1",
+                  "Name": "原材料入库自动填报",
+                  "IsEnabled": true,
+                  "RunTime": "00:30",
+                  "BaseUrl": "https://internal.example.test",
+                  "SourcePageUrl": "https://internal.example.test/inbound.php",
+                  "Username": "alice",
+                  "TargetDataSourceId": "tblInbound",
+                  "TargetDataSourceName": "原材料入库数据库",
+                  "ConfigurationValidated": true
+                }
+              ]
+            }
+            """;
+
+        var catalog = System.Text.Json.JsonSerializer.Deserialize<DatabaseFillJobCatalog>(legacyCatalogJson);
+        Assert.NotNull(catalog);
+        Assert.Single(catalog!.Jobs);
+        Assert.Equal("job-1", catalog.Jobs[0].Id);
+        Assert.Equal("tblInbound", catalog.Jobs[0].TargetDataSourceId);
+        Assert.True(catalog.Jobs[0].ConfigurationValidated);
     }
 
     [Fact]
@@ -902,11 +967,11 @@ public sealed class SidecarLocalConfigurationTests : IDisposable
     [Fact]
     public async Task Production_parse_and_check_dispatch_without_a_live_database()
     {
-        BusinessDatabaseSettingsStore.Save(new NotionSettings
+        BusinessDatabaseSettingsStore.Save(new DatabaseSettings
         {
             Targets =
             [
-                new NotionTargetSettings
+                new DatabaseTargetSettings
                 {
                     ModuleKey = ProductionMessageKinds.CuttingModuleKey,
                     PropertyMappings = new() { [ProductionMessageFields.Weight] = "下料（吨）" }

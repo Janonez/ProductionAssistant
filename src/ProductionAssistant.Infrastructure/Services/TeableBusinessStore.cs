@@ -53,8 +53,8 @@ public sealed class TeableBusinessStore
         _saveMapping = saveMapping;
     }
 
-    public IReadOnlyList<NotionDataSourceOption> Sources => _mapping.Sources.Select(source =>
-        new NotionDataSourceOption(source.Id, source.Name, source.Path)).ToArray();
+    public IReadOnlyList<DatabaseDataSourceOption> Sources => _mapping.Sources.Select(source =>
+        new DatabaseDataSourceOption(source.Id, source.Name, source.Path)).ToArray();
 
     private TeableQuerySource Source(string id) => _mapping.Sources.SingleOrDefault(source => Normalize(source.Id) == Normalize(id))
         ?? throw new InvalidOperationException("目标生产数据库尚未映射。");
@@ -288,7 +288,7 @@ public sealed class TeableBusinessStore
     }
 
     /// <summary>纯只读元数据拉取：按实时字段目录返回并静默刷新缓存显示名，绝不抛写入映射异常。</summary>
-    public async Task<NotionSchemaResult> GetSchemaAsync(string sourceId, CancellationToken cancellationToken = default)
+    public async Task<DatabaseImportSchemaResult> GetSchemaAsync(string sourceId, CancellationToken cancellationToken = default)
     {
         var source = Source(sourceId);
         using var client = _client();
@@ -296,7 +296,7 @@ public sealed class TeableBusinessStore
         EvaluateBinding(source, actualFields, requiredFieldKeys: null);
         source = Source(sourceId);
 
-        var properties = new List<NotionPropertyOption>(actualFields.Count);
+        var properties = new List<DatabasePropertyOption>(actualFields.Count);
         var coveredTeableIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in source.Fields)
         {
@@ -307,7 +307,7 @@ public sealed class TeableBusinessStore
             var actualName = actual["name"]?.GetValue<string>() ?? field.Name;
             var foreignId = actual["options"]?["foreignTableId"]?.GetValue<string>();
             var relationId = _mapping.Sources.SingleOrDefault(item => item.TableId == foreignId)?.Id ?? "";
-            properties.Add(new NotionPropertyOption(actualName, field.Type, relationId, field.Id));
+            properties.Add(new DatabasePropertyOption(actualName, field.Type, relationId, field.Id));
         }
 
         // 暴露新增且尚未映射的字段，供只读查看，不阻断已有映射。
@@ -320,7 +320,7 @@ public sealed class TeableBusinessStore
             var normalizedType = TeableDataProvider.NormalizeFieldType(rawType);
             var foreignId = actual?["options"]?["foreignTableId"]?.GetValue<string>();
             var relationId = _mapping.Sources.SingleOrDefault(item => item.TableId == foreignId)?.Id ?? "";
-            properties.Add(new NotionPropertyOption(actualName, normalizedType, relationId, actualId));
+            properties.Add(new DatabasePropertyOption(actualName, normalizedType, relationId, actualId));
         }
 
         return new(true, "", properties.ToArray());

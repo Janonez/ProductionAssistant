@@ -45,7 +45,7 @@ Assert(reportState.WasSent("2026-08-11", 2, "17:30"),
     "相同日期、模板和发送时间应阻止重复推送。");
 Assert(!reportState.WasSent("2026-08-11", 2, "17:35"),
     "修改发送时间后应允许当天重新推送。");
-var sourceOptions = new NotionDataSourceOption[]
+var sourceOptions = new DatabaseDataSourceOption[]
 {
     new("daily-a", "每日产量", "生产数据 / 塔筒 / 每日产量"),
     new("daily-b", "每日产量", "生产数据 / 下料 / 每日产量"),
@@ -55,7 +55,7 @@ var sourceOptions = new NotionDataSourceOption[]
 };
 var sourceTargets = new[]
 {
-    new NotionTargetSettings { Id = "yearly", ModuleKey = ProductionMessageKinds.TowerYearlyModuleKey }
+    new DatabaseTargetSettings { Id = "yearly", ModuleKey = ProductionMessageKinds.TowerYearlyModuleKey }
 };
 var businessSections = DailyReportPresentation.BusinessSections(sourceOptions);
 Assert(businessSections.Count == 2 && businessSections.Contains("塔筒") && businessSections.Contains("下料") &&

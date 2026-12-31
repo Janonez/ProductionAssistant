@@ -54,7 +54,7 @@ public sealed class TeableBusinessTests
     public async Task Weld_creates_month_and_days_and_updates_without_duplicate_records()
     {
         using var fixture = new Fixture();
-        var request = new NotionImportRequest([new(new(2026, 10, 1), 12), new(new(2026, 10, 2), 13)]);
+        var request = new DatabaseImportRequest([new(new(2026, 10, 1), 12), new(new(2026, 10, 2), 13)]);
         Assert.True((await fixture.Service.ImportWeldHierarchyAsync(request)).Succeeded);
         Assert.Equal(3, fixture.Posts);
         var month = fixture.Records["tblWeldMonth"][0];
@@ -116,11 +116,11 @@ public sealed class TeableBusinessTests
     public async Task Material_inbound_uses_native_teable_and_rejects_duplicate_dates()
     {
         using var fixture = new Fixture();
-        var settings = new NotionSettings { UsesTeable = true };
-        var service = new MaterialInboundNotionFillService(new HttpClient(new Handler(_ => throw new Exception("No Notion calls"))),
+        var settings = new DatabaseSettings { UsesTeable = true };
+        var service = new MaterialInboundDatabaseFillService(new HttpClient(new Handler(_ => throw new Exception("No Notion calls"))),
             fixture.Service, () => settings, fixture.Store);
-        var job = new NotionFillJob { TargetDataSourceId = "material" };
-        var preview = new NotionFillPreview(new(new(2026, 10, 9), 0m, 12.501m), false, "test");
+        var job = new DatabaseFillJob { TargetDataSourceId = "material" };
+        var preview = new DatabaseFillPreview(new(new(2026, 10, 9), 0m, 12.501m), false, "test");
         await service.CreateAsync(job, preview);
         Assert.Equal(12.501m, fixture.Records["tblMaterial"][0]["fields"]!["fldSectionMaterial"]!.GetValue<decimal>());
         Assert.Equal(0m, fixture.Records["tblMaterial"][0]["fields"]!["fldPlateMaterial"]!.GetValue<decimal>());
@@ -151,12 +151,12 @@ public sealed class TeableBusinessTests
             if (readbackJson is null) fields.Remove("fldPlateMaterial");
             else fields["fldPlateMaterial"] = readback?.DeepClone();
         };
-        var service = new MaterialInboundNotionFillService(new HttpClient(new Handler(_ => throw new Exception("No Notion calls"))),
-            fixture.Service, () => new NotionSettings { UsesTeable = true }, fixture.Store);
-        var preview = new NotionFillPreview(new(new(2026, 10, 9), weight, 987.654m), false, "test");
+        var service = new MaterialInboundDatabaseFillService(new HttpClient(new Handler(_ => throw new Exception("No Notion calls"))),
+            fixture.Service, () => new DatabaseSettings { UsesTeable = true }, fixture.Store);
+        var preview = new DatabaseFillPreview(new(new(2026, 10, 9), weight, 987.654m), false, "test");
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.CreateAsync(new NotionFillJob { TargetDataSourceId = "material" }, preview));
+            service.CreateAsync(new DatabaseFillJob { TargetDataSourceId = "material" }, preview));
 
         Assert.Equal($"写入回读不一致，字段“板材”：预期 {expectedJson}（Number），回读 {readbackJson ?? "<缺字段>"}（{readbackType}）。请核对目标记录后再操作。", error.Message);
         Assert.DoesNotContain("987.654", error.Message);
@@ -200,7 +200,7 @@ public sealed class TeableBusinessTests
         public Action<JsonObject>? ReadbackFields;
         public JsonObject? LastFields;
         public TeableBusinessStore Store { get; }
-        public NotionImportService Service { get; }
+        public DatabaseImportService Service { get; }
         private readonly TeableQuerySettings _mapping;
         public Fixture()
         {
@@ -219,7 +219,7 @@ public sealed class TeableBusinessTests
                     F("Material", "Plate", "板材", "number"), F("Material", "Section", "型材", "number")])], true);
             foreach (var source in _mapping.Sources) Records[source.TableId] = [];
             Store = new(_mapping, () => new TeableClient("https://teable.test", "teable-token", new Handler(Send)), Journal);
-            var settings = new NotionSettings { UsesTeable = true, CachedDataSources = Store.Sources.ToList(), Targets =
+            var settings = new DatabaseSettings { UsesTeable = true, CachedDataSources = Store.Sources.ToList(), Targets =
                 [new() { Id = "tower", ModuleKey = ProductionMessageKinds.TowerDailyModuleKey, TitleProperty = "日报名称", DateProperty = "日期" },
                  new() { Id = "cut", ModuleKey = ProductionMessageKinds.CuttingModuleKey, TitleProperty = "业务", DateProperty = "日期" },
                  new() { Id = "weld", ModuleKey = "daily-weld-simulation", TitleProperty = "业务", DateProperty = "日期", QuantityProperty = "焊接（吨）" }] };

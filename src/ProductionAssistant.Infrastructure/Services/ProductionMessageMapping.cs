@@ -26,7 +26,7 @@ public static class ProductionMessageMapping
         };
 
     public static Dictionary<string, string> AutoMap(
-        IReadOnlyList<NotionPropertyOption> properties,
+        IReadOnlyList<DatabasePropertyOption> properties,
         ProductionMessageKind kind)
     {
         var mapping = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -90,11 +90,11 @@ public static class ProductionMessageMapping
             [ProjectMasterRoles.Status] = ["状态", "项目状态"]
         };
 
-    public static Dictionary<string, NotionPropertyOption> ResolveProjectMasterFields(
-        IReadOnlyList<NotionPropertyOption> properties,
+    public static Dictionary<string, DatabasePropertyOption> ResolveProjectMasterFields(
+        IReadOnlyList<DatabasePropertyOption> properties,
         IReadOnlyDictionary<string, string>? explicitOverrides = null)
     {
-        var resolved = new Dictionary<string, NotionPropertyOption>(StringComparer.Ordinal);
+        var resolved = new Dictionary<string, DatabasePropertyOption>(StringComparer.Ordinal);
         var used = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var role in ProjectMasterRoles.All)

@@ -8,7 +8,7 @@ public sealed partial class OperationDispatcher
 {
     private static object CreateNotionFillJob(JsonElement payload)
     {
-        var catalog = NotionFillSettingsStore.LoadCatalog();
+        var catalog = DatabaseFillSettingsStore.LoadCatalog();
         var name = ReadString(payload, "name").Trim();
         var sourcePageUrl = NormalizeNotionFillSourcePageUrl(ReadString(payload, "sourcePageUrl"));
         var baseUrl = new Uri(sourcePageUrl).GetLeftPart(UriPartial.Authority);
@@ -22,7 +22,7 @@ public sealed partial class OperationDispatcher
             throw new InvalidOperationException("93系统密码不能为空。");
         var target = AppServices.DatabaseProvider.GetSources().FirstOrDefault(source =>
             string.Equals(source.Name, "原材料入库数据库", StringComparison.Ordinal));
-        var job = new NotionFillJob
+        var job = new DatabaseFillJob
         {
             Name = name,
             BaseUrl = baseUrl,
@@ -30,8 +30,8 @@ public sealed partial class OperationDispatcher
             TargetDataSourceId = target?.Id ?? string.Empty,
             TargetDataSourceName = target?.Name ?? "原材料入库数据库"
         };
-        if (string.IsNullOrWhiteSpace(username)) NotionFillSettingsStore.SaveJob(job);
-        else NotionFillSettingsStore.SaveCredentials(job, username, password);
+        if (string.IsNullOrWhiteSpace(username)) DatabaseFillSettingsStore.SaveJob(job);
+        else DatabaseFillSettingsStore.SaveCredentials(job, username, password);
         return new { job.Id };
     }
 
@@ -46,10 +46,10 @@ public sealed partial class OperationDispatcher
             {
                 job.TargetDataSourceId = target.Id;
                 job.TargetDataSourceName = target.Name;
-                NotionFillSettingsStore.SaveJob(job);
+                DatabaseFillSettingsStore.SaveJob(job);
             }
         }
-        var scheduler = await NotionFillTaskScheduler.GetStatusAsync(job.Id, job.RunTime);
+        var scheduler = await DatabaseFillTaskScheduler.GetStatusAsync(job.Id, job.RunTime);
         var notion = BusinessDatabaseSettingsStore.Load();
         return new
         {
@@ -62,12 +62,12 @@ public sealed partial class OperationDispatcher
             notionConfigured = notion.ConnectionConfigured,
             job.TargetDataSourceName,
             validated = job.ConfigurationValidated,
-            isEnabled = NotionFillTaskScheduler.IsSchedulingAvailable && job.IsEnabled,
-            schedulingAvailable = NotionFillTaskScheduler.IsSchedulingAvailable,
+            isEnabled = DatabaseFillTaskScheduler.IsSchedulingAvailable && job.IsEnabled,
+            schedulingAvailable = DatabaseFillTaskScheduler.IsSchedulingAvailable,
             schedule = $"每天 {job.RunTime} · 填报前一天",
             schedulerInstalled = scheduler.Installed,
             schedulerMessage = scheduler.Message,
-            runs = NotionFillRunDtos(NotionFillSettingsStore.LoadRunRecords(job.Id).Take(5))
+            runs = NotionFillRunDtos(DatabaseFillSettingsStore.LoadRunRecords(job.Id).Take(5))
         };
     }
 
@@ -75,7 +75,7 @@ public sealed partial class OperationDispatcher
     {
         var job = FindNotionFillJob(payload);
         var runTime = payload.TryGetProperty("runTime", out var timeValue)
-            ? NotionFillTaskScheduler.NormalizeRunTime(timeValue.GetString() ?? string.Empty)
+            ? DatabaseFillTaskScheduler.NormalizeRunTime(timeValue.GetString() ?? string.Empty)
             : job.RunTime;
         var name = ReadString(payload, "name").Trim();
         var sourcePageUrl = NormalizeNotionFillSourcePageUrl(ReadString(payload, "sourcePageUrl"));
@@ -90,13 +90,13 @@ public sealed partial class OperationDispatcher
             job.Username != username || !string.IsNullOrEmpty(password);
         if (changed && job.IsEnabled)
         {
-            var removed = await NotionFillTaskScheduler.RemoveAsync(job.Id);
+            var removed = await DatabaseFillTaskScheduler.RemoveAsync(job.Id);
             if (!removed.Succeeded) throw new InvalidOperationException(removed.Message);
             job.IsEnabled = false;
         }
         else if (job.RunTime != runTime && job.IsEnabled)
         {
-            var updated = await NotionFillTaskScheduler.InstallAsync(job.Id, runTime);
+            var updated = await DatabaseFillTaskScheduler.InstallAsync(job.Id, runTime);
             if (!updated.Succeeded) throw new InvalidOperationException(updated.Message);
         }
         job.RunTime = runTime;
@@ -104,7 +104,7 @@ public sealed partial class OperationDispatcher
         job.BaseUrl = baseUrl;
         job.SourcePageUrl = sourcePageUrl;
         if (changed) job.ConfigurationValidated = false;
-        NotionFillSettingsStore.SaveCredentials(job, username, password);
+        DatabaseFillSettingsStore.SaveCredentials(job, username, password);
         return new { saved = true, invalidated = changed };
     }
 
@@ -118,11 +118,11 @@ public sealed partial class OperationDispatcher
         var startedAt = DateTimeOffset.Now;
         try
         {
-            var preview = await new MaterialInboundNotionFillService()
+            var preview = await new MaterialInboundDatabaseFillService()
                 .PreviewAsync(job, businessDate, cancellationToken);
             job.ConfigurationValidated = true;
-            NotionFillSettingsStore.SaveJob(job);
-            NotionFillSettingsStore.AddRunRecord(new NotionFillRunRecord
+            DatabaseFillSettingsStore.SaveJob(job);
+            DatabaseFillSettingsStore.AddRunRecord(new DatabaseFillRunRecord
             {
                 JobId = job.Id,
                 Source = "test",
@@ -147,7 +147,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            NotionFillSettingsStore.AddRunRecord(new NotionFillRunRecord
+            DatabaseFillSettingsStore.AddRunRecord(new DatabaseFillRunRecord
             {
                 JobId = job.Id,
                 Source = "test",
@@ -168,7 +168,7 @@ public sealed partial class OperationDispatcher
         if (!DateOnly.TryParse(ReadString(payload, "businessDate"), out var businessDate))
             throw new InvalidOperationException("测试日期无效。");
         var startedAt = DateTimeOffset.Now;
-        var record = new NotionFillRunRecord
+        var record = new DatabaseFillRunRecord
         {
             JobId = job.Id,
             Source = "source-test",
@@ -177,7 +177,7 @@ public sealed partial class OperationDispatcher
         };
         try
         {
-            var summary = await MaterialInboundNotionFillService.ReadSourceAsync(
+            var summary = await MaterialInboundDatabaseFillService.ReadSourceAsync(
                 job, businessDate, cancellationToken);
             record.Succeeded = true;
             record.PlateWeight = summary.PlateWeight;
@@ -201,7 +201,7 @@ public sealed partial class OperationDispatcher
         finally
         {
             record.FinishedAt = DateTimeOffset.Now;
-            NotionFillSettingsStore.AddRunRecord(record);
+            DatabaseFillSettingsStore.AddRunRecord(record);
         }
     }
 
@@ -215,15 +215,15 @@ public sealed partial class OperationDispatcher
         if (!job.ConfigurationValidated)
             throw new InvalidOperationException("请先完成只读测试，再执行正式新增。");
 
-        var result = await AppServices.NotionFillTasks.ExecuteForDateAsync(
+        var result = await AppServices.DatabaseFillTasks.ExecuteForDateAsync(
             job, businessDate, "manual", DateTimeOffset.Now, cancellationToken);
         if (!result.Succeeded) throw new InvalidOperationException(result.Message);
         return new
         {
             result.Succeeded,
             result.ExitCode,
-            created = result.ExitCode == (int)NotionFillExitCode.Success,
-            skipped = result.ExitCode == (int)NotionFillExitCode.AlreadyExists,
+            created = result.ExitCode == (int)DatabaseFillExitCode.Success,
+            skipped = result.ExitCode == (int)DatabaseFillExitCode.AlreadyExists,
             result.Message
         };
     }
@@ -231,10 +231,10 @@ public sealed partial class OperationDispatcher
     private static object NotionFillRuns(JsonElement payload)
     {
         var job = FindNotionFillJob(payload);
-        return new { runs = NotionFillRunDtos(NotionFillSettingsStore.LoadRunRecords(job.Id)) };
+        return new { runs = NotionFillRunDtos(DatabaseFillSettingsStore.LoadRunRecords(job.Id)) };
     }
 
-    private static object[] NotionFillRunDtos(IEnumerable<NotionFillRunRecord> records) =>
+    private static object[] NotionFillRunDtos(IEnumerable<DatabaseFillRunRecord> records) =>
         records.Select(record => (object)new
         {
             record.Id,
@@ -248,10 +248,10 @@ public sealed partial class OperationDispatcher
             record.Error
         }).ToArray();
 
-    private static NotionFillJob FindNotionFillJob(JsonElement payload)
+    private static DatabaseFillJob FindNotionFillJob(JsonElement payload)
     {
         var id = ReadString(payload, "id");
-        return NotionFillSettingsStore.LoadCatalog().Jobs.FirstOrDefault(job => job.Id == id)
+        return DatabaseFillSettingsStore.LoadCatalog().Jobs.FirstOrDefault(job => job.Id == id)
             ?? throw new InvalidOperationException("找不到指定的数据库自动填报任务。");
     }
 

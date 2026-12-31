@@ -12,14 +12,14 @@ public sealed class MaterialInboundNotionFillServiceTests
     [Fact]
     public void Custom_time_roundtrips_and_controls_the_scheduler_command()
     {
-        var legacy = JsonSerializer.Deserialize<NotionFillJob>("{\"Name\":\"existing\"}")!;
+        var legacy = JsonSerializer.Deserialize<DatabaseFillJob>("{\"Name\":\"existing\"}")!;
         Assert.Equal("00:00", legacy.RunTime);
         legacy.RunTime = "08:35";
-        var saved = JsonSerializer.Deserialize<NotionFillJob>(JsonSerializer.Serialize(legacy))!;
-        var arguments = NotionFillTaskScheduler.CreateArguments(saved.Id, @"C:\App\ProductionAssistant.exe", saved.RunTime).ToList();
+        var saved = JsonSerializer.Deserialize<DatabaseFillJob>(JsonSerializer.Serialize(legacy))!;
+        var arguments = DatabaseFillTaskScheduler.CreateArguments(saved.Id, @"C:\App\ProductionAssistant.exe", saved.RunTime).ToList();
         Assert.Equal("08:35", arguments[arguments.IndexOf("/ST") + 1]);
         Assert.Contains("/F", arguments);
-        Assert.Equal(new DateOnly(2026, 9, 3), NotionFillTaskHandler.ResolveBusinessDate(
+        Assert.Equal(new DateOnly(2026, 9, 3), DatabaseFillTaskHandler.ResolveBusinessDate(
             new DateTimeOffset(new DateTime(2026, 9, 4, 8, 35, 0, DateTimeKind.Local))));
     }
 
@@ -28,14 +28,14 @@ public sealed class MaterialInboundNotionFillServiceTests
     [InlineData("08:60")]
     [InlineData("")]
     public void Invalid_time_cannot_be_registered(string value) =>
-        Assert.Throws<InvalidOperationException>(() => NotionFillTaskScheduler.CreateArguments("job", "app.exe", value));
+        Assert.Throws<InvalidOperationException>(() => DatabaseFillTaskScheduler.CreateArguments("job", "app.exe", value));
 
     [Fact]
     public void Midnight_run_uses_the_previous_local_calendar_day()
     {
         var startedAt = new DateTimeOffset(new DateTime(2026, 9, 4, 0, 0, 0, DateTimeKind.Local));
 
-        var businessDate = NotionFillTaskHandler.ResolveBusinessDate(startedAt);
+        var businessDate = DatabaseFillTaskHandler.ResolveBusinessDate(startedAt);
 
         Assert.Equal(new DateOnly(2026, 9, 3), businessDate);
     }
@@ -45,10 +45,10 @@ public sealed class MaterialInboundNotionFillServiceTests
     {
         var handler = new CaptureHandler();
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") };
-        var service = new MaterialInboundNotionFillService(http, new SchemaStub(),
-            () => new NotionSettings { Token = "test-token" });
-        var job = new NotionFillJob { TargetDataSourceId = "target-source" };
-        var preview = new NotionFillPreview(
+        var service = new MaterialInboundDatabaseFillService(http, new SchemaStub(),
+            () => new DatabaseSettings { Token = "test-token" });
+        var job = new DatabaseFillJob { TargetDataSourceId = "target-source" };
+        var preview = new DatabaseFillPreview(
             new DailyMaterialInboundSummary(new DateOnly(2026, 9, 3), 9.425m, 3.15m), false, "可以新增");
 
         await service.CreateAsync(job, preview);
@@ -70,14 +70,14 @@ public sealed class MaterialInboundNotionFillServiceTests
     public async Task Existing_date_does_not_send_a_create_request()
     {
         var handler = new CaptureHandler();
-        var service = new MaterialInboundNotionFillService(
+        var service = new MaterialInboundDatabaseFillService(
             new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com/v1/") },
             new SchemaStub(),
-            () => new NotionSettings { Token = "test-token" });
-        var preview = new NotionFillPreview(
+            () => new DatabaseSettings { Token = "test-token" });
+        var preview = new DatabaseFillPreview(
             new DailyMaterialInboundSummary(new DateOnly(2026, 9, 3), 1, 2), true, "已有记录");
 
-        await service.CreateAsync(new NotionFillJob { TargetDataSourceId = "target-source" }, preview);
+        await service.CreateAsync(new DatabaseFillJob { TargetDataSourceId = "target-source" }, preview);
 
         Assert.Equal(0, handler.RequestCount);
     }
@@ -85,13 +85,13 @@ public sealed class MaterialInboundNotionFillServiceTests
     [Fact]
     public async Task Preview_identifies_target_schema_failures_before_reading_93()
     {
-        var service = new MaterialInboundNotionFillService(
+        var service = new MaterialInboundDatabaseFillService(
             new HttpClient(new CaptureHandler()) { BaseAddress = new Uri("https://api.notion.com/v1/") },
             new FailingSchemaStub(),
-            () => new NotionSettings { Token = "test-token" });
+            () => new DatabaseSettings { Token = "test-token" });
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(
-            new NotionFillJob
+            new DatabaseFillJob
             {
                 BaseUrl = "https://internal.example.test",
                 SourcePageUrl = "https://internal.example.test/inbound/summary.php",
@@ -123,10 +123,10 @@ public sealed class MaterialInboundNotionFillServiceTests
         }
     }
 
-    private sealed class SchemaStub : INotionImportService
+    private sealed class SchemaStub : IDatabaseImportService
     {
-        public Task<NotionSchemaResult> GetSchemaAsync(string token, string dataSourceId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new NotionSchemaResult(true, string.Empty,
+        public Task<DatabaseImportSchemaResult> GetSchemaAsync(string token, string dataSourceId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DatabaseImportSchemaResult(true, string.Empty,
             [
                 new("业务", "title", Id: "title"),
                 new("日期", "date", Id: "date"),
@@ -134,28 +134,28 @@ public sealed class MaterialInboundNotionFillServiceTests
                 new("型材", "number", Id: "section")
             ]));
 
-        public Task<NotionDiscoveryResult> DiscoverAsync(string token, string rootPageId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportResult> TestConnectionAsync(NotionSettings settings, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportResult> ImportAsync(NotionImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportPlanResult> PrepareImportAsync(NotionImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionExistingDataResult> HasExistingDataAsync(NotionImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportResult> ExecuteImportAsync(NotionImportPlanResult plan, bool overwriteExisting, IProgress<NotionImportProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportResult> ImportWeldHierarchyAsync(NotionImportRequest request, IProgress<NotionImportProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseDiscoveryResult> DiscoverAsync(string token, string rootPageId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportResult> TestConnectionAsync(DatabaseSettings settings, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportResult> ImportAsync(DatabaseImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportPlanResult> PrepareImportAsync(DatabaseImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseExistingDataResult> HasExistingDataAsync(DatabaseImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportResult> ExecuteImportAsync(DatabaseImportPlanResult plan, bool overwriteExisting, IProgress<DatabaseImportProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportResult> ImportWeldHierarchyAsync(DatabaseImportRequest request, IProgress<DatabaseImportProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ProductionMessageImportResult> ImportProductionMessagesAsync(ProductionMessageImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private sealed class FailingSchemaStub : INotionImportService
+    private sealed class FailingSchemaStub : IDatabaseImportService
     {
-        public Task<NotionSchemaResult> GetSchemaAsync(string token, string dataSourceId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new NotionSchemaResult(false, "测试结构错误", []));
+        public Task<DatabaseImportSchemaResult> GetSchemaAsync(string token, string dataSourceId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DatabaseImportSchemaResult(false, "测试结构错误", []));
 
-        public Task<NotionDiscoveryResult> DiscoverAsync(string token, string rootPageId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportResult> TestConnectionAsync(NotionSettings settings, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportResult> ImportAsync(NotionImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportPlanResult> PrepareImportAsync(NotionImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionExistingDataResult> HasExistingDataAsync(NotionImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportResult> ExecuteImportAsync(NotionImportPlanResult plan, bool overwriteExisting, IProgress<NotionImportProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NotionImportResult> ImportWeldHierarchyAsync(NotionImportRequest request, IProgress<NotionImportProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseDiscoveryResult> DiscoverAsync(string token, string rootPageId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportResult> TestConnectionAsync(DatabaseSettings settings, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportResult> ImportAsync(DatabaseImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportPlanResult> PrepareImportAsync(DatabaseImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseExistingDataResult> HasExistingDataAsync(DatabaseImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportResult> ExecuteImportAsync(DatabaseImportPlanResult plan, bool overwriteExisting, IProgress<DatabaseImportProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DatabaseImportResult> ImportWeldHierarchyAsync(DatabaseImportRequest request, IProgress<DatabaseImportProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ProductionMessageImportResult> ImportProductionMessagesAsync(ProductionMessageImportRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 }

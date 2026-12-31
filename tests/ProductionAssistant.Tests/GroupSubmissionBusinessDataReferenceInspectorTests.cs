@@ -20,20 +20,20 @@ public sealed class GroupSubmissionBusinessDataReferenceInspectorTests
                 new TeableQuerySource("legacy-material", "原材料入库数据库", "生产数据 / 原材料", "tbl_mat_demo", [])
             ]);
 
-        var businessBindings = new NotionSettings
+        var businessBindings = new DatabaseSettings
         {
             Targets =
             [
-                new NotionTargetSettings { Id = "legacy-weld", ModuleKey = "daily-weld-simulation" },
-                new NotionTargetSettings { Id = "legacy-cut", ModuleKey = ProductionMessageKinds.CuttingModuleKey }
+                new DatabaseTargetSettings { Id = "legacy-weld", ModuleKey = "daily-weld-simulation" },
+                new DatabaseTargetSettings { Id = "legacy-cut", ModuleKey = ProductionMessageKinds.CuttingModuleKey }
             ]
         };
 
-        var notionFillCatalog = new NotionFillJobCatalog
+        var notionFillCatalog = new DatabaseFillJobCatalog
         {
             Jobs =
             [
-                new NotionFillJob { Id = "job-1", TargetDataSourceId = "legacy-material" }
+                new DatabaseFillJob { Id = "job-1", TargetDataSourceId = "legacy-material" }
             ]
         };
 
@@ -64,9 +64,9 @@ public sealed class GroupSubmissionBusinessDataReferenceInspectorTests
 
         var inspector = new GroupSubmissionBusinessDataReferenceInspector(
             null,
-            new NotionSettings(),
+            new DatabaseSettings(),
             legacyMapping,
-            new NotionFillJobCatalog());
+            new DatabaseFillJobCatalog());
 
         Assert.Equal("notion_fill", inspector.ResolveSourceModuleKey("tbl_mat_only"));
     }

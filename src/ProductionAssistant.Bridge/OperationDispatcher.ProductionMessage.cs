@@ -335,7 +335,7 @@ public sealed partial class OperationDispatcher
         if (liveTables.Count > 0)
         {
             settings.CachedDataSources = liveTables
-                .Select(t => new NotionDataSourceOption(t.TableId, t.Name, t.Path, DatabaseId: t.BaseId))
+                .Select(t => new DatabaseDataSourceOption(t.TableId, t.Name, t.Path, DatabaseId: t.BaseId))
                 .ToList();
             settings.DataSourcesCachedAtUtc = DateTime.UtcNow;
         }
@@ -898,7 +898,7 @@ public sealed partial class OperationDispatcher
     private static string ResolveSelectedTableId(
         string? targetId,
         IReadOnlyList<LiveTableEntry> liveTables,
-        IReadOnlyList<NotionDataSourceOption> cachedSources)
+        IReadOnlyList<DatabaseDataSourceOption> cachedSources)
     {
         if (string.IsNullOrWhiteSpace(targetId)) return string.Empty;
         if (liveTables.Count > 0)
@@ -907,9 +907,9 @@ public sealed partial class OperationDispatcher
     }
 
     private static object ToProductionBindingTarget(
-        NotionTargetSettings? target,
+        DatabaseTargetSettings? target,
         IReadOnlyList<LiveTableEntry> liveTables,
-        IReadOnlyList<NotionDataSourceOption> cachedSources)
+        IReadOnlyList<DatabaseDataSourceOption> cachedSources)
     {
         var liveMatch = target is null
             ? null
@@ -926,7 +926,7 @@ public sealed partial class OperationDispatcher
         };
     }
 
-    private static async Task<NotionTargetSettings> BuildProductionTargetAsync(
+    private static async Task<DatabaseTargetSettings> BuildProductionTargetAsync(
         string token,
         LiveTableEntry entry,
         string moduleKey,
@@ -936,7 +936,7 @@ public sealed partial class OperationDispatcher
     {
         if (entry.Schema is not null && entry.Schema.Fields.Count > 0)
         {
-            var properties = entry.Schema.Fields.Select(f => new NotionPropertyOption(
+            var properties = entry.Schema.Fields.Select(f => new DatabasePropertyOption(
                 f.DisplayName,
                 f.IsPrimary ? "title" : f.NormalizedType,
                 f.ForeignTableId ?? string.Empty,
@@ -958,7 +958,7 @@ public sealed partial class OperationDispatcher
                 if (monthly is not null) mapping[ProductionMessageFields.MonthlySummaryRelation] = monthly.Name;
             }
 
-            return new NotionTargetSettings
+            return new DatabaseTargetSettings
             {
                 ModuleKey = moduleKey,
                 ModuleName = moduleName,
@@ -973,14 +973,14 @@ public sealed partial class OperationDispatcher
 
         return await BuildBindingAsync(
             token,
-            new NotionDataSourceOption(entry.TableId, entry.Name, entry.Path, DatabaseId: entry.BaseId),
+            new DatabaseDataSourceOption(entry.TableId, entry.Name, entry.Path, DatabaseId: entry.BaseId),
             moduleKey,
             moduleName,
             kind,
             cancellationToken);
     }
 
-    private static void UpsertTarget(NotionSettings settings, NotionTargetSettings target)
+    private static void UpsertTarget(DatabaseSettings settings, DatabaseTargetSettings target)
     {
         var index = settings.Targets.FindIndex(item => item.ModuleKey == target.ModuleKey);
         if (index < 0) settings.Targets.Add(target);
@@ -1316,7 +1316,7 @@ public sealed partial class OperationDispatcher
         out Dictionary<string, string> resolvedFields,
         out Dictionary<string, ResolvedProjectRoleRef> resolvedRoleRefs)
     {
-        var options = new List<NotionPropertyOption>(fields.Count);
+        var options = new List<DatabasePropertyOption>(fields.Count);
         foreach (var node in fields)
         {
             if (node is not JsonObject obj) continue;
@@ -1324,7 +1324,7 @@ public sealed partial class OperationDispatcher
             var name = obj["name"]?.GetValue<string>();
             var type = obj["type"]?.GetValue<string>() ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(name))
-                options.Add(new NotionPropertyOption(name, type, string.Empty, id));
+                options.Add(new DatabasePropertyOption(name, type, string.Empty, id));
         }
 
         var matched = ProductionMessageMapping.ResolveProjectMasterFields(options, explicitOverrides);
