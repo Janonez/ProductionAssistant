@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalDataProvider } from '../../../app/LocalData'
 import { PageActiveProvider, RouteParamsProvider } from '../../../components/layout/HeaderActionsContext'
 import * as navigation from '../../../routes/navigation'
+import { ProductionMessageLexiconSection } from '../ProductionMessageLexiconSection'
+import { createEmptyLexicon, type ProductionMessageLexicon } from '../lexicon-types'
 import ProductionMessagePage from '../ProductionMessagePage'
 
 const { invokeMock, toastMock } = vi.hoisted(() => ({
@@ -285,5 +287,138 @@ describe('ProductionMessagePage shell & ProductionMessageConfigDialog', () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-labelledby="pm-config-title"]')!
     expect(dialog.textContent).toContain('读取项目表失败：Teable HTTP 403')
     expect(dialog.textContent).not.toContain('已缓存 0 个项目')
+  })
+
+  it('manages project/shift aliases, stale master status, search, and stopwords in ProductionMessageLexiconSection', async () => {
+    let currentLexicon: ProductionMessageLexicon = {
+      ...createEmptyLexicon('2026-12-31T00:00:00Z'),
+      aliases: [
+        {
+          id: 'a-proj-live',
+          scope: 'project',
+          normalizedKey: '新港二期',
+          rawSample: '新港二期',
+          targetId: 'rec1',
+          targetLabelSnapshot: '滨海项目A',
+          hitCount: 5,
+          createdAt: '2026-12-31T00:00:00Z',
+          updatedAt: '2026-12-31T00:00:00Z',
+          lastHitAt: '2026-12-31T02:00:00Z',
+        },
+        {
+          id: 'a-proj-stale',
+          scope: 'project',
+          normalizedKey: '旧项目简称',
+          rawSample: '旧项目简称',
+          targetId: 'recDeleted',
+          targetLabelSnapshot: '已删除项目X',
+          hitCount: 1,
+          createdAt: '2026-12-31T00:00:00Z',
+          updatedAt: '2026-12-31T00:00:00Z',
+        },
+        {
+          id: 'a-shift-1',
+          scope: 'shift',
+          normalizedKey: '两班',
+          rawSample: '两班',
+          targetId: '双班',
+          targetLabelSnapshot: '双班',
+          hitCount: 2,
+          createdAt: '2026-12-31T00:00:00Z',
+          updatedAt: '2026-12-31T00:00:00Z',
+        },
+      ],
+      stopwords: [
+        {
+          id: 'sw-1',
+          normalizedKey: '辛苦大家',
+          rawSample: '辛苦大家',
+          createdAt: '2026-12-31T00:00:00Z',
+        },
+      ],
+    }
+
+    const projects = [
+      { id: 'rec1', name: '滨海项目A', workOrder: 'WO-001', customer: '某客户', product: '门座起重机', status: '生产' },
+      { id: 'rec2', name: '青岛项目B', workOrder: 'WO-002', customer: '青岛港', product: '岸桥', status: '生产' },
+    ]
+
+    const onMutateLexicon = vi.fn((mutator: (cur: ProductionMessageLexicon) => ProductionMessageLexicon) => {
+      currentLexicon = mutator(currentLexicon)
+      renderSection()
+    })
+
+    function renderSection() {
+      root.render(
+        <ProductionMessageLexiconSection
+          lexicon={currentLexicon}
+          projects={projects}
+          onMutateLexicon={onMutateLexicon}
+        />,
+      )
+    }
+
+    await act(async () => {
+      renderSection()
+    })
+
+    expect(container.textContent).toContain('别名映射 3')
+    expect(container.textContent).toContain('忽略词 1')
+    expect(container.textContent).toContain('5 次')
+    expect(container.textContent).toContain('主数据已失效')
+
+    // Search filter
+    const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="搜索词库"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(searchInput, '两班')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('两班')
+    expect(container.textContent).not.toContain('新港二期')
+
+    const clearSearchBtn = container.querySelector<HTMLButtonElement>('button[aria-label="清空词库搜索"]')!
+    await act(async () => {
+      clearSearchBtn.click()
+    })
+    expect(container.textContent).toContain('新港二期')
+
+    // Delete alias
+    const delBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除别名「旧项目简称」"]')!
+    await act(async () => {
+      delBtn.click()
+    })
+    expect(onMutateLexicon).toHaveBeenCalledTimes(1)
+    expect(currentLexicon.aliases.some((a) => a.id === 'a-proj-stale')).toBe(false)
+
+    // Switch to stopwords tab, add and remove stopword
+    const stopwordTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) =>
+      t.textContent?.includes('忽略词'),
+    )!
+    await act(async () => {
+      stopwordTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      stopwordTab.click()
+    })
+    expect(container.textContent).toContain('辛苦大家')
+
+    const swInput = container.querySelector<HTMLInputElement>('input[aria-label="新增忽略词"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(swInput, '加急处理')
+      swInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const addSwBtn = [...container.querySelectorAll<HTMLButtonElement>('section[aria-label="解析词库"] button')].find(
+      (b) => b.textContent === '添加',
+    )!
+    await act(async () => {
+      addSwBtn.click()
+    })
+    expect(currentLexicon.stopwords.some((s) => s.rawSample === '加急处理')).toBe(true)
+
+    const removeSwBtn = container.querySelector<HTMLButtonElement>('button[aria-label="移除忽略词「辛苦大家」"]')!
+    await act(async () => {
+      removeSwBtn.click()
+    })
+    expect(currentLexicon.stopwords.some((s) => s.rawSample === '辛苦大家')).toBe(false)
   })
 })

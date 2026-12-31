@@ -2,14 +2,15 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138）、生产消息重构全链路切片 **PM0–PM6**（白名单维持 `M = 96`）、集团填报写入稳定性专项全链路切片 **D3.1–D3.3**（白名单维持 `M = 96`），以及**全仓数据库去品牌化 + 更名 Metis 专项（阶段 1 + 阶段 2）**（对外应用名统一为 `Metis`，用户可见文案/提示/活跃文档去掉 `Teable`/`Notion`，业务层与驱动层按 `IDataProvider` 解耦，遗留 `Notion*` 内部模型与服务收口为通用 `Database*` 并保持旧配置 JSON 100% 兼容，白名单维持 `M = 96`）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138）、生产消息重构全链路切片 **PM0–PM6**（白名单维持 `M = 96`）、集团填报写入稳定性专项全链路切片 **D3.1–D3.3**（白名单维持 `M = 96`）、**全仓数据库去品牌化 + 更名 Metis 专项（阶段 1 + 阶段 2）**（白名单维持 `M = 96`），以及当前分支的**生产消息无序 Span 解析引擎与词库记忆闭环（Slice 1–4，白名单扩充至 `M = 98`）**。
 - **数据层重构**：切片 1–5 已完成并验收（详见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）、生产消息重构切片（PM0–PM6）与「全仓数据库去品牌化 + 更名 Metis」专项（阶段 1 + 阶段 2）均已全部完成；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
-2. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
+1. **生产消息 Span 解析引擎 + 词库记忆闭环 PR 合并（待确认）**：Slice 1–4 已完成本地提交与全量门禁、真机 Development 包冒烟验收，待确认推 PR（建议 squash 合并至 `main`）。
+2. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）、生产消息重构切片（PM0–PM6）与「全仓数据库去品牌化 + 更名 Metis」专项（阶段 1 + 阶段 2）均已全部完成；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
+3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
 ## 待人工验收与待决策
 
@@ -20,6 +21,12 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-31`：完成**生产消息 Span 无序解析引擎 + 词库记忆闭环（Slice 1–4）**：
+  - **Slice 1（纯函数内核）**：新增 `normalization.ts`（NFKC + UTF-16 偏移映射）与 `lexicon-types.ts`，`parser.ts` 升级为基于 `claimed[]` 的 5 阶段无序 Span 消费流水线（含防日期/设备规格误切护栏、kg 换算、纯日期标题行向下继承），`entity-resolution.ts` 升级为精确 → 有效 `recXXXX` 别名 → 模糊打分 4 步瀑布流。
+  - **Slice 2（持久化与 Bridge）**：复用 `AtomicJsonStore<T>` 落盘至 `RuntimeEnvironment.DataDirectory` 下 `production-message-lexicon.json`（正式版/测试版目录隔离），新增 `production.lexicon.get` 与 `production.lexicon.save`（`AllowedOperations` 从 `96` 扩充至 `98`），前端 `api.ts` 封装读写接口。
+  - **Slice 3–4（HITL 记忆闭环与词库治理 UI）**：`staging-sync.ts` 接入词库与 `inheritedDate` 并支持未锁定兄弟行实时联动/回退；`ProjectComboboxCell.tsx` 增加「记住简称映射」开关与 `记忆` 微标；`StagingReviewTablePane.tsx` 右键支持设为忽略词；`ProductionMessagePage.tsx` 实现串行保存、防空词库覆盖磁盘保护与入库成功回写 `hitCount / lastHitAt`；`ProductionMessageLexiconSection.tsx` 挂入配置弹窗提供别名/忽略词搜索、增删改、失效主数据提示与工作台热生效。
+  - **门禁与冒烟**：全仓库门禁 `scripts/verify.ps1` 通过（退出码 `0`，耗时 `4m24s`）：前端 Vitest `70 files / 564 passed | 1 skipped`（既有 `scripts/check-font-weights.test.mjs` Windows symlink `EPERM` 跳过）、前端构建与 UI 几何检查通过、Desktop `138/138`、后端 Release xUnit `552/552`、Development 打包与资源校验（`missing: 0, changed: 0`）通过，Development 包真机冒烟测试已确认通过；待确认推 PR（建议 squash 合并至 `main`）。
 
 - `2026-12-31`：为测试版（Development）补齐 `deployments\development\Metis（测试版）.lnk` 启动快捷方式与开始菜单 `Metis（测试版）.lnk`：在 Electron 主进程 `lib/environment.js` 与 `main.js` 新增 `--deployment <dir>` / `PRODUCTIONASSISTANT_DEPLOYMENT` 参数解析以直接定位发布目录内的 Sidecar 与前端不可变资源；新增 `scripts/create-launcher.ps1` 并接入 `scripts/verify.ps1` 与 `scripts/check-electron-published-resources.cjs`；同步更新 `README.md` 与 `Desktop` 单测（138 项）。
 

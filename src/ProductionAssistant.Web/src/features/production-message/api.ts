@@ -1,4 +1,5 @@
 import { invoke } from '../../bridge/index'
+import { createEmptyLexicon, type ProductionMessageLexicon } from './lexicon-types'
 import type {
   ListProductionRecordsResult,
   OpenSyncConfigResult,
@@ -51,4 +52,33 @@ export async function listProductionRecords(options?: {
   limit?: number
 }): Promise<ListProductionRecordsResult> {
   return invoke<ListProductionRecordsResult>('production.listRecords', options ?? {}, 60000)
+}
+
+function normalizeLexiconResponse(raw: unknown): ProductionMessageLexicon {
+  const candidate =
+    raw && typeof raw === 'object' && 'lexicon' in raw
+      ? (raw as { lexicon?: unknown }).lexicon
+      : raw
+  if (!candidate || typeof candidate !== 'object') {
+    return createEmptyLexicon()
+  }
+  const obj = candidate as Partial<ProductionMessageLexicon>
+  return {
+    schemaVersion: 1,
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
+    aliases: Array.isArray(obj.aliases) ? obj.aliases : [],
+    stopwords: Array.isArray(obj.stopwords) ? obj.stopwords : [],
+  }
+}
+
+export async function getProductionLexicon(): Promise<ProductionMessageLexicon> {
+  const result = await invoke<unknown>('production.lexicon.get', {})
+  return normalizeLexiconResponse(result)
+}
+
+export async function saveProductionLexicon(
+  lexicon: ProductionMessageLexicon,
+): Promise<ProductionMessageLexicon> {
+  const result = await invoke<unknown>('production.lexicon.save', { lexicon })
+  return normalizeLexiconResponse(result)
 }

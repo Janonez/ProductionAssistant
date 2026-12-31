@@ -1,6 +1,13 @@
 import { resolveProjectCandidates } from './entity-resolution'
+import type { ProductionMessageLexicon } from './lexicon-types'
 import { extractPayloadLines, parseCuttingLine } from './parser'
-import type { EditableFieldKey, MatchConfidence, ProjectOption, StagingRow } from './types'
+import type {
+  EditableFieldKey,
+  FieldMatchSource,
+  MatchConfidence,
+  ProjectOption,
+  StagingRow,
+} from './types'
 import { EDITABLE_FIELD_KEYS, resolveProjectId } from './validation'
 
 let rowSequence = 0
@@ -42,6 +49,61 @@ function computeLineSimilarity(a: string, b: string): number {
 
 const SIMILARITY_THRESHOLD = 0.55
 
+function resolveRowProjectWithMemoryGuard(
+  rawProj: string,
+  projects: ProjectOption[],
+  lexicon: ProductionMessageLexicon | undefined,
+  skipAliasMemory: boolean | undefined,
+  fallbackProjText: string,
+): {
+  proj: string
+  projId?: string
+  matchConfidence: MatchConfidence
+  candidateProjectIds?: string[]
+  matchedBy?: FieldMatchSource
+  matchedAliasId?: string
+} {
+  const resolution = resolveProjectCandidates(rawProj, projects, lexicon)
+  if (skipAliasMemory && resolution.status === 'auto' && resolution.matchedBy === 'alias') {
+    return {
+      proj: fallbackProjText,
+      projId: undefined,
+      matchConfidence: 'unmatched',
+      candidateProjectIds: undefined,
+      matchedBy: undefined,
+      matchedAliasId: undefined,
+    }
+  }
+  if (resolution.status === 'auto' && resolution.matched) {
+    return {
+      proj: resolution.matched.name,
+      projId: resolution.matched.id,
+      matchConfidence: 'auto',
+      candidateProjectIds: undefined,
+      matchedBy: resolution.matchedBy,
+      matchedAliasId: resolution.matchedAliasId,
+    }
+  }
+  if (resolution.status === 'ambiguous') {
+    return {
+      proj: fallbackProjText,
+      projId: undefined,
+      matchConfidence: 'ambiguous',
+      candidateProjectIds: resolution.candidates.map((c) => c.id),
+      matchedBy: undefined,
+      matchedAliasId: undefined,
+    }
+  }
+  return {
+    proj: fallbackProjText,
+    projId: undefined,
+    matchConfidence: 'unmatched',
+    candidateProjectIds: undefined,
+    matchedBy: undefined,
+    matchedAliasId: undefined,
+  }
+}
+
 export function reconcileStagingRows(
   text: string,
   prevRows: StagingRow[],
@@ -50,11 +112,12 @@ export function reconcileStagingRows(
     now?: Date
     projectMap?: Map<string, ProjectOption>
     projects?: ProjectOption[]
+    lexicon?: ProductionMessageLexicon
   },
 ): StagingRow[] {
   const now = options.now ?? new Date()
   const projectList = options.projects ?? (options.projectMap ? [...options.projectMap.values()] : [])
-  const extracted = extractPayloadLines(text, { stripChatHeader: options.stripChatHeader })
+  const extracted = extractPayloadLines(text, { stripChatHeader: options.stripChatHeader, now })
   const prevManual = prevRows.filter(r => r.manual)
   const prevParsed = prevRows.filter(r => !r.manual)
 
@@ -103,7 +166,11 @@ export function reconcileStagingRows(
   }
 
   const nextParsed: StagingRow[] = extracted.map((item, idx) => {
-    const parsed = parseCuttingLine(item.text, now)
+    const parsed = parseCuttingLine(item.text, now, {
+      lexicon: options.lexicon,
+      projects: projectList,
+      inheritedDate: item.inheritedDate,
+    })
     const prev = matchedPrevForExtracted[idx]
     const dirtyFields: Partial<Record<EditableFieldKey, boolean>> = prev ? { ...prev.dirtyFields } : {}
 
@@ -121,6 +188,18 @@ export function reconcileStagingRows(
     const n = pickValue('n', parsed.n)
     const w = pickValue('w', parsed.w)
 
+    const matchedBy: Partial<Record<EditableFieldKey, FieldMatchSource>> = { ...parsed.matchedBy }
+    const matchedAliasId: Partial<Record<EditableFieldKey, string>> = { ...parsed.matchedAliasId }
+
+    for (const key of ['date', 'biz', 'shift', 'n', 'w'] as const) {
+      if (prev && dirtyFields[key]) {
+        if (prev.matchedBy?.[key]) matchedBy[key] = prev.matchedBy[key]
+        else delete matchedBy[key]
+        if (prev.matchedAliasId?.[key]) matchedAliasId[key] = prev.matchedAliasId[key]
+        else delete matchedAliasId[key]
+      }
+    }
+
     let proj = rawProj
     let projId: string | undefined
     let matchConfidence: MatchConfidence | undefined
@@ -129,20 +208,24 @@ export function reconcileStagingRows(
     if (prev && dirtyFields.proj) {
       projId = resolveProjectId(rawProj, projectList, prev.projId)
       matchConfidence = projId ? 'manual' : 'unmatched'
+      matchedBy.proj = 'manual'
+      delete matchedAliasId.proj
     } else {
-      const resolution = resolveProjectCandidates(rawProj, projectList)
-      if (resolution.status === 'auto' && resolution.matched) {
-        proj = resolution.matched.name
-        projId = resolution.matched.id
-        matchConfidence = 'auto'
-      } else if (resolution.status === 'ambiguous') {
-        proj = parsed.proj
-        matchConfidence = 'ambiguous'
-        candidateProjectIds = resolution.candidates.map((c) => c.id)
-      } else {
-        proj = parsed.proj
-        matchConfidence = 'unmatched'
-      }
+      const resolved = resolveRowProjectWithMemoryGuard(
+        rawProj,
+        projectList,
+        options.lexicon,
+        prev?.skipAliasMemory,
+        parsed.proj,
+      )
+      proj = resolved.proj
+      projId = resolved.projId
+      matchConfidence = resolved.matchConfidence
+      candidateProjectIds = resolved.candidateProjectIds
+      if (resolved.matchedBy) matchedBy.proj = resolved.matchedBy
+      else delete matchedBy.proj
+      if (resolved.matchedAliasId) matchedAliasId.proj = resolved.matchedAliasId
+      else delete matchedAliasId.proj
     }
 
     return {
@@ -163,6 +246,11 @@ export function reconcileStagingRows(
       w,
       dirtyFields,
       spans: parsed.spans,
+      rawQueries: parsed.rawQueries,
+      matchedBy,
+      matchedAliasId,
+      residualSpans: parsed.residualSpans,
+      skipAliasMemory: prev?.skipAliasMemory,
     }
   })
 
@@ -181,6 +269,7 @@ export function reconcileStagingRows(
 export function applyProjectResolutionToRows(
   rows: StagingRow[],
   projects: ProjectOption[],
+  lexicon?: ProductionMessageLexicon,
 ): StagingRow[] {
   return rows.map((row) => {
     if (row.manual || row.dirtyFields.proj) {
@@ -191,29 +280,124 @@ export function applyProjectResolutionToRows(
         matchConfidence: resolvedId ? 'manual' : row.matchConfidence,
       }
     }
-    const resolution = resolveProjectCandidates(row.proj, projects)
-    if (resolution.status === 'auto' && resolution.matched) {
-      return {
-        ...row,
-        proj: resolution.matched.name,
-        projId: resolution.matched.id,
-        matchConfidence: 'auto',
-        candidateProjectIds: undefined,
-      }
-    }
-    if (resolution.status === 'ambiguous') {
-      return {
-        ...row,
-        projId: undefined,
-        matchConfidence: 'ambiguous',
-        candidateProjectIds: resolution.candidates.map((c) => c.id),
-      }
-    }
+    const query = row.rawQueries?.proj || row.proj
+    const resolved = resolveRowProjectWithMemoryGuard(
+      query,
+      projects,
+      lexicon,
+      row.skipAliasMemory,
+      query,
+    )
+    const nextMatchedBy = { ...row.matchedBy }
+    const nextMatchedAliasId = { ...row.matchedAliasId }
+    if (resolved.matchedBy) nextMatchedBy.proj = resolved.matchedBy
+    else delete nextMatchedBy.proj
+    if (resolved.matchedAliasId) nextMatchedAliasId.proj = resolved.matchedAliasId
+    else delete nextMatchedAliasId.proj
+
     return {
       ...row,
-      projId: undefined,
-      matchConfidence: 'unmatched',
-      candidateProjectIds: undefined,
+      proj: resolved.proj,
+      projId: resolved.projId,
+      matchConfidence: resolved.matchConfidence,
+      candidateProjectIds: resolved.candidateProjectIds,
+      matchedBy: nextMatchedBy,
+      matchedAliasId: nextMatchedAliasId,
+    }
+  })
+}
+
+export function applyLexiconChangeToRows(
+  rows: StagingRow[],
+  projects: ProjectOption[],
+  lexicon: ProductionMessageLexicon,
+  now: Date = new Date(),
+): StagingRow[] {
+  return rows.map((row) => {
+    if (row.manual) {
+      const resolvedId = resolveProjectId(row.proj, projects, row.projId)
+      return {
+        ...row,
+        projId: resolvedId,
+        matchConfidence: resolvedId ? 'manual' : row.matchConfidence,
+      }
+    }
+
+    if (!row.src) {
+      return row
+    }
+
+    const inheritedDate = row.matchedBy?.date === 'inherited' ? row.date : undefined
+    const parsed = parseCuttingLine(row.src, now, {
+      lexicon,
+      projects,
+      inheritedDate,
+    })
+
+    const matchedBy: Partial<Record<EditableFieldKey, FieldMatchSource>> = { ...parsed.matchedBy }
+    const matchedAliasId: Partial<Record<EditableFieldKey, string>> = { ...parsed.matchedAliasId }
+
+    const pick = (key: 'date' | 'biz' | 'shift' | 'n' | 'w'): string => {
+      if (row.dirtyFields[key]) {
+        if (row.matchedBy?.[key]) matchedBy[key] = row.matchedBy[key]
+        else delete matchedBy[key]
+        if (row.matchedAliasId?.[key]) matchedAliasId[key] = row.matchedAliasId[key]
+        else delete matchedAliasId[key]
+        return row[key]
+      }
+      return parsed[key]
+    }
+
+    const date = pick('date')
+    const biz = pick('biz')
+    const shift = pick('shift')
+    const n = pick('n')
+    const w = pick('w')
+
+    let proj = row.proj
+    let projId = row.projId
+    let matchConfidence = row.matchConfidence
+    let candidateProjectIds = row.candidateProjectIds
+
+    if (row.dirtyFields.proj) {
+      projId = resolveProjectId(row.proj, projects, row.projId)
+      matchConfidence = projId ? 'manual' : 'unmatched'
+      matchedBy.proj = 'manual'
+      delete matchedAliasId.proj
+    } else {
+      const resolved = resolveRowProjectWithMemoryGuard(
+        parsed.proj,
+        projects,
+        lexicon,
+        row.skipAliasMemory,
+        parsed.proj,
+      )
+      proj = resolved.proj
+      projId = resolved.projId
+      matchConfidence = resolved.matchConfidence
+      candidateProjectIds = resolved.candidateProjectIds
+      if (resolved.matchedBy) matchedBy.proj = resolved.matchedBy
+      else delete matchedBy.proj
+      if (resolved.matchedAliasId) matchedAliasId.proj = resolved.matchedAliasId
+      else delete matchedAliasId.proj
+    }
+
+    return {
+      ...row,
+      date,
+      biz,
+      shift,
+      proj,
+      projId,
+      matchConfidence,
+      candidateProjectIds,
+      n,
+      w,
+      spans: parsed.spans,
+      rawQueries: parsed.rawQueries,
+      matchedBy,
+      matchedAliasId,
+      residualSpans: parsed.residualSpans,
     }
   })
 }

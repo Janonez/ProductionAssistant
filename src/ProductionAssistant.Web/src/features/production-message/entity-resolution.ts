@@ -1,4 +1,6 @@
-import type { ProjectOption } from './types'
+import type { ProductionMessageLexicon } from './lexicon-types'
+import { normalizeAliasKey } from './normalization'
+import type { FieldMatchSource, ProjectOption } from './types'
 
 export type EntityResolutionStatus = 'auto' | 'ambiguous' | 'unmatched'
 
@@ -6,6 +8,8 @@ export interface EntityResolutionResult {
   status: EntityResolutionStatus
   matched?: ProjectOption
   candidates: ProjectOption[]
+  matchedBy?: FieldMatchSource
+  matchedAliasId?: string
 }
 
 const NOISE_SUFFIX_RE = /(?:项目部|项目|工程)$/
@@ -17,7 +21,7 @@ function normalizeQuery(raw: string): string {
 }
 
 function normalizeText(value: string | undefined): string {
-  return (value ?? '').trim().replace(/\s+/g, '').toLowerCase()
+  return (value ?? '').normalize('NFKC').trim().replace(/\s+/g, '').toLowerCase()
 }
 
 function isOrderedSubsequence(needle: string, haystack: string): boolean {
@@ -110,21 +114,49 @@ const AUTO_CONFIDENCE_MARGIN = 20
 export function resolveProjectCandidates(
   rawQuery: string,
   projects: ProjectOption[],
+  lexicon?: ProductionMessageLexicon,
 ): EntityResolutionResult {
   const trimmed = rawQuery.trim()
   if (!trimmed || projects.length === 0) {
     return { status: 'unmatched', candidates: [] }
   }
 
+  // Step 1: Exact standard master match (NFKC + trim + lowercase)
+  const exactKey = trimmed.normalize('NFKC').trim().toLowerCase()
   const exact = projects.find(
     (p) =>
-      p.name.trim() === trimmed ||
-      (Boolean(p.workOrder) && p.workOrder!.trim() === trimmed),
+      p.name.normalize('NFKC').trim().toLowerCase() === exactKey ||
+      (Boolean(p.workOrder) && p.workOrder!.normalize('NFKC').trim().toLowerCase() === exactKey),
   )
   if (exact) {
-    return { status: 'auto', matched: exact, candidates: [exact] }
+    return { status: 'auto', matched: exact, candidates: [exact], matchedBy: 'exact' }
   }
 
+  // Step 2: Alias crosswalk lookup (validate targetId still exists in current projects)
+  if (lexicon?.aliases && lexicon.aliases.length > 0) {
+    const keyStripped = normalizeAliasKey(trimmed, { stripProjectSuffix: true })
+    const keyRaw = normalizeAliasKey(trimmed, { stripProjectSuffix: false })
+    const projectById = new Map(projects.map((p) => [p.id, p]))
+
+    const matchedAlias = lexicon.aliases.find(
+      (alias) =>
+        alias.scope === 'project' &&
+        (alias.normalizedKey === keyStripped || alias.normalizedKey === keyRaw) &&
+        projectById.has(alias.targetId),
+    )
+    if (matchedAlias) {
+      const target = projectById.get(matchedAlias.targetId)!
+      return {
+        status: 'auto',
+        matched: target,
+        candidates: [target],
+        matchedBy: 'alias',
+        matchedAliasId: matchedAlias.id,
+      }
+    }
+  }
+
+  // Step 3: Fuzzy scoring fallback
   const query = normalizeText(normalizeQuery(trimmed))
   if (!query) {
     return { status: 'unmatched', candidates: [] }
@@ -154,12 +186,12 @@ export function resolveProjectCandidates(
 
   const candidates = scored.map((item) => item.project)
   if (scored.length === 1) {
-    return { status: 'auto', matched: candidates[0], candidates }
+    return { status: 'auto', matched: candidates[0], candidates, matchedBy: 'fuzzy_auto' }
   }
 
   const margin = scored[0].score - scored[1].score
   if (margin >= AUTO_CONFIDENCE_MARGIN) {
-    return { status: 'auto', matched: candidates[0], candidates }
+    return { status: 'auto', matched: candidates[0], candidates, matchedBy: 'fuzzy_auto' }
   }
 
   return { status: 'ambiguous', candidates }

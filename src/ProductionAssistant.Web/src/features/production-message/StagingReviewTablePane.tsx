@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Loader2, Plus, RotateCcw, Copy, Trash2, ArrowDownRight } from 'lucide-react'
+import { AlertTriangle, Ban, Loader2, Plus, RotateCcw, Copy, Trash2, ArrowDownRight } from 'lucide-react'
 import { cn } from '../../components/layout/utils'
 import { Button } from '../../components/ui/button'
 import { Checkbox } from '../../components/ui/checkbox'
@@ -19,6 +19,7 @@ import {
 } from '../../components/ui/select'
 import { Skeleton } from '../../components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
+import { resolveAliasRawCandidate } from './lexicon-helpers'
 import { ProjectComboboxCell } from './ProjectComboboxCell'
 import type { WorkbenchFilterMode } from './RawMessageEditorPane'
 import {
@@ -45,6 +46,12 @@ export interface StagingReviewTablePaneProps {
   onFocusCell: (rowId: string | null, field: EditableFieldKey | null) => void
   onHoverRow: (rowId: string | null) => void
   onUpdateField: (rowId: string, key: EditableFieldKey, value: string, extra?: Partial<StagingRow>) => void
+  onSelectProject?: (
+    rowId: string,
+    project: ProjectOption,
+    options?: { rememberAlias: boolean; rawQuery?: string },
+  ) => void
+  onAddStopword?: (rawText: string) => void
   onToggleSelectRow: (rowId: string, selected: boolean) => void
   onToggleSelectAll: (selected: boolean) => void
   onAddManualRow: () => StagingRow
@@ -74,6 +81,8 @@ export function StagingReviewTablePane({
   onFocusCell,
   onHoverRow,
   onUpdateField,
+  onSelectProject,
+  onAddStopword,
   onToggleSelectRow,
   onToggleSelectAll,
   onAddManualRow,
@@ -355,6 +364,13 @@ export function StagingReviewTablePane({
                   showSelectColumnControl || hoveredRowId === row.id
                 const isFocusedRow = focusedRowId === row.id
                 const shiftValue = SHIFT_SET.has(row.shift) ? row.shift : ''
+                const rawQuery = resolveAliasRawCandidate(row) ?? undefined
+                const ignorableResiduals =
+                  onAddStopword && row.residualSpans
+                    ? row.residualSpans
+                        .filter((span) => !(row.matchConfidence === 'auto' && row.rawQueries?.proj === span.raw))
+                        .slice(0, 3)
+                    : []
 
                 return (
                   <ContextMenu key={row.id}>
@@ -416,15 +432,22 @@ export function StagingReviewTablePane({
                             projects={projects}
                             candidateProjectIds={row.candidateProjectIds}
                             matchConfidence={row.matchConfidence}
+                            matchedBy={row.matchedBy?.proj}
+                            rawQuery={rawQuery}
+                            skipAliasMemory={row.skipAliasMemory}
                             error={diag.proj}
                             onFocusCell={() => onFocusCell(row.id, 'proj')}
-                            onSelectProject={(project) =>
-                              onUpdateField(row.id, 'proj', project.name, {
-                                projId: project.id,
-                                matchConfidence: 'manual',
-                                candidateProjectIds: undefined,
-                              })
-                            }
+                            onSelectProject={(project, options) => {
+                              if (onSelectProject) {
+                                onSelectProject(row.id, project, options)
+                              } else {
+                                onUpdateField(row.id, 'proj', project.name, {
+                                  projId: project.id,
+                                  matchConfidence: 'manual',
+                                  candidateProjectIds: undefined,
+                                })
+                              }
+                            }}
                           />
                         </td>
 
@@ -521,6 +544,20 @@ export function StagingReviewTablePane({
                         <Copy className="size-3.5" aria-hidden="true" />
                         <span>复制原始消息</span>
                       </ContextMenuItem>
+                      {ignorableResiduals.length > 0 && (
+                        <>
+                          <ContextMenuSeparator />
+                          {ignorableResiduals.map((span) => (
+                            <ContextMenuItem
+                              key={`${span.s}-${span.e}-${span.raw}`}
+                              onSelect={() => onAddStopword?.(span.raw)}
+                            >
+                              <Ban className="size-3.5" aria-hidden="true" />
+                              <span>将「{span.raw}」设为忽略词</span>
+                            </ContextMenuItem>
+                          ))}
+                        </>
+                      )}
                       <ContextMenuSeparator />
                       <ContextMenuItem
                         variant="destructive"

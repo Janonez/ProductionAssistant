@@ -14,6 +14,7 @@ public sealed partial class OperationDispatcher
     private static readonly HashSet<string> ExclusiveOperations = new(StringComparer.Ordinal)
     {
         "production.write",
+        "production.lexicon.save",
         "intranet.syncRow",
         "weld.write",
         "groupSubmission.executeRun",
@@ -136,6 +137,8 @@ public sealed partial class OperationDispatcher
             "production.saveBindings" => await SaveProductionBindingsAsync(payload, cancellationToken),
             "production.checkSchema" => await CheckProductionSchemaAsync(payload, cancellationToken),
             "production.listRecords" => await ListProductionRecordsAsync(payload, cancellationToken),
+            "production.lexicon.get" => GetProductionLexicon(),
+            "production.lexicon.save" => SaveProductionLexicon(payload),
             "intranet.openSyncConfig" => OpenIntranetSyncConfig(),
             "intranet.syncRow" => await SyncIntranetRowAsync(payload, cancellationToken),
             "weld.getState" => GetWeldState(),
