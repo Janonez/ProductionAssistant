@@ -42,15 +42,24 @@ function Write-LauncherShortcut([string]$targetDir) {
         New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
     }
     $shortcutPath = Join-Path $targetDir $shortcutFileName
-    $shortcut = $shell.CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = $electronExe
-    $shortcut.Arguments = $arguments
-    $shortcut.WorkingDirectory = $desktopDir
-    if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
-        $shortcut.IconLocation = "$iconPath,0"
+    $tempPath = Join-Path $targetDir ('.launcher-' + [guid]::NewGuid().ToString('N') + '.lnk')
+    try {
+        $shortcut = $shell.CreateShortcut($tempPath)
+        $shortcut.TargetPath = $electronExe
+        $shortcut.Arguments = $arguments
+        $shortcut.WorkingDirectory = $desktopDir
+        if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
+            $shortcut.IconLocation = "$iconPath,0"
+        }
+        $shortcut.Description = $displayName
+        $shortcut.Save()
+        Move-Item -LiteralPath $tempPath -Destination $shortcutPath -Force
     }
-    $shortcut.Description = $displayName
-    $shortcut.Save()
+    finally {
+        if (Test-Path -LiteralPath $tempPath -PathType Leaf) {
+            Remove-Item -LiteralPath $tempPath -Force
+        }
+    }
     return $shortcutPath
 }
 
