@@ -138,7 +138,7 @@ export function ProjectComboboxCell({
           })
           setOpen(false)
         }}
-        className="flex items-center justify-between gap-2 text-xs"
+        className="flex items-center justify-between gap-2 text-[13px]"
       >
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium text-foreground">{project.name}</div>
@@ -175,7 +175,7 @@ export function ProjectComboboxCell({
               disabled={disabled}
               onFocus={onFocusCell}
               className={cn(
-                'h-7 w-full min-w-0 max-w-full justify-between gap-1 overflow-hidden rounded-md px-2 text-xs font-normal shadow-none',
+                'h-7 w-full min-w-0 max-w-full justify-between gap-1 overflow-hidden rounded-md px-2 text-[13px] font-normal shadow-none',
                 hasError
                   ? 'border-warning/60 bg-warning/12 text-warn-text hover:bg-warning/18'
                   : 'border-transparent bg-transparent hover:border-border hover:bg-input',
@@ -206,7 +206,7 @@ export function ProjectComboboxCell({
       </Tooltip>
       <PopoverContent align="start" className="w-[320px] p-0">
         <Command>
-          <CommandInput placeholder="搜索项目名、工作令、用户或产品…" className="h-8 text-xs" />
+          <CommandInput placeholder="搜索项目名、工作令、用户或产品…" className="h-8 text-[13px]" />
           <CommandList>
             <CommandEmpty>
               {projects.length === 0 ? '暂无项目数据，请先在配置中刷新项目表' : '未找到匹配项目'}

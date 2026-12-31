@@ -21,6 +21,8 @@
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
 
+- `2026-12-31`：升级全站字体栈为 `Inter Variable` + `MiSans VF`（移除 `Microsoft YaHei UI` 与 `PaZhComp` 回退，优先本机 `PingFang SC` 并内置 `misans`），并将生产消息录入区（原始消息正文、核对表单元格及项目选择器）字号从 `12px` 调整为 `13px`（行高 `40px`）。
+
 - `2026-12-31`：修复生产消息带草稿冷启动瞬间误报「未识别」的根因缺陷：`validation.ts` 支持 `projectsPending` 延迟项目存在性校验并透传至 `StagingReviewTablePane.tsx` / `RawMessageEditorPane.tsx`；`ProductionMessagePage.tsx` 建立 `(projects, lexicon)` 水合屏障与 `tableProjectsLoading` 状态，消除项目列表与词库异步就绪竞态期间的破坏性重解析及草稿覆写；补充 `staging-sync.test.ts` 与 `ProductionMessageEntryWorkbench.test.tsx` 竞态集成单测。
 
 - `2026-12-31`：完成**生产消息 Span 无序解析引擎 + 词库记忆闭环（Slice 1–4）**：
