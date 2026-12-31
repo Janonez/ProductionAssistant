@@ -38,9 +38,9 @@ public sealed partial class OperationDispatcher
         if (!IsCredentialMaskOrEmpty(newToken)) connection.Token = newToken;
 
         // L1 连接校验：仅检查地址、凭据与数据空间可读，严禁连坐任何表结构或字段映射。
-        var provider = dataProvider ?? AppServices.DataProviders.Get("teable");
+        var provider = dataProvider ?? AppServices.DataProviders.Get(AppServices.DefaultDataProviderType);
         var profile = new DataConnectionProfile(
-            DataConnectionStore.DefaultTeableConnectionId,
+            DataConnectionStore.DefaultConnectionId,
             "Teable",
             provider.ProviderType,
             connection.ServerUrl,

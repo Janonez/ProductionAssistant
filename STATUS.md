@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138）、生产消息重构全链路切片 **PM0–PM6**（白名单维持 `M = 96`）、集团填报写入稳定性专项全链路切片 **D3.1–D3.3**（白名单维持 `M = 96`），以及**全仓数据库去品牌化 + 更名 Metis 阶段 1（1a + 1b）**（对外应用名统一为 `Metis`，前后端用户可见文案、报错提示与活跃文档去掉 `Teable`/`Notion` 统一称为「数据库」，白名单维持 `M = 96`）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138）、生产消息重构全链路切片 **PM0–PM6**（白名单维持 `M = 96`）、集团填报写入稳定性专项全链路切片 **D3.1–D3.3**（白名单维持 `M = 96`），以及**全仓数据库去品牌化 + 更名 Metis 阶段 1（1a + 1b）与阶段 2a**（对外应用名统一为 `Metis`，用户可见文案/提示/活跃文档去掉 `Teable`/`Notion`，业务层与驱动层完成 `IDataProvider` / `DataErrorSanitizer` / `IProductionCuttingDataGateway` 解耦，白名单维持 `M = 96`）。
 - **数据层重构**：切片 1–5 已完成并验收（详见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **「全仓数据库去品牌化 + 更名 Metis」阶段 2（解耦收口）**：阶段 1（1a + 1b）已完成；下一步推进阶段 2，将业务层（Core / Bridge / Web）与驱动层按 `IDataProvider` 解耦，收口遗留 `Notion*`/`Teable*` 内部命名为通用 `Database*`（保持旧配置文件 JSON 反序列化 100% 兼容）并同步单测。
+1. **「全仓数据库去品牌化 + 更名 Metis」阶段 2b（遗留 `Notion*`/`Teable*` 内部命名收口）**：阶段 2a 已完成；下一步推进阶段 2b，将 Core / Infrastructure / Web 遗留 `Notion*`/`Teable*` 内部模型与服务收口为通用 `Database*`（保持旧配置 JSON 反序列化 100% 兼容、Bridge 白名单维持 `M = 96`）并同步单测。
 2. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）与生产消息重构切片（PM0–PM6）均已全部完成并验收；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
@@ -21,6 +21,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-31`：完成「全仓数据库去品牌化 + 更名 Metis」专项阶段 2a（业务层与驱动层按 `IDataProvider` 解耦）：在 Core 扩展 `IDataProvider.GetTableListCatalogAsync` 默认方法并新增 `DataErrorSanitizer`；在 `DataConnectionStore` / `AppServices` 收口通用连接与默认提供程序入口（保留旧静态成员兼容转发）；解除 `OperationDispatcher.*`、`GroupSubmissionPreflightService`、`ProductionCuttingWriteService`（`IProductionCuttingDataGateway`）、`ProductionCuttingRecordsService`、`IntranetSyncService` 对 `TeableDataProvider` 具体类型及静态脱敏的直接耦合；前端内部局部符号收口为 `database*`（保留深链与 Bridge 协议兼容）；新增并同步单测，xUnit（546 项）、Desktop（136 项）、Vitest（68 文件 541 项）与 `verify.ps1 -SkipRestore` 全绿通过，白名单维持 `M = 96`。
 
 - `2026-12-31`：完成「全仓数据库去品牌化 + 更名 Metis」专项阶段 1b（纯文档）：同步更新 `README.md`、`PRODUCT.md`、`DESIGN.md`、`PLAN.md`、`SECURITY.md`、`STATUS.md` 与 `docs/frontend-ui-standards.md` 的对外产品名 `Metis` 与通用数据库表述（保留实际工程目录与 `%LOCALAPPDATA%\ProductionAssistant` 路径说明）。
 

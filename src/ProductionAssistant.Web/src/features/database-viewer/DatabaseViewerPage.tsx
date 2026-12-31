@@ -290,10 +290,10 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
     })
   }
 
-  const teableExternalUrl = /^https?:\/\//i.test(connectionEndpoint) ? connectionEndpoint : ''
+  const databaseExternalUrl = /^https?:\/\//i.test(connectionEndpoint) ? connectionEndpoint : ''
 
-  async function handleOpenTeable() {
-    if (!teableExternalUrl || openingExternal) return
+  async function handleOpenDatabase() {
+    if (!databaseExternalUrl || openingExternal) return
     setOpeningExternal(true)
     try {
       await openDataConnection(DEFAULT_CONNECTION_ID)
@@ -322,13 +322,13 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
           <RefreshCw className={catalogLoading ? 'size-4 animate-spin' : 'size-4'} />
           <span>{catalogLoading ? '刷新中…' : '刷新目录'}</span>
         </Button>
-        {teableExternalUrl && (
+        {databaseExternalUrl && (
           <Button
             type="button"
             variant="outline"
             size="sm"
             disabled={openingExternal}
-            onClick={() => void handleOpenTeable()}
+            onClick={() => void handleOpenDatabase()}
           >
             <ExternalLink className="size-4" />
             <span>{openingExternal ? '正在打开…' : '打开数据库'}</span>

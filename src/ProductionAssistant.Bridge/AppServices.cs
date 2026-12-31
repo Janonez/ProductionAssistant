@@ -5,6 +5,8 @@ namespace ProductionAssistant;
 
 internal static class AppServices
 {
+    internal const string DefaultDataProviderType = "teable";
+
     internal static DataProviderRegistry DataProviders { get; } = new([new TeableDataProvider()]);
 
     internal static DataConnectionStore CreateDataConnectionStore() => new();

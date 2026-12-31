@@ -609,7 +609,7 @@ public sealed class IntranetSyncService
         TimeSpan.FromMilliseconds(3000)
     ];
 
-    private readonly Func<DataConnectionProfile, IProductionCuttingTeableGateway> _gatewayFactory;
+    private readonly Func<DataConnectionProfile, IProductionCuttingDataGateway> _gatewayFactory;
     private readonly IFineReportWriteRunner _runner;
     private readonly FineReportSessionGate _sessionGate;
     private readonly string? _syncConfigPath;
@@ -618,7 +618,7 @@ public sealed class IntranetSyncService
     private readonly IReadOnlyList<TimeSpan> _patchRetryDelays;
 
     public IntranetSyncService(
-        Func<DataConnectionProfile, IProductionCuttingTeableGateway>? gatewayFactory = null,
+        Func<DataConnectionProfile, IProductionCuttingDataGateway>? gatewayFactory = null,
         IFineReportWriteRunner? runner = null,
         FineReportSessionGate? sessionGate = null,
         string? syncConfigPath = null,
@@ -764,7 +764,7 @@ public sealed class IntranetSyncService
             }
             catch (Exception ex)
             {
-                var errNote = $"读取记录失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}";
+                var errNote = $"读取记录失败：{DataErrorSanitizer.Sanitize(ex.Message, profile.Secret)}";
                 items.Add(new IntranetSyncRowResult(recordId, false, "同步失败", errNote, "ReadRecordFailed", false, false));
                 continue;
             }
@@ -1006,7 +1006,7 @@ public sealed class IntranetSyncService
     }
 
     private async Task<IntranetSyncBatchResult> FailAllRecordsAsync(
-        IProductionCuttingTeableGateway gateway,
+        IProductionCuttingDataGateway gateway,
         string cuttingTableId,
         string syncStatusFieldId,
         string syncNoteFieldId,
@@ -1034,7 +1034,7 @@ public sealed class IntranetSyncService
     }
 
     private async Task PatchSyncStateAsync(
-        IProductionCuttingTeableGateway gateway,
+        IProductionCuttingDataGateway gateway,
         string cuttingTableId,
         string recordId,
         string syncStatusFieldId,

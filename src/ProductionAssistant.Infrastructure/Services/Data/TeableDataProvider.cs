@@ -4,7 +4,6 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using ProductionAssistant.Data;
 
 namespace ProductionAssistant.Services;
@@ -13,8 +12,6 @@ namespace ProductionAssistant.Services;
 public sealed class TeableDataProvider : IDataProvider
 {
     private const int DefaultMaxFallbackRows = 5000;
-    private static readonly Regex BearerTokenRegex = new(@"(?i)Bearer\s+\S+", RegexOptions.Compiled);
-    private static readonly Regex TeableTokenRegex = new(@"\bteable_[A-Za-z0-9_\-]+\b", RegexOptions.Compiled);
 
     private readonly Func<DataConnectionProfile, TeableClient> _clientFactory;
 
@@ -1120,14 +1117,6 @@ public sealed class TeableDataProvider : IDataProvider
         _ => "other"
     };
 
-    public static string SanitizeError(string message, string? secret)
-    {
-        if (string.IsNullOrWhiteSpace(message)) return "数据库请求失败。";
-        var sanitized = string.IsNullOrEmpty(secret)
-            ? message
-            : message.Replace(secret, "***", StringComparison.Ordinal);
-        sanitized = BearerTokenRegex.Replace(sanitized, "Bearer ***");
-        sanitized = TeableTokenRegex.Replace(sanitized, "***");
-        return sanitized;
-    }
+    public static string SanitizeError(string message, string? secret) =>
+        DataErrorSanitizer.Sanitize(message, secret);
 }

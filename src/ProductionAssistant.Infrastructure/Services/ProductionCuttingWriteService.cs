@@ -5,7 +5,7 @@ using ProductionAssistant.Models;
 
 namespace ProductionAssistant.Services;
 
-public interface IProductionCuttingTeableGateway : IDisposable
+public interface IProductionCuttingDataGateway : IDisposable
 {
     Task<JsonArray> ReadFieldsAsync(string tableId, CancellationToken cancellationToken = default);
     Task<JsonObject> ReadFilteredRecordsAsync(
@@ -19,7 +19,7 @@ public interface IProductionCuttingTeableGateway : IDisposable
     Task<JsonObject> UpdateRecordAsync(string tableId, string recordId, JsonObject fields, CancellationToken cancellationToken = default);
 }
 
-internal sealed class TeableClientCuttingGateway(DataConnectionProfile profile) : IProductionCuttingTeableGateway
+internal sealed class TeableClientCuttingGateway(DataConnectionProfile profile) : IProductionCuttingDataGateway
 {
     private readonly TeableClient _client = new(profile.Endpoint, profile.Secret);
 
@@ -98,10 +98,10 @@ public sealed class ProductionCuttingWriteService
     private static readonly IReadOnlySet<string> AllowedShifts =
         new HashSet<string>(["双班", "单班", "无"], StringComparer.Ordinal);
 
-    private readonly Func<DataConnectionProfile, IProductionCuttingTeableGateway> _gatewayFactory;
+    private readonly Func<DataConnectionProfile, IProductionCuttingDataGateway> _gatewayFactory;
 
     public ProductionCuttingWriteService(
-        Func<DataConnectionProfile, IProductionCuttingTeableGateway>? gatewayFactory = null)
+        Func<DataConnectionProfile, IProductionCuttingDataGateway>? gatewayFactory = null)
     {
         _gatewayFactory = gatewayFactory ?? (profile => new TeableClientCuttingGateway(profile));
     }
@@ -283,7 +283,7 @@ public sealed class ProductionCuttingWriteService
                         false,
                         null,
                         row.Date,
-                        TeableDataProvider.SanitizeError(ex.Message, profile.Secret),
+                        DataErrorSanitizer.Sanitize(ex.Message, profile.Secret),
                         Status: "error"));
                 }
                 continue;
@@ -544,7 +544,7 @@ public sealed class ProductionCuttingWriteService
                     false,
                     null,
                     row.Date,
-                    TeableDataProvider.SanitizeError(ex.Message, profile.Secret),
+                    DataErrorSanitizer.Sanitize(ex.Message, profile.Secret),
                     Status: "error",
                     ExistingRecordId: existingRecordId));
             }
@@ -554,7 +554,7 @@ public sealed class ProductionCuttingWriteService
     }
 
     private static async Task<Dictionary<DateOnly, List<JsonObject>>> LoadExistingRecordsByDateAsync(
-        IProductionCuttingTeableGateway gateway,
+        IProductionCuttingDataGateway gateway,
         string tableId,
         string dateFieldId,
         IReadOnlyList<string> projection,
@@ -754,7 +754,7 @@ public sealed class ProductionCuttingWriteService
     }
 
     private static async Task<Dictionary<string, string>> TryLoadMonthlyPlanLookupAsync(
-        IProductionCuttingTeableGateway gateway,
+        IProductionCuttingDataGateway gateway,
         FieldMeta? monthField,
         CancellationToken cancellationToken)
     {

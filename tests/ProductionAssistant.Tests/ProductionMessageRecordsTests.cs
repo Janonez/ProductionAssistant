@@ -257,7 +257,7 @@ public sealed class ProductionMessageRecordsTests
         Assert.DoesNotContain(TestProfile.Secret, ex.Message);
     }
 
-    private sealed class FakeGateway(Func<string, JsonArray> fieldsFactory) : IProductionCuttingTeableGateway
+    private sealed class FakeGateway(Func<string, JsonArray> fieldsFactory) : IProductionCuttingDataGateway
     {
         public Dictionary<string, List<JsonObject>> RecordsByTable { get; } = new(StringComparer.Ordinal);
         public int ReadPagesCalled { get; private set; }

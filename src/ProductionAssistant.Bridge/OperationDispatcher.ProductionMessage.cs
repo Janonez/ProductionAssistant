@@ -47,9 +47,9 @@ public sealed partial class OperationDispatcher
         bool forceRefresh = false)
     {
         var provider = (providers ?? AppServices.DataProviders).Get(profile.ProviderType);
-        // Custom/stub providers in tests do not share production cache and implement GetCatalogAsync directly.
-        if (providers is not null && provider is not TeableDataProvider)
-            return provider.GetCatalogAsync(profile, cancellationToken);
+        // Custom/stub providers in tests do not share production cache and call GetTableListCatalogAsync directly.
+        if (providers is not null)
+            return provider.GetTableListCatalogAsync(profile, cancellationToken);
 
         var cacheKey = $"{profile.ConnectionId}|{profile.Endpoint}|{profile.Secret}";
         Task<DataCatalog> fetchTask;
@@ -80,9 +80,7 @@ public sealed partial class OperationDispatcher
     {
         try
         {
-            var catalog = provider is TeableDataProvider teableProvider
-                ? await teableProvider.GetTableListCatalogAsync(profile, CancellationToken.None)
-                : await provider.GetCatalogAsync(profile, CancellationToken.None);
+            var catalog = await provider.GetTableListCatalogAsync(profile, CancellationToken.None);
             lock (_productionTableListCatalogLock)
             {
                 _productionTableListCatalogCache = (cacheKey, DateTimeOffset.UtcNow, catalog);
@@ -121,7 +119,7 @@ public sealed partial class OperationDispatcher
     {
 
         var settings = BusinessDatabaseSettingsStore.Load();
-        var (configured, profile) = ResolveTeableProfile();
+        var (configured, profile) = ResolveDatabaseProfile();
         var tables = new List<LiveTableEntry>();
         var catalogStatus = configured
             ? (liveCatalog ? "live" : (settings.CachedDataSources.Count > 0 ? "cached" : "stale"))
@@ -142,7 +140,7 @@ public sealed partial class OperationDispatcher
             catch (Exception ex)
             {
                 catalogStatus = "stale";
-                catalogError = TeableDataProvider.SanitizeError(ex.Message, profile.Secret);
+                catalogError = DataErrorSanitizer.Sanitize(ex.Message, profile.Secret);
             }
         }
 
@@ -223,7 +221,7 @@ public sealed partial class OperationDispatcher
         DataProviderRegistry? providers = null)
     {
         var settings = BusinessDatabaseSettingsStore.Load();
-        var (configured, profile) = ResolveTeableProfile();
+        var (configured, profile) = ResolveDatabaseProfile();
         if (!configured || profile is null)
             throw new InvalidOperationException("请先在设置中配置数据库连接。");
 
@@ -470,7 +468,7 @@ public sealed partial class OperationDispatcher
             intranetConfigError
         };
 
-        var (configured, profile) = ResolveTeableProfile();
+        var (configured, profile) = ResolveDatabaseProfile();
         if (!configured || profile is null)
         {
             return BuildSchemaResponse(
@@ -492,7 +490,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex)
         {
-            var errMsg = $"无法拉取数据库目录：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}。请点击「刷新数据源」重试。";
+            var errMsg = $"无法拉取数据库目录：{DataErrorSanitizer.Sanitize(ex.Message, profile.Secret)}。请点击「刷新数据源」重试。";
             return BuildSchemaResponse(
                 "cache_stale",
                 errMsg,
@@ -548,7 +546,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex)
         {
-            var errMsg = $"读取下料表字段失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}";
+            var errMsg = $"读取下料表字段失败：{DataErrorSanitizer.Sanitize(ex.Message, profile.Secret)}";
             return BuildSchemaResponse(
                 "cache_stale",
                 errMsg,
@@ -617,7 +615,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex)
         {
-            var errMsg = $"读取关联项目表字段失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}";
+            var errMsg = $"读取关联项目表字段失败：{DataErrorSanitizer.Sanitize(ex.Message, profile.Secret)}";
             return BuildSchemaResponse(
                 "cache_stale",
                 errMsg,
@@ -707,7 +705,7 @@ public sealed partial class OperationDispatcher
             return await ImportAsync(payload, checkOnly: false, cancellationToken);
         }
 
-        var (configured, profile) = ResolveTeableProfile();
+        var (configured, profile) = ResolveDatabaseProfile();
         if (!configured || profile is null)
             throw new InvalidOperationException("请先在设置中配置数据库连接。");
 
@@ -767,7 +765,7 @@ public sealed partial class OperationDispatcher
         JsonElement payload,
         CancellationToken cancellationToken)
     {
-        var (configured, profile) = ResolveTeableProfile();
+        var (configured, profile) = ResolveDatabaseProfile();
         if (!configured || profile is null)
             throw new InvalidOperationException("请先在设置中配置数据库连接。");
 
@@ -814,7 +812,7 @@ public sealed partial class OperationDispatcher
         JsonElement payload,
         CancellationToken cancellationToken)
     {
-        var (configured, profile) = ResolveTeableProfile();
+        var (configured, profile) = ResolveDatabaseProfile();
         if (!configured || profile is null)
             throw new InvalidOperationException("请先在设置中配置数据库连接。");
 
@@ -858,10 +856,10 @@ public sealed partial class OperationDispatcher
         return 0;
     }
 
-    private static (bool Configured, DataConnectionProfile? Profile) ResolveTeableProfile()
+    private static (bool Configured, DataConnectionProfile? Profile) ResolveDatabaseProfile()
     {
         var connections = AppServices.CreateDataConnectionStore();
-        if (connections.TryGetRuntimeProfile(DataConnectionStore.DefaultTeableConnectionId, out var profile) &&
+        if (connections.TryGetRuntimeProfile(DataConnectionStore.DefaultConnectionId, out var profile) &&
             profile is not null &&
             !string.IsNullOrWhiteSpace(profile.Endpoint) &&
             !string.IsNullOrWhiteSpace(profile.Secret))
@@ -869,15 +867,10 @@ public sealed partial class OperationDispatcher
             return (true, profile);
         }
 
-        var teable = TeableSettingsStore.Load();
-        if (!string.IsNullOrWhiteSpace(teable.ServerUrl) && !string.IsNullOrWhiteSpace(teable.Token))
+        var fallback = DataConnectionStore.LoadDefaultProfile();
+        if (!string.IsNullOrWhiteSpace(fallback.Endpoint) && !string.IsNullOrWhiteSpace(fallback.Secret))
         {
-            return (true, new DataConnectionProfile(
-                DataConnectionStore.DefaultTeableConnectionId,
-                "Teable",
-                "teable",
-                teable.ServerUrl.Trim(),
-                teable.Token.Trim()));
+            return (true, fallback);
         }
 
         return (false, null);
@@ -1280,7 +1273,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex)
         {
-            return (null, null, $"读取项目表失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}");
+            return (null, null, $"读取项目表失败：{DataErrorSanitizer.Sanitize(ex.Message, profile.Secret)}");
         }
     }
 

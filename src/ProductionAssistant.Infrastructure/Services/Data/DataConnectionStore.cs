@@ -18,6 +18,7 @@ public sealed class DataConnectionStore
 {
     public const string FileName = "data-connections.json";
     public const string DefaultTeableConnectionId = "teable-default";
+    public const string DefaultConnectionId = DefaultTeableConnectionId;
 
     private readonly AtomicJsonStore<DataConnectionsDocument> _store;
     private readonly Func<string, DataConnectionProfile?>? _runtimeProfileResolver;
@@ -36,14 +37,25 @@ public sealed class DataConnectionStore
         _runtimeProfileResolver = runtimeProfileResolver;
     }
 
-    /// <summary>Builds the active Teable connection profile including decrypted runtime secret from <see cref="TeableSettingsStore"/>.</summary>
-    public static DataConnectionProfile LoadDefaultTeableProfile(string? serverUrlOverride = null, string? tokenOverride = null)
+    /// <summary>Builds the active default connection profile including decrypted runtime secret.</summary>
+    public static DataConnectionProfile LoadDefaultProfile(string? serverUrlOverride = null, string? tokenOverride = null)
     {
         var teable = TeableSettingsStore.Load();
         var endpoint = string.IsNullOrWhiteSpace(serverUrlOverride) ? teable.ServerUrl : serverUrlOverride.Trim();
         var secret = string.IsNullOrWhiteSpace(tokenOverride) ? teable.Token : tokenOverride.Trim();
-        return new(DefaultTeableConnectionId, "Teable", "teable", endpoint, secret);
+        return new(DefaultConnectionId, "Teable", "teable", endpoint, secret);
     }
+
+    /// <summary>Returns whether the default database connection has both endpoint and secret configured.</summary>
+    public static bool IsDefaultConnectionConfigured()
+    {
+        var teable = TeableSettingsStore.Load();
+        return !string.IsNullOrWhiteSpace(teable.ServerUrl) && !string.IsNullOrWhiteSpace(teable.Token);
+    }
+
+    /// <summary>Builds the active Teable connection profile including decrypted runtime secret from <see cref="TeableSettingsStore"/>.</summary>
+    public static DataConnectionProfile LoadDefaultTeableProfile(string? serverUrlOverride = null, string? tokenOverride = null) =>
+        LoadDefaultProfile(serverUrlOverride, tokenOverride);
 
     /// <summary>Lists connection profiles without exposing secrets (for UI/catalog presentation).</summary>
     public IReadOnlyList<DataConnectionProfile> ListProfiles()

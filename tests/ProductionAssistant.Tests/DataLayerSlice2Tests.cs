@@ -473,4 +473,41 @@ public sealed class DataLayerSlice2Tests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(send(request));
     }
+
+    [Fact]
+    public void DataErrorSanitizer_SanitizesSecretsBearerAndProviderTokens()
+    {
+        Assert.Equal("数据库请求失败。", DataErrorSanitizer.Sanitize("   ", "secret-123"));
+        var sanitized = DataErrorSanitizer.Sanitize(
+            "Auth failed: Bearer abc.def secret-123 teable_key_999",
+            "secret-123");
+        Assert.DoesNotContain("abc.def", sanitized);
+        Assert.DoesNotContain("secret-123", sanitized);
+        Assert.DoesNotContain("teable_key_999", sanitized);
+        Assert.Contains("Bearer ***", sanitized);
+    }
+
+    [Fact]
+    public async Task DataProvider_GetTableListCatalogAsync_DefaultsToGetCatalogAsync()
+    {
+        IDataProvider provider = new MinimalCatalogOnlyProvider();
+        var profile = new DataConnectionProfile("conn-1", "Demo", "custom", "https://db.example.com", "sec");
+        var catalog = await provider.GetTableListCatalogAsync(profile);
+        Assert.Equal("conn-1", catalog.ConnectionId);
+        Assert.Equal("custom", catalog.ProviderType);
+    }
+
+    private sealed class MinimalCatalogOnlyProvider : IDataProvider
+    {
+        public string ProviderType => "custom";
+        public ProviderCapabilities Capabilities => new(true, false, false, false, 100);
+        public Task<DataConnectionTestResult> TestConnectionAsync(DataConnectionProfile profile, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DataConnectionTestResult(true, "ok"));
+        public Task<DataCatalog> GetCatalogAsync(DataConnectionProfile profile, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DataCatalog(profile.ConnectionId, ProviderType, DateTimeOffset.UtcNow, []));
+        public Task<DataQueryResult> QueryAsync(DataConnectionProfile profile, QueryDefinition query, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DataQueryResult(true, "ok", "ok", null, 0, null, null, null, new DataQueryMetadata("detail_records", null, "Asia/Shanghai", 0, 0)));
+        public Task<DataWriteResult> WriteAsync(DataConnectionProfile profile, DataWriteCommand command, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DataWriteResult(true, "ok"));
+    }
 }

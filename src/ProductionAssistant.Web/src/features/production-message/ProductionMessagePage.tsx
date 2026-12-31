@@ -453,7 +453,7 @@ export default function ProductionMessagePage({
     })
   }
 
-  async function submitRowsToTeable(
+  async function submitRowsToDatabase(
     targetRows: StagingRow[],
     resolutionsByRowId?: Record<string, Partial<Record<ConflictFieldKey, ConflictResolutionChoice>>>,
   ): Promise<boolean> {
@@ -629,7 +629,7 @@ export default function ProductionMessagePage({
         await onSubmitReadyRows(readyRows)
         return
       }
-      await submitRowsToTeable(readyRows)
+      await submitRowsToDatabase(readyRows)
     } catch (cause) {
       const message = errorText(cause)
       if (message.includes('OperationBusy') || message.includes('正在进行')) {
@@ -649,7 +649,7 @@ export default function ProductionMessagePage({
     setResolvingConflicts(true)
     try {
       const conflictRows = conflictEntries.map((entry) => entry.row)
-      await submitRowsToTeable(conflictRows, resolutionsByRowId)
+      await submitRowsToDatabase(conflictRows, resolutionsByRowId)
     } catch (cause) {
       const message = errorText(cause)
       if (message.includes('OperationBusy') || message.includes('正在进行')) {
