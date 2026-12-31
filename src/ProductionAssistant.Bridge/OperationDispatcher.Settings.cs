@@ -28,7 +28,7 @@ public sealed partial class OperationDispatcher
             BusinessDatabaseSettingsStore.Save(settings);
             InvalidateGroupSubmissionCatalogCache();
             InvalidateProductionTableListCatalogCache();
-            return SettingsResult("已清空 Teable 本地凭据。", settings);
+            return SettingsResult("已清空数据库本地凭据。", settings);
         }
 
         var connection = TeableSettingsStore.Load();

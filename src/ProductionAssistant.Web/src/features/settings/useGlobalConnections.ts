@@ -389,7 +389,7 @@ export function useGlobalConnections(options?: { enabled?: boolean; ids?: readon
     },
     teable: {
       id: 'teable',
-      name: 'Teable 数据库',
+      name: '数据库',
       ...resolveTeableConnectionState(
         state.settingsState,
         !!state.checking.teable,

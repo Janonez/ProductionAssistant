@@ -15,8 +15,8 @@ public sealed class NotificationService(FeishuNotificationClient? feishuClient =
             return new(false, "飞书通知渠道未配置完整。");
 
         var title = string.IsNullOrWhiteSpace(settings.FeishuChannelName)
-            ? "生产助手通知"
-            : $"生产助手 · {settings.FeishuChannelName}";
+            ? "Metis 通知"
+            : $"Metis · {settings.FeishuChannelName}";
         return await _feishuClient.SendCardAsync(settings, appSecret, title, text, "info", null, cancellationToken);
     }
 
@@ -71,6 +71,6 @@ public sealed class NotificationService(FeishuNotificationClient? feishuClient =
             $"**接收目标**：{settings.FeishuChannelName}",
             $"**发送时间**：{DateTime.Now:yyyy-MM-dd HH:mm:ss}",
             "飞书主动推送通道连接正常。");
-        return await _feishuClient.SendCardAsync(settings, appSecret, "生产助手测试通知", markdown, "info", null, cancellationToken);
+        return await _feishuClient.SendCardAsync(settings, appSecret, "Metis 测试通知", markdown, "info", null, cancellationToken);
     }
 }

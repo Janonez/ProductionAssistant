@@ -354,7 +354,7 @@ function start() {
   function createTray(executable) {
     if (tray && !tray.isDestroyed()) return;
     tray = new Tray(resolveTrayIcon(executable));
-    tray.setToolTip(environment === 'Production' ? 'ProductionAssistant' : 'ProductionAssistant (测试版)');
+    tray.setToolTip(environment === 'Production' ? 'Metis' : 'Metis (测试版)');
     tray.on('click', () => showOrCreateMainWindow());
     tray.on('double-click', () => showOrCreateMainWindow());
     updateTrayMenu();
@@ -369,7 +369,7 @@ function start() {
   function createWindow() {
     if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
     const win = new BrowserWindow({
-      width: 1400, height: 860, minWidth: 960, minHeight: 600, title: '生产助手',
+      width: 1400, height: 860, minWidth: 960, minHeight: 600, title: 'Metis',
       titleBarStyle: 'hidden',
       titleBarOverlay: { ...titleBarOverlayColors(), height: 44 },
       backgroundColor: windowBackgroundColor(),

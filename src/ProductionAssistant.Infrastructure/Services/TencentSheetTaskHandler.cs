@@ -141,7 +141,7 @@ public sealed class TencentSheetTaskHandler(TencentSheetNotionService? notion = 
                 }
                 record["status"] = "执行中，结果待确认";
                 SaveRun(context.TaskId, record, job["config"]!.AsObject(), background);
-                var data = await (notion ?? throw new InvalidOperationException("Notion 取数服务不可用。"))
+                var data = await (notion ?? throw new InvalidOperationException("数据库取数服务不可用。"))
                     .FetchWithRetryAsync(context.TaskId, job["config"]!.AsObject(), date, async (attempt, reason) =>
                     {
                         record["fetchRetries"] = attempt;
@@ -153,7 +153,7 @@ public sealed class TencentSheetTaskHandler(TencentSheetNotionService? notion = 
                 record["data"] = JsonSerializer.SerializeToNode(data.Rows);
             }
             else
-                job["values"] = (notion ?? throw new InvalidOperationException("Notion 取数服务不可用。"))
+                job["values"] = (notion ?? throw new InvalidOperationException("数据库取数服务不可用。"))
                     .RequireValues(context.TaskId, job["config"]!.AsObject(), date, (string?)job["dataToken"] ?? "");
             var resolved = job["config"]!.DeepClone().AsObject();
             record["configSignature"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(resolved.ToJsonString())));

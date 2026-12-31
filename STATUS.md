@@ -2,14 +2,15 @@
 
 ## 当前状态
 
-- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138）、生产消息重构全链路切片 **PM0–PM6**（白名单维持 `M = 96`），以及集团填报写入稳定性专项全链路切片 **D3.1–D3.3**（写入引擎稳态门禁、原位自愈核验、纯 C# 4 态只读对账器与同日读时派生收敛、飞书告警去重/恢复闭环与退出排空、安全重试回调及桌面端按项核实补填 UI 闭环，白名单维持 `M = 96`）。
+- **版本与主线**：正式版为 `1.8.1`（见 [PLAN.md](PLAN.md)）；`main` 已合入纯 Apple HIG + shadcn/ui 全站统一与 WinUI 3 / WebView2 剔除（PR #113）、44px Split View 融合顶栏（PR #115）、独立设置一级页 P1.4 / P1.4.1（PR #116、#120）、集团填报完整链路（S0–S3、B1–B2、C1.1a–C1.3、D1 定时调度/重试引擎、D2 飞书企业自建应用替换钉钉与长连接安全回调，PR #112–#128）、无前台托盘后台常驻与无头通知排空、集团填报与设置页 Apple 原生收口、全局焦点体系、Toast/Skeleton 与 [前端设计与组件复用规范](docs/frontend-ui-standards.md) 视觉与交互规范沉淀（PR #138）、生产消息重构全链路切片 **PM0–PM6**（白名单维持 `M = 96`）、集团填报写入稳定性专项全链路切片 **D3.1–D3.3**（白名单维持 `M = 96`），以及**全仓数据库去品牌化 + 更名 Metis 阶段 1a**（对外窗口/托盘/关于页/通知标题统一为 `Metis`，用户可见文案与错误提示去掉 `Teable`/`Notion` 统一称为「数据库」，白名单维持 `M = 96`）。
 - **数据层重构**：切片 1–5 已完成并验收（详见 [metis-data-layer-phase0-baseline.md](docs/metis-data-layer-phase0-baseline.md)）。
 - **工作区入口**：根目录与上级工作区均已补齐 `GEMINI.md`（`@./AGENTS.md`），与 `CLAUDE.md` 统一指向 `AGENTS.md`。
 
 ## 下次入口
 
-1. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）与生产消息重构切片（PM0–PM6）均已全部完成并验收；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
-2. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
+1. **「全仓数据库去品牌化 + 更名 Metis」阶段 1b（纯文档 PR）与阶段 2（解耦收口）**：阶段 1a 已完成；下一步先推进阶段 1b 纯文档 PR（`README.md` 与活跃文档同步更名 `Metis` 与数据库表述），再推进阶段 2（Core / Bridge / Web 与驱动层按 `IDataProvider` 解耦、遗留 `Notion*`/`Teable*` 内部命名收口为通用 `Database*` 并保持旧配置 JSON 100% 兼容）。
+2. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）与生产消息重构切片（PM0–PM6）均已全部完成并验收；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
+3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
 ## 待人工验收与待决策
 
@@ -20,6 +21,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-30`：完成「全仓数据库去品牌化 + 更名 Metis」专项阶段 1a：对外应用名统一为纯 `Metis`（窗口标题、托盘提示、关于页与诊断信息、飞书通知默认标题、计划任务调度器提示）；前后端用户可见文案、toast、占位符与报错提示去掉 `Teable`/`Notion` 等数据库品牌并统一称为「数据库」（底层驱动标识与技术详情保留 `Teable`）；同步更新 Desktop（136 项）、Vitest（68 文件 541 项）与 xUnit（544 项）测试及 `src/ProductionAssistant.Web/dist`，白名单维持 `M = 96` 零增删，`verify.ps1` 全绿通过。
 
 - `2026-12-30`：完成冷/热启动性能专项优化：新增 `TeableDataProvider.GetTableListCatalogAsync` 轻量目录接口与 `OperationDispatcher` 60 秒 TTL 并发去重缓存（写/刷新失效），`production.getBindings` 默认本地快速读、`production.checkSchema` 复用轻量目录与单个 `TeableClient`；Electron 主进程改为关闭窗口隐藏到托盘复用、未配置飞书时零加载 28.87 MB SDK 且已配置时延迟至 `sidecar-ready` 后 1.5s 初始化、并调整为先建窗口再启 Sidecar（配早到请求队列）；`ScheduledTaskExecutable` 落地幂等指纹跳过重复 `schtasks.exe` 迁移；前端 `App.tsx` 将 8 个非首屏路由改为 `React.lazy` 拆包（入口 JS 由 1,200.9 KB 降至 750.8 KB，-37.5%）并由 `LocalDataBootstrap` 延后非首屏预拉；白名单维持 `M = 96` 零增删，xUnit（544 项）、Desktop（136 项）、Vitest（68 文件）与 `verify.ps1 -SkipRestore` 全绿通过。
 

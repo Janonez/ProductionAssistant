@@ -21,7 +21,7 @@ public static class TeableSettingsStore
     {
         if (!File.Exists(FilePath)) return new();
         var settings = JsonSerializer.Deserialize<TeableSettings>(File.ReadAllText(FilePath))
-            ?? throw new InvalidOperationException("Teable 配置无效。");
+            ?? throw new InvalidOperationException("数据库配置无效。");
         settings.Token = WindowsTokenProtector.Unprotect(settings.EncryptedToken);
         return settings;
     }

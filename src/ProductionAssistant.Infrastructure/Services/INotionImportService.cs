@@ -52,7 +52,7 @@ public sealed record NotionImportRequest(IReadOnlyList<NotionDailyWeldValue> Val
 
 public sealed record NotionImportResult(bool Succeeded, string Message)
 {
-    public static NotionImportResult Success(string message = "数据已自动导入 Notion。") =>
+    public static NotionImportResult Success(string message = "数据已自动导入数据库。") =>
         new(true, message);
 
     public static NotionImportResult Failure(string message) =>

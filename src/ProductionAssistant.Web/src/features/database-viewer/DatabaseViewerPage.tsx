@@ -298,7 +298,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
     try {
       await openDataConnection(DEFAULT_CONNECTION_ID)
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : '无法在浏览器中打开 Teable。'
+      const message = reason instanceof Error ? reason.message : '无法在浏览器中打开数据库。'
       toast.error(message)
       setQueryError(message)
     } finally {
@@ -331,7 +331,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
             onClick={() => void handleOpenTeable()}
           >
             <ExternalLink className="size-4" />
-            <span>{openingExternal ? '正在打开…' : '打开 Teable'}</span>
+            <span>{openingExternal ? '正在打开…' : '打开数据库'}</span>
           </Button>
         )}
       </div>
@@ -345,7 +345,7 @@ export function DatabaseViewerPage({ openSettings }: { openSettings?: () => void
                   <Database />
                 </EmptyMedia>
                 <EmptyTitle>尚未配置数据源连接</EmptyTitle>
-                <EmptyDescription>请先在「设置 → 连接」中配置 Teable 实例地址和 API 令牌，保存后即可快速查询任意表信息。</EmptyDescription>
+                <EmptyDescription>请先在「设置 → 连接」中配置数据库实例地址和 API 令牌，保存后即可快速查询任意表信息。</EmptyDescription>
               </EmptyHeader>
               {openSettings && (
                 <EmptyContent>

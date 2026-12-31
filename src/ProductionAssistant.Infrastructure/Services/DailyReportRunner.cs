@@ -49,7 +49,7 @@ public sealed class DailyReportRunner(DailyReportService? service = null, Notifi
         if (string.IsNullOrWhiteSpace(template))
             return Finish(record, false, "读取配置", "日报消息内容为空。", DailyReportExitCode.InvalidData);
 
-        record.Stage = "读取 Notion 并生成内容";
+        record.Stage = "读取数据库并生成内容";
         DailyReportSettingsStore.AddRunRecord(record);
         var build = await _service.BuildAsync(job, template, businessDate, cancellationToken,
             source == "test" || !string.IsNullOrEmpty(job.DraftTemplate)

@@ -132,8 +132,8 @@ public static class NotionSettingsStore
         var target = new NotionTargetSettings
         {
             Id = dataSourceId,
-            Name = "原 Notion 数据源",
-            Path = "原 Notion 数据源",
+            Name = "原数据库数据源",
+            Path = "原数据库数据源",
             TitleProperty = Read(root, "TitleProperty"),
             DateProperty = Read(root, "DateProperty"),
             QuantityProperty = Read(root, "QuantityProperty")

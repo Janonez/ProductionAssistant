@@ -45,7 +45,7 @@ public sealed class TeableDataProvider : IDataProvider
         {
             using var client = _clientFactory(profile);
             var bases = await client.ReadAccessibleBasesAsync(cancellationToken);
-            return new(true, $"Teable 连接成功（可访问 {bases.Count} 个数据空间）。", bases.Count);
+            return new(true, $"数据库连接成功（可访问 {bases.Count} 个数据空间）。", bases.Count);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -53,7 +53,7 @@ public sealed class TeableDataProvider : IDataProvider
         }
         catch (TaskCanceledException)
         {
-            return new(false, "Teable 连接超时，请检查实例地址或网络。");
+            return new(false, "数据库连接超时，请检查实例地址或网络。");
         }
         catch (Exception ex) when (ex is ArgumentException or HttpRequestException or JsonException or InvalidOperationException)
         {
@@ -147,7 +147,7 @@ public sealed class TeableDataProvider : IDataProvider
         }
         catch (TaskCanceledException)
         {
-            throw new InvalidOperationException("Teable 目录读取超时，请检查实例地址或网络。");
+            throw new InvalidOperationException("数据库目录读取超时，请检查实例地址或网络。");
         }
         catch (Exception ex) when (ex is ArgumentException or HttpRequestException or JsonException or InvalidOperationException)
         {
@@ -251,7 +251,7 @@ public sealed class TeableDataProvider : IDataProvider
         {
             return FailureResult(
                 "timeout",
-                "Teable 查询超时，请检查网络连接后重试。",
+                "数据库查询超时，请检查网络连接后重试。",
                 executionPath,
                 businessDateText,
                 timeZoneName,
@@ -310,7 +310,7 @@ public sealed class TeableDataProvider : IDataProvider
         }
         catch (TaskCanceledException)
         {
-            return new(false, "Teable 写入超时，请核对目标记录后再操作。");
+            return new(false, "数据库写入超时，请核对目标记录后再操作。");
         }
         catch (Exception ex) when (ex is ArgumentException or HttpRequestException or JsonException or InvalidOperationException)
         {
@@ -1122,7 +1122,7 @@ public sealed class TeableDataProvider : IDataProvider
 
     public static string SanitizeError(string message, string? secret)
     {
-        if (string.IsNullOrWhiteSpace(message)) return "Teable 请求失败。";
+        if (string.IsNullOrWhiteSpace(message)) return "数据库请求失败。";
         var sanitized = string.IsNullOrEmpty(secret)
             ? message
             : message.Replace(secret, "***", StringComparison.Ordinal);

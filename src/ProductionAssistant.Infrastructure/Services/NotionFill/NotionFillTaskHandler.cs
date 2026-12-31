@@ -46,7 +46,7 @@ public sealed class NotionFillTaskHandler(MaterialInboundNotionFillService? serv
             return new(false, (int)NotionFillExitCode.InvalidConfiguration, ex.Message);
         }
         if (job is null || job.Id != context.TaskId)
-            return new(false, (int)NotionFillExitCode.InvalidConfiguration, "Teable 自动填报任务配置无效。");
+            return new(false, (int)NotionFillExitCode.InvalidConfiguration, "数据库自动填报任务配置无效。");
 
         return await ExecuteForDateAsync(
             job,
@@ -141,7 +141,7 @@ public sealed class NotionFillTaskHandler(MaterialInboundNotionFillService? serv
         if (!BusinessDatabaseSettingsStore.Load().ConnectionConfigured)
             return ("target", "请先在系统设置中配置并测试数据库连接。");
         if (string.IsNullOrWhiteSpace(job.TargetDataSourceId))
-            return ("target", "没有找到原材料入库数据库，请先刷新 Teable 数据库目录。");
+            return ("target", "没有找到原材料入库数据库，请先刷新数据库目录。");
         if (!job.ConfigurationValidated) return ("test", "请先使用历史日期完成只读测试。");
         return null;
     }
@@ -151,7 +151,7 @@ public sealed class NotionFillTaskHandler(MaterialInboundNotionFillService? serv
 
     private static NotionFillJob FindJob(string taskId) =>
         NotionFillSettingsStore.LoadCatalog().Jobs.FirstOrDefault(job => job.Id == taskId)
-        ?? throw new InvalidOperationException("找不到指定的 Teable 自动填报任务。");
+        ?? throw new InvalidOperationException("找不到指定的数据库自动填报任务。");
 
     private static AutomationTaskSummary ToSummary(
         NotionFillJob job,
@@ -165,10 +165,9 @@ public sealed class NotionFillTaskHandler(MaterialInboundNotionFillService? serv
             missing?.Step is "basics" or "connection" or "target" ? "incomplete" :
             !job.ConfigurationValidated ? "pending-test" : "ready";
         var notion = BusinessDatabaseSettingsStore.Load();
-        var provider = notion.UsesTeable ? "Teable" : "Notion";
         var connection = string.IsNullOrWhiteSpace(job.Username) ? "93系统未配置" :
-            !notion.ConnectionConfigured ? $"{provider} 未配置" : $"93系统 + {provider}";
-        return new(Type, $"{provider} 自动填报", job.Id, job.Name,
+            !notion.ConnectionConfigured ? "数据库未配置" : "93系统 + 数据库";
+        return new(Type, "数据库自动填报", job.Id, job.Name,
             $"每天 {job.RunTime} · 前一天", enabled, NotionFillTaskScheduler.IsSchedulingAvailable,
             status, schedulerMessage, connection,
             last is null ? "暂无运行记录" : $"{last.StartedAt:MM-dd HH:mm} · {(last.Succeeded ? "成功" : "失败")}",

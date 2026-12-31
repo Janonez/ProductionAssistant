@@ -299,7 +299,7 @@ export function ProductionMessageConfigDialog({
       await refreshDataSources()
       await onBindingsUpdated()
       await onRefreshSchemaAndProjects?.()
-      toast.success('Teable 数据源目录已刷新')
+      toast.success('数据库数据源目录已刷新')
     } catch (cause) {
       const message = errorText(cause)
       setBindingError(message)
@@ -451,7 +451,7 @@ export function ProductionMessageConfigDialog({
                       {effectiveBindingState === 'cache_stale' ? (
                         <span className="inline-flex items-center gap-1.5 text-warn-text">
                           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                          <span>{bindings?.catalogError || schemaResult?.message || '尚未读取到最新 Teable 目录，请刷新数据源。'}</span>
+                          <span>{bindings?.catalogError || schemaResult?.message || '尚未读取到最新数据库目录，请刷新数据源。'}</span>
                         </span>
                       ) : effectiveBindingState === 'visibility_or_base_limited' ? (
                         <span className="inline-flex items-center gap-1.5 text-warn-text">

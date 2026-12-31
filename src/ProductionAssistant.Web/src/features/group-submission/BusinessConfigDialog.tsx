@@ -861,7 +861,7 @@ function EditBusinessDialog({
                     </span>
                     <Badge variant="secondary">{activeTable?.tableName || formatTableLabel(sourceOption)}</Badge>
                     <span className="text-xs text-muted-foreground">
-                      {activeTable?.namespaceName || connectionName || 'Teable'}
+                      {activeTable?.namespaceName || connectionName || '数据库'}
                     </span>
                   </div>
                   <Badge variant={catalogStatus === 'ready' ? 'outline' : 'secondary'}>

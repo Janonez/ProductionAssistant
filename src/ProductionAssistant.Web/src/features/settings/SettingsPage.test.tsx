@@ -264,7 +264,7 @@ describe('SettingsPage', () => {
     await act(async () => { button('测试连接', dialog()).click() })
 
     const alert = dialog().querySelector('[role="alert"]')!
-    expect(alert.textContent).toContain('连接 Teable 失败')
+    expect(alert.textContent).toContain('连接数据库失败')
     const details = alert.querySelector('details')!
     expect(details.open).toBe(false)
     expect(details.querySelector('summary')?.textContent).toBe('查看技术详情')
@@ -541,7 +541,7 @@ describe('SettingsPage', () => {
     expect(intranetRow.textContent).not.toContain('去配置')
     expect(teableRow.textContent).not.toContain('去配置')
     expect(intranetRow.getAttribute('aria-label')).toBe('查看内网系统与帆软详情')
-    expect(teableRow.getAttribute('aria-label')).toBe('查看 Teable 数据库详情')
+    expect(teableRow.getAttribute('aria-label')).toBe('查看数据库详情')
 
     await act(async () => {
       resolveSettings(structuredClone(currentSettings))

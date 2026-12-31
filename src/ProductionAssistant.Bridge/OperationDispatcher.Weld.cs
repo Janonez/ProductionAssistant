@@ -52,9 +52,9 @@ public sealed partial class OperationDispatcher
         var sourceId = ReadString(payload, "sourceId");
         var settings = BusinessDatabaseSettingsStore.Load();
         if (!settings.ConnectionConfigured)
-            throw new InvalidOperationException("请先到“设置 → Teable 连接”填写 API 令牌并获取数据源。");
+            throw new InvalidOperationException("请先到“设置 → 数据库”填写 API 令牌并获取数据源。");
         var source = settings.CachedDataSources.FirstOrDefault(item => item.Id == sourceId)
-            ?? throw new InvalidOperationException("请选择已缓存的 Teable 数据源。");
+            ?? throw new InvalidOperationException("请选择已缓存的数据库数据源。");
         var schema = await AppServices.Notion.GetSchemaAsync(settings.Token, source.Id, cancellationToken);
         if (!schema.Succeeded) throw new InvalidOperationException(schema.Message);
 
@@ -99,7 +99,7 @@ public sealed partial class OperationDispatcher
         var plan = await AppServices.Notion.PrepareImportAsync(request, cancellationToken);
         if (!plan.Succeeded) throw new InvalidOperationException(plan.Message);
         if (plan.Items.Any(item => item.Status == "duplicated"))
-            throw new InvalidOperationException("目标月份存在重复日期记录，请先在 Teable 中合并重复记录。");
+            throw new InvalidOperationException("目标月份存在重复日期记录，请先在数据库中合并重复记录。");
         return new { plan.Succeeded, plan.Message, existing.HasExistingData, plan.Items };
     }
 
@@ -114,7 +114,7 @@ public sealed partial class OperationDispatcher
         var plan = await AppServices.Notion.PrepareImportAsync(request, cancellationToken);
         if (!plan.Succeeded) throw new InvalidOperationException(plan.Message);
         if (plan.Items.Any(item => item.Status == "duplicated"))
-            throw new InvalidOperationException("目标月份存在重复日期记录，请先在 Teable 中合并重复记录。");
+            throw new InvalidOperationException("目标月份存在重复日期记录，请先在数据库中合并重复记录。");
         var progress = new Progress<NotionImportProgress>(item => Post(new { id, type = "progress", data = item }));
         var result = await AppServices.Notion.ImportWeldHierarchyAsync(request, progress, cancellationToken);
         if (!result.Succeeded) throw new InvalidOperationException(result.Message);

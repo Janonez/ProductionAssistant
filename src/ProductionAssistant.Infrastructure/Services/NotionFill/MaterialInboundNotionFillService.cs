@@ -133,7 +133,7 @@ public sealed class MaterialInboundNotionFillService
             }));
         using var response = await _client.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Notion 新增失败：{await ReadErrorAsync(response, cancellationToken)}");
+            throw new InvalidOperationException($"数据库新增失败：{await ReadErrorAsync(response, cancellationToken)}");
     }
 
     private async Task<TargetSchema> ResolveSchemaAsync(
@@ -168,7 +168,7 @@ public sealed class MaterialInboundNotionFillService
             }));
         using var response = await _client.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"读取 Notion 已有记录失败：{await ReadErrorAsync(response, cancellationToken)}");
+            throw new InvalidOperationException($"读取数据库已有记录失败：{await ReadErrorAsync(response, cancellationToken)}");
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         return document.RootElement.GetProperty("results").GetArrayLength();
     }

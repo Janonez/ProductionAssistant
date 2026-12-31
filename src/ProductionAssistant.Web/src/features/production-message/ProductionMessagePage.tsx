@@ -781,7 +781,7 @@ export default function ProductionMessagePage({
           {bindings?.configured === false && !bindingError && (
             <SettingsDeepLinkHint
               item="teable"
-              message="尚未配置 Teable 数据库连接，请先在设置中完成配置。"
+              message="尚未配置数据库连接，请先在设置中完成配置。"
             />
           )}
           {(bindingError || (bindings && bindings.configured !== false && bindings.cutting && !bindings.cutting.bound)) && (
