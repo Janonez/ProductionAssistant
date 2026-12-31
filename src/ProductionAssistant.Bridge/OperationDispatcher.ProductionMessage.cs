@@ -692,6 +692,54 @@ public sealed partial class OperationDispatcher
         return new { ok = true, path };
     }
 
+    internal object GetProductionLexicon(ProductionMessageLexiconStore? storeOverride = null)
+    {
+        var store = storeOverride ?? new ProductionMessageLexiconStore();
+        var lexicon = store.Load();
+        return new { lexicon, path = store.FilePath };
+    }
+
+    internal object SaveProductionLexicon(JsonElement payload, ProductionMessageLexiconStore? storeOverride = null)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("词库保存请求格式无效：需要 JSON 对象。");
+
+        JsonElement targetElement;
+        if (payload.TryGetProperty("lexicon", out var nestedEl))
+        {
+            if (nestedEl.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("词库保存请求格式无效：lexicon 必须为 JSON 对象。");
+            targetElement = nestedEl;
+        }
+        else if (payload.TryGetProperty("aliases", out _) ||
+                 payload.TryGetProperty("stopwords", out _) ||
+                 payload.TryGetProperty("schemaVersion", out _))
+        {
+            targetElement = payload;
+        }
+        else
+        {
+            throw new InvalidOperationException("词库保存请求缺少 lexicon 字段。");
+        }
+
+        ProductionMessageLexicon? parsed;
+        try
+        {
+            parsed = JsonSerializer.Deserialize<ProductionMessageLexicon>(targetElement.GetRawText(), JsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"词库 JSON 结构无效：{ex.Message}", ex);
+        }
+
+        if (parsed is null)
+            throw new InvalidOperationException("词库保存请求解析为空。");
+
+        var store = storeOverride ?? new ProductionMessageLexiconStore();
+        var saved = store.Save(parsed);
+        return new { lexicon = saved, path = store.FilePath };
+    }
+
     private static async Task<object> WriteProductionAsync(
         JsonElement payload,
         CancellationToken cancellationToken)

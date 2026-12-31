@@ -127,8 +127,10 @@ public sealed class ArchitectureTests
         Assert.True(PrototypeBridgeProtocol.IsAllowed("weld.write"));
         Assert.False(PrototypeBridgeProtocol.IsAllowed("app.navigateNative"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("automation.list"));
-        Assert.Equal(96, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Equal(98, PrototypeBridgeProtocol.AllowedOperations.Count);
         Assert.True(PrototypeBridgeProtocol.IsAllowed("production.checkSchema"));
+        Assert.True(PrototypeBridgeProtocol.IsAllowed("production.lexicon.get"));
+        Assert.True(PrototypeBridgeProtocol.IsAllowed("production.lexicon.save"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("intranet.openSyncConfig"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("intranet.syncRow"));
         Assert.True(PrototypeBridgeProtocol.IsAllowed("production.listRecords"));
@@ -193,7 +195,7 @@ public sealed class ArchitectureTests
         Assert.Contains("groupSubmission.prepareRun", PrototypeBridgeProtocol.AllowedOperations);
         Assert.Contains("groupSubmission.executeRun", PrototypeBridgeProtocol.AllowedOperations);
         Assert.Contains("groupSubmission.authorizeConflict", PrototypeBridgeProtocol.AllowedOperations);
-        Assert.Equal(96, PrototypeBridgeProtocol.AllowedOperations.Count);
+        Assert.Equal(98, PrototypeBridgeProtocol.AllowedOperations.Count);
     }
 
     [Fact]

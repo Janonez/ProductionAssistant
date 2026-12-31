@@ -32,6 +32,8 @@ public static class PrototypeBridgeProtocol
         "production.checkSchema",
         "production.listRecords",
         "production.cancel",
+        "production.lexicon.get",
+        "production.lexicon.save",
         "intranet.openSyncConfig",
         "intranet.syncRow",
         "weld.getState",
