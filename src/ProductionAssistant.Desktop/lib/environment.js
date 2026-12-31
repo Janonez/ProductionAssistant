@@ -20,12 +20,42 @@ function parseEnvironment(argv, env) {
   throw new Error('不支持运行环境');
 }
 
-function resolveSidecarPath(baseDir, env) {
-  return env.PRODUCTIONASSISTANT_SIDECAR || path.resolve(baseDir, '..', 'ProductionAssistant.Sidecar', 'bin', 'x64', 'Release', 'net8.0-windows10.0.19041.0', 'ProductionAssistant.Sidecar.exe');
+function parseDeploymentRoot(argv = [], env = {}) {
+  for (let index = 0; index < argv.length; index++) {
+    if (argv[index] === '--deployment') {
+      const value = argv[index + 1];
+      if (typeof value !== 'string' || !value.trim()) {
+        throw new Error('缺少发布目录参数');
+      }
+      return path.resolve(value.trim());
+    }
+    if (typeof argv[index] === 'string' && argv[index].startsWith('--deployment=')) {
+      const value = argv[index].slice('--deployment='.length);
+      if (!value.trim()) {
+        throw new Error('缺少发布目录参数');
+      }
+      return path.resolve(value.trim());
+    }
+  }
+  const envValue = env?.PRODUCTIONASSISTANT_DEPLOYMENT;
+  if (typeof envValue === 'string' && envValue.trim()) {
+    return path.resolve(envValue.trim());
+  }
+  return null;
 }
 
-function resolveDistRoot(baseDir, env) {
-  return env.PRODUCTIONASSISTANT_DIST || path.resolve(baseDir, '..', 'ProductionAssistant.Web', 'dist');
+function resolveSidecarPath(baseDir, env, argv = []) {
+  if (env.PRODUCTIONASSISTANT_SIDECAR) return env.PRODUCTIONASSISTANT_SIDECAR;
+  const deploymentRoot = parseDeploymentRoot(argv, env);
+  if (deploymentRoot) return path.join(deploymentRoot, 'ProductionAssistant.Sidecar.exe');
+  return path.resolve(baseDir, '..', 'ProductionAssistant.Sidecar', 'bin', 'x64', 'Release', 'net8.0-windows10.0.19041.0', 'ProductionAssistant.Sidecar.exe');
+}
+
+function resolveDistRoot(baseDir, env, argv = []) {
+  if (env.PRODUCTIONASSISTANT_DIST) return env.PRODUCTIONASSISTANT_DIST;
+  const deploymentRoot = parseDeploymentRoot(argv, env);
+  if (deploymentRoot) return path.join(deploymentRoot, 'Assets', 'Prototype');
+  return path.resolve(baseDir, '..', 'ProductionAssistant.Web', 'dist');
 }
 
 function resolveUserDataDir(env, environment) {
@@ -33,4 +63,4 @@ function resolveUserDataDir(env, environment) {
   return path.join(env.LOCALAPPDATA, 'ProductionAssistant', 'Electron', environment);
 }
 
-module.exports = { parseEnvironment, resolveSidecarPath, resolveDistRoot, resolveUserDataDir };
+module.exports = { parseEnvironment, parseDeploymentRoot, resolveSidecarPath, resolveDistRoot, resolveUserDataDir };

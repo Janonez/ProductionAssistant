@@ -38,6 +38,7 @@ npm.cmd --prefix src\ProductionAssistant.Desktop start -- --environment Developm
 ## 运行环境
 
 - `Development`（测试版）与 `Production`（正式版）通过 `--environment` 或 `deployments/` 隔离，数据目录分别位于 `%LOCALAPPDATA%\ProductionAssistant\Development` 与 `%LOCALAPPDATA%\ProductionAssistant`。
+- `.\scripts\verify.ps1` 会在 `deployments\development\` 自动生成测试版启动快捷方式 `Metis（测试版）.lnk`；如需同步添加到当前用户的开始菜单，可执行 `pwsh -NoProfile -File scripts/create-launcher.ps1 -Environment Development -InstallStartMenu`。
 - 诊断日志位于对应环境目录的 `logs/bridge-errors.log`，排查方法见 [界面错误定位](docs/error-diagnostics.md)。
 
 ## 项目结构

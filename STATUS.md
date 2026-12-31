@@ -10,8 +10,6 @@
 
 1. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）、生产消息重构切片（PM0–PM6）与「全仓数据库去品牌化 + 更名 Metis」专项（阶段 1 + 阶段 2）均已全部完成；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
 2. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
-2. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）与生产消息重构切片（PM0–PM6）均已全部完成并验收；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
-3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
 ## 待人工验收与待决策
 
@@ -22,6 +20,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-31`：为测试版（Development）补齐 `deployments\development\Metis（测试版）.lnk` 启动快捷方式与开始菜单 `Metis（测试版）.lnk`：在 Electron 主进程 `lib/environment.js` 与 `main.js` 新增 `--deployment <dir>` / `PRODUCTIONASSISTANT_DEPLOYMENT` 参数解析以直接定位发布目录内的 Sidecar 与前端不可变资源；新增 `scripts/create-launcher.ps1` 并接入 `scripts/verify.ps1` 与 `scripts/check-electron-published-resources.cjs`；同步更新 `README.md` 与 `Desktop` 单测（138 项）。
 
 - `2026-12-31`：完成「全仓数据库去品牌化 + 更名 Metis」专项阶段 2b（遗留 `Notion*` 内部命名收口为通用 `Database*`，专项阶段 1 + 阶段 2 全部收口）：Core `NotionFillModels.cs` 重命名为 `DatabaseFillModels.cs`（`DatabaseFillJob` / `DatabaseFillJobCatalog` / `DatabaseFillRunRecord` / `DatabaseFillPreview` / `DatabaseFillExitCode`）；Infrastructure 收口 `DatabaseSettings` / `DatabaseTargetSettings`、`IDatabaseImportService` / `DatabaseImportService`、`DatabaseImportSchemaResult` 及系列 `Database*` 导入 DTO、`TencentDatabaseBinding` / `TencentSheetDatabaseService`、`MaterialInboundDatabaseFillService`、`DatabaseFillSettingsStore` / `DatabaseFillTaskHandler` / `DatabaseFillTaskScheduler`；Bridge `AppServices` 收口 `DatabaseImport` / `TencentDatabase` / `DatabaseFillTasks`；Web `types.ts` 收口 `DatabaseFill*` 类型；保持全部持久化 JSON 文件名、字段反序列化 100% 兼容与 Bridge 白名单 `M = 96` 不变，补充旧配置 JSON 反序列化兼容性单测，xUnit（547 项）、Desktop（136 项）、Vitest（68 文件 541 项）与 `verify.ps1 -SkipRestore` 全绿通过。
 
