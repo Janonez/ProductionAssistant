@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace ProductionAssistant.Services;
 
-public sealed class NotionSettings
+public sealed class DatabaseSettings
 {
     // 共用业务绑定模型；Teable 配置不包含 Notion Token，不依赖 Notion 可用性。
     [JsonIgnore] public bool UsesTeable { get; set; }
@@ -20,15 +20,15 @@ public sealed class NotionSettings
     public string ProjectMasterTableId { get; set; } = string.Empty;
     public string ProjectMasterTableName { get; set; } = string.Empty;
     public Dictionary<string, string> ProjectFieldMappings { get; set; } = new(StringComparer.Ordinal);
-    public List<NotionTargetSettings> Targets { get; set; } = [];
-    public List<NotionDataSourceOption> CachedDataSources { get; set; } = [];
+    public List<DatabaseTargetSettings> Targets { get; set; } = [];
+    public List<DatabaseDataSourceOption> CachedDataSources { get; set; } = [];
     public DateTime? DataSourcesCachedAtUtc { get; set; }
 
-    public NotionTargetSettings? ActiveTarget =>
+    public DatabaseTargetSettings? ActiveTarget =>
         Targets.FirstOrDefault(target => target.Id == ActiveTargetId) ?? Targets.FirstOrDefault();
 }
 
-public sealed class NotionTargetSettings
+public sealed class DatabaseTargetSettings
 {
     public string ModuleKey { get; set; } = string.Empty;
     public string ModuleName { get; set; } = string.Empty;
@@ -52,13 +52,13 @@ public static class NotionSettingsStore
     private static string FilePath => Path.Combine(FolderPath, "notion-settings.json");
     private static string BackupPath => Path.Combine(FolderPath, "notion-settings.backup.json");
 
-    public static NotionSettings Load()
+    public static DatabaseSettings Load()
     {
         try
         {
-            if (!File.Exists(FilePath)) return new NotionSettings();
+            if (!File.Exists(FilePath)) return new DatabaseSettings();
             var json = File.ReadAllText(FilePath);
-            var settings = JsonSerializer.Deserialize<NotionSettings>(json) ?? new NotionSettings();
+            var settings = JsonSerializer.Deserialize<DatabaseSettings>(json) ?? new DatabaseSettings();
 
             if (!string.IsNullOrWhiteSpace(settings.EncryptedToken))
                 settings.Token = WindowsTokenProtector.Unprotect(settings.EncryptedToken);
@@ -79,7 +79,7 @@ public static class NotionSettingsStore
         }
     }
 
-    public static void Save(NotionSettings settings)
+    public static void Save(DatabaseSettings settings)
     {
         Directory.CreateDirectory(FolderPath);
         settings.ConfigVersion = 2;
@@ -98,19 +98,19 @@ public static class NotionSettingsStore
         File.Move(temporaryPath, FilePath, true);
     }
 
-    private static NotionSettings LoadBackup()
+    private static DatabaseSettings LoadBackup()
     {
         try
         {
-            if (!File.Exists(BackupPath)) return new NotionSettings();
-            var settings = JsonSerializer.Deserialize<NotionSettings>(
-                File.ReadAllText(BackupPath)) ?? new NotionSettings();
+            if (!File.Exists(BackupPath)) return new DatabaseSettings();
+            var settings = JsonSerializer.Deserialize<DatabaseSettings>(
+                File.ReadAllText(BackupPath)) ?? new DatabaseSettings();
             settings.Token = WindowsTokenProtector.Unprotect(settings.EncryptedToken);
             return settings;
         }
         catch
         {
-            return new NotionSettings();
+            return new DatabaseSettings();
         }
     }
 
@@ -122,14 +122,14 @@ public static class NotionSettingsStore
             : string.Empty;
     }
 
-    private static void MigrateLegacyTarget(string json, NotionSettings settings)
+    private static void MigrateLegacyTarget(string json, DatabaseSettings settings)
     {
         if (settings.Targets.Count > 0) return;
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
         var dataSourceId = Read(root, "DataSourceId");
         if (string.IsNullOrWhiteSpace(dataSourceId)) return;
-        var target = new NotionTargetSettings
+        var target = new DatabaseTargetSettings
         {
             Id = dataSourceId,
             Name = "原数据库数据源",
@@ -142,7 +142,7 @@ public static class NotionSettingsStore
         settings.ActiveTargetId = target.Id;
     }
 
-    private static bool MigrateModuleBinding(NotionSettings settings)
+    private static bool MigrateModuleBinding(DatabaseSettings settings)
     {
         if (settings.Targets.Any(target => target.ModuleKey == "daily-weld-simulation"))
             return false;

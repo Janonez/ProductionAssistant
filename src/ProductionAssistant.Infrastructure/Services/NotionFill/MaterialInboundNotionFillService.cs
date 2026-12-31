@@ -5,18 +5,18 @@ using ProductionAssistant.Models;
 
 namespace ProductionAssistant.Services;
 
-public sealed class MaterialInboundNotionFillService
+public sealed class MaterialInboundDatabaseFillService
 {
     private const string ApiVersion = "2026-03-11";
     private readonly HttpClient _client;
-    private readonly INotionImportService _notion;
-    private readonly Func<NotionSettings> _settings;
+    private readonly IDatabaseImportService _notion;
+    private readonly Func<DatabaseSettings> _settings;
     private readonly TeableBusinessStore? _teable;
 
-    public MaterialInboundNotionFillService(
+    public MaterialInboundDatabaseFillService(
         HttpClient? client = null,
-        INotionImportService? notion = null,
-        Func<NotionSettings>? settings = null,
+        IDatabaseImportService? notion = null,
+        Func<DatabaseSettings>? settings = null,
         TeableBusinessStore? teable = null)
     {
         _client = client ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
@@ -27,8 +27,8 @@ public sealed class MaterialInboundNotionFillService
             ? new TeableBusinessStore(TeableQuerySettingsStore.Load()) : null);
     }
 
-    public async Task<NotionFillPreview> PreviewAsync(
-        NotionFillJob job,
+    public async Task<DatabaseFillPreview> PreviewAsync(
+        DatabaseFillJob job,
         DateOnly businessDate,
         CancellationToken cancellationToken = default)
     {
@@ -65,7 +65,7 @@ public sealed class MaterialInboundNotionFillService
     }
 
     public static async Task<DailyMaterialInboundSummary> ReadSourceAsync(
-        NotionFillJob job,
+        DatabaseFillJob job,
         DateOnly businessDate,
         CancellationToken cancellationToken = default)
     {
@@ -73,7 +73,7 @@ public sealed class MaterialInboundNotionFillService
         string password;
         try
         {
-            password = NotionFillSettingsStore.ReadPassword(job);
+            password = DatabaseFillSettingsStore.ReadPassword(job);
         }
         catch (Exception ex)
         {
@@ -99,8 +99,8 @@ public sealed class MaterialInboundNotionFillService
     }
 
     public async Task CreateAsync(
-        NotionFillJob job,
-        NotionFillPreview preview,
+        DatabaseFillJob job,
+        DatabaseFillPreview preview,
         CancellationToken cancellationToken = default)
     {
         if (preview.TargetRecordExists) return;
@@ -137,7 +137,7 @@ public sealed class MaterialInboundNotionFillService
     }
 
     private async Task<TargetSchema> ResolveSchemaAsync(
-        NotionFillJob job,
+        DatabaseFillJob job,
         string token,
         CancellationToken cancellationToken)
     {
@@ -173,22 +173,22 @@ public sealed class MaterialInboundNotionFillService
         return document.RootElement.GetProperty("results").GetArrayLength();
     }
 
-    private static NotionPropertyOption RequireProperty(
-        IReadOnlyList<NotionPropertyOption> properties,
+    private static DatabasePropertyOption RequireProperty(
+        IReadOnlyList<DatabasePropertyOption> properties,
         string name,
         string type) =>
         properties.FirstOrDefault(property =>
             property.Type == type && string.Equals(property.Name, name, StringComparison.Ordinal))
         ?? throw new InvalidOperationException($"原材料入库数据库缺少“{name}”{type}字段。");
 
-    private static void ValidateJob(NotionFillJob job)
+    private static void ValidateJob(DatabaseFillJob job)
     {
         ValidateSource(job);
         if (string.IsNullOrWhiteSpace(job.TargetDataSourceId))
             throw new InvalidOperationException("没有找到原材料入库数据库，请先刷新数据库目录。");
     }
 
-    private static void ValidateSource(NotionFillJob job)
+    private static void ValidateSource(DatabaseFillJob job)
     {
         if (!Uri.TryCreate(job.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new InvalidOperationException("93系统地址无效。");
@@ -230,8 +230,8 @@ public sealed class MaterialInboundNotionFillService
     }
 
     private sealed record TargetSchema(
-        NotionPropertyOption Title,
-        NotionPropertyOption Date,
-        NotionPropertyOption Plate,
-        NotionPropertyOption Section);
+        DatabasePropertyOption Title,
+        DatabasePropertyOption Date,
+        DatabasePropertyOption Plate,
+        DatabasePropertyOption Section);
 }

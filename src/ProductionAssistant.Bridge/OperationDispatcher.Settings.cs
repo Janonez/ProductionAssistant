@@ -52,7 +52,7 @@ public sealed partial class OperationDispatcher
         TeableSettingsStore.Save(connection);
         var mapping = TeableQuerySettingsStore.Load();
         settings.CachedDataSources = mapping.Sources
-            .Select(source => new NotionDataSourceOption(source.Id, source.Name, source.Path))
+            .Select(source => new DatabaseDataSourceOption(source.Id, source.Name, source.Path))
             .ToList();
         settings.DataSourcesCachedAtUtc = DateTime.UtcNow;
         BusinessDatabaseSettingsStore.Save(settings);
@@ -223,7 +223,7 @@ public sealed partial class OperationDispatcher
 
     private object SettingsResult(
         string message,
-        NotionSettings? notion = null,
+        DatabaseSettings? notion = null,
         NotificationSettings? notification = null) => new
     {
         state = GetSettingsState(notion, notification),
@@ -231,7 +231,7 @@ public sealed partial class OperationDispatcher
     };
 
     private object GetSettingsState(
-        NotionSettings? notion = null,
+        DatabaseSettings? notion = null,
         NotificationSettings? notification = null)
     {
         notion ??= BusinessDatabaseSettingsStore.Load();

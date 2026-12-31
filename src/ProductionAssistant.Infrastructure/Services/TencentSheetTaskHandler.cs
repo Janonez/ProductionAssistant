@@ -6,7 +6,7 @@ using ProductionAssistant.Automation;
 
 namespace ProductionAssistant.Services;
 
-public sealed class TencentSheetTaskHandler(TencentSheetNotionService? notion = null) : IAutomationTaskHandler
+public sealed class TencentSheetTaskHandler(TencentSheetDatabaseService? notion = null) : IAutomationTaskHandler
 {
     public const string Type = "tencent_sheet_fill";
     public string TaskType => Type;
@@ -198,7 +198,7 @@ public sealed class TencentSheetTaskHandler(TencentSheetNotionService? notion = 
         if (config["fields"] is not JsonArray { Count: > 0 } fields) throw new InvalidOperationException("请先配置业务字段。");
         foreach (var field in fields)
         {
-            TencentSheetNotionService.ReadBinding(field?["notion"]);
+            TencentSheetDatabaseService.ReadBinding(field?["notion"]);
             if (config["rules"]?[(string)field!["id"]!] is null)
                 throw new InvalidOperationException("请完成所有业务字段的位置示范。");
         }

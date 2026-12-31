@@ -55,7 +55,7 @@ public sealed partial class OperationDispatcher
             throw new InvalidOperationException("请先到“设置 → 数据库”填写 API 令牌并获取数据源。");
         var source = settings.CachedDataSources.FirstOrDefault(item => item.Id == sourceId)
             ?? throw new InvalidOperationException("请选择已缓存的数据库数据源。");
-        var schema = await AppServices.Notion.GetSchemaAsync(settings.Token, source.Id, cancellationToken);
+        var schema = await AppServices.DatabaseImport.GetSchemaAsync(settings.Token, source.Id, cancellationToken);
         if (!schema.Succeeded) throw new InvalidOperationException(schema.Message);
 
         var title = schema.Properties.FirstOrDefault(property => property.Type == "title");
@@ -76,7 +76,7 @@ public sealed partial class OperationDispatcher
         var binding = settings.Targets.FirstOrDefault(target => target.Id == source.Id);
         if (binding is null)
         {
-            binding = new NotionTargetSettings { Id = source.Id };
+            binding = new DatabaseTargetSettings { Id = source.Id };
             settings.Targets.Add(binding);
         }
         binding.ModuleKey = WeldModuleKey;
@@ -94,9 +94,9 @@ public sealed partial class OperationDispatcher
     private static async Task<object> CheckWeldAsync(JsonElement payload, CancellationToken cancellationToken)
     {
         var request = BuildWeldRequest(payload);
-        var existing = await AppServices.Notion.HasExistingDataAsync(request, cancellationToken);
+        var existing = await AppServices.DatabaseImport.HasExistingDataAsync(request, cancellationToken);
         if (!existing.Succeeded) throw new InvalidOperationException(existing.Message);
-        var plan = await AppServices.Notion.PrepareImportAsync(request, cancellationToken);
+        var plan = await AppServices.DatabaseImport.PrepareImportAsync(request, cancellationToken);
         if (!plan.Succeeded) throw new InvalidOperationException(plan.Message);
         if (plan.Items.Any(item => item.Status == "duplicated"))
             throw new InvalidOperationException("目标月份存在重复日期记录，请先在数据库中合并重复记录。");
@@ -106,28 +106,28 @@ public sealed partial class OperationDispatcher
     private async Task<object> WriteWeldAsync(string id, JsonElement payload, CancellationToken cancellationToken)
     {
         var request = BuildWeldRequest(payload);
-        var existing = await AppServices.Notion.HasExistingDataAsync(request, cancellationToken);
+        var existing = await AppServices.DatabaseImport.HasExistingDataAsync(request, cancellationToken);
         if (!existing.Succeeded) throw new InvalidOperationException(existing.Message);
         var overwrite = payload.TryGetProperty("overwriteExisting", out var value) && value.ValueKind == JsonValueKind.True;
         if (existing.HasExistingData && !overwrite)
             throw new InvalidOperationException("目标月份已有产量，请确认覆盖后再写入。");
-        var plan = await AppServices.Notion.PrepareImportAsync(request, cancellationToken);
+        var plan = await AppServices.DatabaseImport.PrepareImportAsync(request, cancellationToken);
         if (!plan.Succeeded) throw new InvalidOperationException(plan.Message);
         if (plan.Items.Any(item => item.Status == "duplicated"))
             throw new InvalidOperationException("目标月份存在重复日期记录，请先在数据库中合并重复记录。");
-        var progress = new Progress<NotionImportProgress>(item => Post(new { id, type = "progress", data = item }));
-        var result = await AppServices.Notion.ImportWeldHierarchyAsync(request, progress, cancellationToken);
+        var progress = new Progress<DatabaseImportProgress>(item => Post(new { id, type = "progress", data = item }));
+        var result = await AppServices.DatabaseImport.ImportWeldHierarchyAsync(request, progress, cancellationToken);
         if (!result.Succeeded) throw new InvalidOperationException(result.Message);
         return result;
     }
 
-    private static NotionImportRequest BuildWeldRequest(JsonElement payload)
+    private static DatabaseImportRequest BuildWeldRequest(JsonElement payload)
     {
         var (year, month) = ReadWeldMonth(payload);
         var total = ReadPositiveWeldTotal(payload);
         if (!payload.TryGetProperty("rows", out var rows) || rows.ValueKind != JsonValueKind.Array)
             throw new InvalidOperationException("每日拆分数据无效，请重新生成。");
-        var values = new List<NotionDailyWeldValue>();
+        var values = new List<DatabaseDailyWeldValue>();
         foreach (var row in rows.EnumerateArray())
         {
             if (!DateTime.TryParseExact(ReadString(row, "date"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
@@ -135,7 +135,7 @@ public sealed partial class OperationDispatcher
                 throw new InvalidOperationException("每日拆分包含无效日期，请重新生成。");
             if (!TryReadNonNegativeInteger(row, "qty", out var quantity))
                 throw new InvalidOperationException($"{date:yyyy-MM-dd} 的计划量必须是非负整数。");
-            values.Add(new NotionDailyWeldValue(date, quantity));
+            values.Add(new DatabaseDailyWeldValue(date, quantity));
         }
         var expectedDays = DateTime.DaysInMonth(year, month);
         if (values.Count != expectedDays || values.Select(item => item.Date.Date).Distinct().Count() != expectedDays ||
@@ -143,7 +143,7 @@ public sealed partial class OperationDispatcher
             throw new InvalidOperationException("每日拆分必须完整覆盖所选月份的每一天。");
         if (values.Sum(item => item.Quantity) != total)
             throw new InvalidOperationException("每日拆分合计必须与计划焊接总量一致。");
-        return new NotionImportRequest(values.OrderBy(item => item.Date).ToArray());
+        return new DatabaseImportRequest(values.OrderBy(item => item.Date).ToArray());
     }
 
     private static (int Year, int Month) ReadWeldMonth(JsonElement payload)

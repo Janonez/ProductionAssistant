@@ -4,7 +4,7 @@ using System.Xml.Linq;
 
 namespace ProductionAssistant.Services;
 
-public static class NotionFillTaskScheduler
+public static class DatabaseFillTaskScheduler
 {
     private const string TaskPrefix = "ProductionAssistant-NotionFill-";
     public static bool IsSchedulingAvailable => RuntimeEnvironment.Current.SchedulerEnabled;
@@ -24,7 +24,7 @@ public static class NotionFillTaskScheduler
     public static IReadOnlyList<string> CreateArguments(string jobId, string executable, string runTime)
     {
         var command = $"\"{executable}\" --environment {RuntimeEnvironment.Current.Name} " +
-                      $"--run-automation-task --task-type {NotionFillTaskHandler.Type} --task-id {jobId}";
+                      $"--run-automation-task --task-type {DatabaseFillTaskHandler.Type} --task-id {jobId}";
         return ["/Create", "/TN", TaskName(jobId), "/TR", command, "/SC", "DAILY", "/ST", NormalizeRunTime(runTime),
             "/F", "/IT", "/RL", "LIMITED", "/RU", Environment.UserName];
     }
@@ -42,7 +42,7 @@ public static class NotionFillTaskScheduler
         var request = new SystemScheduledTaskCreateRequest(
             TaskName: TaskName(jobId),
             Command: executable,
-            Arguments: $"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {NotionFillTaskHandler.Type} --task-id {jobId}",
+            Arguments: $"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {DatabaseFillTaskHandler.Type} --task-id {jobId}",
             WorkingDirectory: Path.GetDirectoryName(executable),
             DailyTime: normalizedTime,
             UserName: Environment.UserName,

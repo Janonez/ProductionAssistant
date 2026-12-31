@@ -4,11 +4,11 @@ namespace ProductionAssistant.Services;
 
 public static class DailyReportPresentation
 {
-    public static IReadOnlyList<NotionDataSourceOption> VisibleSources(
-        IEnumerable<NotionDataSourceOption> sources,
-        IEnumerable<NotionTargetSettings> targets) => sources.ToArray();
+    public static IReadOnlyList<DatabaseDataSourceOption> VisibleSources(
+        IEnumerable<DatabaseDataSourceOption> sources,
+        IEnumerable<DatabaseTargetSettings> targets) => sources.ToArray();
 
-    public static IReadOnlyList<string> BusinessSections(IEnumerable<NotionDataSourceOption> sources) => sources
+    public static IReadOnlyList<string> BusinessSections(IEnumerable<DatabaseDataSourceOption> sources) => sources
         .Select(source => BusinessSection(source.Path))
         .Where(section => !string.IsNullOrWhiteSpace(section))
         .Distinct(StringComparer.CurrentCultureIgnoreCase)
@@ -24,8 +24,8 @@ public static class DailyReportPresentation
         .ThenBy(section => section, StringComparer.CurrentCultureIgnoreCase)
         .ToArray();
 
-    public static IReadOnlyList<NotionDataSourceOption> SourcesForBusiness(
-        IEnumerable<NotionDataSourceOption> sources,
+    public static IReadOnlyList<DatabaseDataSourceOption> SourcesForBusiness(
+        IEnumerable<DatabaseDataSourceOption> sources,
         string businessSection) => sources
         .Where(source => string.Equals(BusinessSection(source.Path), businessSection, StringComparison.CurrentCultureIgnoreCase) &&
                          !string.IsNullOrWhiteSpace(source.Id))
@@ -34,7 +34,7 @@ public static class DailyReportPresentation
         .ThenBy(source => source.Id, StringComparer.Ordinal)
         .ToArray();
 
-    public static string PeriodFor(NotionDataSourceOption source, IEnumerable<NotionTargetSettings> targets)
+    public static string PeriodFor(DatabaseDataSourceOption source, IEnumerable<DatabaseTargetSettings> targets)
     {
         var key = targets.FirstOrDefault(target => target.Id == source.Id)?.ModuleKey;
         if (key == ProductionMessageKinds.TowerMonthlyModuleKey) return "month";

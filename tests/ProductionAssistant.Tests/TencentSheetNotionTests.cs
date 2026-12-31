@@ -16,7 +16,7 @@ public sealed class TencentSheetNotionTests
     public async Task Custom_field_sums_real_numbers_and_binds_result_to_job_config_and_business_date()
     {
         var provider = new Provider();
-        var service = new TencentSheetNotionService(provider);
+        var service = new TencentSheetDatabaseService(provider);
         var config = Config(); var date = new DateOnly(2026, 9, 9);
         var result = await service.FetchAsync("job", config, date);
         Assert.Equal(5d, (double)result.Values["custom"]!);
@@ -31,7 +31,7 @@ public sealed class TencentSheetNotionTests
     [Fact]
     public async Task View_preserves_provider_filter_and_identical_queries_are_reused()
     {
-        var provider = new Provider(); var service = new TencentSheetNotionService(provider); var config = Config("view");
+        var provider = new Provider(); var service = new TencentSheetDatabaseService(provider); var config = Config("view");
         var second = config["fields"]![0]!.DeepClone(); second["id"] = "another";
         config["fields"]!.AsArray().Add(second); config["rules"]!["another"] = new JsonObject();
         var result = await service.FetchAsync("job", config, new(2026, 9, 9));
@@ -44,7 +44,7 @@ public sealed class TencentSheetNotionTests
     [InlineData(false)]
     public async Task Empty_or_missing_numeric_data_fails_and_invalidates_previous_snapshot(bool empty)
     {
-        var provider = new Provider(); var service = new TencentSheetNotionService(provider); var config = Config(); var date = new DateOnly(2026, 9, 9);
+        var provider = new Provider(); var service = new TencentSheetDatabaseService(provider); var config = Config(); var date = new DateOnly(2026, 9, 9);
         var old = await service.FetchAsync("job", config, date);
         provider.Records = empty ? [] : [new("bad", [new("value", "数量", "number", null)])];
         await Assert.ThrowsAsync<TencentDataPendingException>(() => service.FetchAsync("job", config, date));
@@ -55,7 +55,7 @@ public sealed class TencentSheetNotionTests
     public async Task New_field_requires_position_and_binding_and_accepts_zero_without_manual_override()
     {
         var provider = new Provider { Records = [new("zero", [new("value", "数量", "number", 0d)])] };
-        var service = new TencentSheetNotionService(provider); var config = Config(); var date = new DateOnly(2026, 9, 9);
+        var service = new TencentSheetDatabaseService(provider); var config = Config(); var date = new DateOnly(2026, 9, 9);
         var result = await service.FetchAsync("job", config, date);
         Assert.Equal(0d, (double)result.Values["custom"]!);
         config["rules"] = new JsonObject();
@@ -72,7 +72,7 @@ public sealed class TencentSheetNotionTests
         var provider = new Provider { Records = [new("bad-record", kind == "missing" ? [] :
             [new("value", "数量", kind == "text" ? "formula" : "number", kind == "text" ? "private-content" : null)])] };
         var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
-            new TencentSheetNotionService(provider).FetchAsync("job", Config(), new(2026, 9, 30)));
+            new TencentSheetDatabaseService(provider).FetchAsync("job", Config(), new(2026, 9, 30)));
         Assert.Contains("业务日期 2026-09-30", error.Message);
         Assert.Contains("数据库 数量数据库", error.Message);
         Assert.Contains("记录 bad-record；字段 value", error.Message);
@@ -85,7 +85,7 @@ public sealed class TencentSheetNotionTests
     public async Task Background_requeries_pending_data_with_frozen_date_and_stops_after_three_attempts()
     {
         var provider = new Provider { Records = [] };
-        var service = new TencentSheetNotionService(provider);
+        var service = new TencentSheetDatabaseService(provider);
         var date = new DateOnly(2026, 9, 30);
         var waits = new List<int>();
         var result = await service.FetchWithRetryAsync("job", Config(), date, (attempt, _) =>
@@ -110,7 +110,7 @@ public sealed class TencentSheetNotionTests
     public async Task Invalid_data_is_not_retried_and_cancellation_stops_before_requery()
     {
         var provider = new Provider { Records = [new("record", [new("value", "数量", "number", "bad")])] };
-        var service = new TencentSheetNotionService(provider);
+        var service = new TencentSheetDatabaseService(provider);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.FetchWithRetryAsync("job", Config(), new(2026, 9, 30),
             (_, _) => throw new Exception("Must not retry invalid types")));
         Assert.Equal(1, provider.RangeCalls);

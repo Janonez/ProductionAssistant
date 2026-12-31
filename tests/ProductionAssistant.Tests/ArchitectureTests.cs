@@ -43,15 +43,15 @@ public sealed class ArchitectureTests
     {
         var sources = new[]
         {
-            new NotionDataSourceOption("daily", "塔筒产线数据库", "生产数据 / 塔筒 / 塔筒产线数据库"),
-            new NotionDataSourceOption("monthly", "塔筒产线每月累计", "生产数据 / 塔筒 / 塔筒产线每月累计"),
-            new NotionDataSourceOption("yearly", "塔筒产线每年累计", "生产数据 / 塔筒 / 塔筒产线每年累计")
+            new DatabaseDataSourceOption("daily", "塔筒产线数据库", "生产数据 / 塔筒 / 塔筒产线数据库"),
+            new DatabaseDataSourceOption("monthly", "塔筒产线每月累计", "生产数据 / 塔筒 / 塔筒产线每月累计"),
+            new DatabaseDataSourceOption("yearly", "塔筒产线每年累计", "生产数据 / 塔筒 / 塔筒产线每年累计")
         };
         var targets = new[]
         {
-            new NotionTargetSettings { ModuleKey = ProductionMessageKinds.TowerDailyModuleKey, Id = "daily" },
-            new NotionTargetSettings { ModuleKey = ProductionMessageKinds.TowerMonthlyModuleKey, Id = "monthly" },
-            new NotionTargetSettings { ModuleKey = ProductionMessageKinds.TowerYearlyModuleKey, Id = "yearly" }
+            new DatabaseTargetSettings { ModuleKey = ProductionMessageKinds.TowerDailyModuleKey, Id = "daily" },
+            new DatabaseTargetSettings { ModuleKey = ProductionMessageKinds.TowerMonthlyModuleKey, Id = "monthly" },
+            new DatabaseTargetSettings { ModuleKey = ProductionMessageKinds.TowerYearlyModuleKey, Id = "yearly" }
         };
 
         var visible = DailyReportPresentation.VisibleSources(sources, targets);
@@ -107,10 +107,10 @@ public sealed class ArchitectureTests
     [Fact]
     public void Weld_notion_title_includes_the_business_name()
     {
-        var titleBuilder = typeof(NotionImportService).GetMethod(
+        var titleBuilder = typeof(DatabaseImportService).GetMethod(
             "BuildWeldTitle",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        var titleNormalizer = typeof(NotionImportService).GetMethod(
+        var titleNormalizer = typeof(DatabaseImportService).GetMethod(
             "NormalizeWeldTitleDate",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
 

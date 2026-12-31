@@ -23,7 +23,7 @@ public sealed class NotionContractTests
                     "application/json")
             };
         });
-        var service = new NotionImportService(new HttpClient(handler)
+        var service = new DatabaseImportService(new HttpClient(handler)
         {
             BaseAddress = new Uri("https://api.notion.com/v1/")
         });
@@ -43,7 +43,7 @@ public sealed class NotionContractTests
     [Fact]
     public async Task Discovery_maps_an_invalid_response_to_failure()
     {
-        var service = new NotionImportService(new HttpClient(new StubHandler(_ =>
+        var service = new DatabaseImportService(new HttpClient(new StubHandler(_ =>
             new HttpResponseMessage(HttpStatusCode.Unauthorized)))
         {
             BaseAddress = new Uri("https://api.notion.com/v1/")
@@ -66,7 +66,7 @@ public sealed class NotionContractTests
             "/v1/pages/root" => Json("""{"parent":{"type":"workspace","workspace":true},"properties":{"title":{"type":"title","title":[{"plain_text":"数据库"}]}}}"""),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound)
         });
-        var service = new NotionImportService(new HttpClient(handler)
+        var service = new DatabaseImportService(new HttpClient(handler)
         {
             BaseAddress = new Uri("https://api.notion.com/v1/")
         });

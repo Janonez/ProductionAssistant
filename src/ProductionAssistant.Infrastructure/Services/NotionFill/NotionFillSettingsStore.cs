@@ -3,7 +3,7 @@ using ProductionAssistant.Models;
 
 namespace ProductionAssistant.Services;
 
-public static class NotionFillSettingsStore
+public static class DatabaseFillSettingsStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static readonly Mutex RunsMutex = new(false,
@@ -11,12 +11,12 @@ public static class NotionFillSettingsStore
     private static string JobsPath => Path.Combine(RuntimeEnvironment.DataDirectory, "notion-fill-jobs.json");
     private static string RunsPath => Path.Combine(RuntimeEnvironment.DataDirectory, "notion-fill-runs.json");
 
-    public static NotionFillJobCatalog LoadCatalog()
+    public static DatabaseFillJobCatalog LoadCatalog()
     {
         try
         {
             return File.Exists(JobsPath)
-                ? JsonSerializer.Deserialize<NotionFillJobCatalog>(File.ReadAllText(JobsPath)) ?? new()
+                ? JsonSerializer.Deserialize<DatabaseFillJobCatalog>(File.ReadAllText(JobsPath)) ?? new()
                 : new();
         }
         catch
@@ -25,7 +25,7 @@ public static class NotionFillSettingsStore
         }
     }
 
-    public static void SaveJob(NotionFillJob job)
+    public static void SaveJob(DatabaseFillJob job)
     {
         var catalog = LoadCatalog();
         var index = catalog.Jobs.FindIndex(item => item.Id == job.Id);
@@ -34,7 +34,7 @@ public static class NotionFillSettingsStore
         AtomicWrite(JobsPath, JsonSerializer.Serialize(catalog, JsonOptions));
     }
 
-    public static void SaveCredentials(NotionFillJob job, string username, string password)
+    public static void SaveCredentials(DatabaseFillJob job, string username, string password)
     {
         job.Username = username.Trim();
         if (!string.IsNullOrEmpty(password))
@@ -42,7 +42,7 @@ public static class NotionFillSettingsStore
         SaveJob(job);
     }
 
-    public static string ReadPassword(NotionFillJob job) =>
+    public static string ReadPassword(DatabaseFillJob job) =>
         string.IsNullOrWhiteSpace(job.EncryptedPassword)
             ? string.Empty
             : WindowsTokenProtector.Unprotect(job.EncryptedPassword);
@@ -64,12 +64,12 @@ public static class NotionFillSettingsStore
         return true;
     }
 
-    public static IReadOnlyList<NotionFillRunRecord> LoadRunRecords(string? jobId = null)
+    public static IReadOnlyList<DatabaseFillRunRecord> LoadRunRecords(string? jobId = null)
     {
         try
         {
             var records = File.Exists(RunsPath)
-                ? JsonSerializer.Deserialize<List<NotionFillRunRecord>>(File.ReadAllText(RunsPath)) ?? []
+                ? JsonSerializer.Deserialize<List<DatabaseFillRunRecord>>(File.ReadAllText(RunsPath)) ?? []
                 : [];
             return records.Where(record => jobId is null || record.JobId == jobId)
                 .OrderByDescending(record => record.StartedAt).ToArray();
@@ -80,7 +80,7 @@ public static class NotionFillSettingsStore
         }
     }
 
-    public static void AddRunRecord(NotionFillRunRecord record)
+    public static void AddRunRecord(DatabaseFillRunRecord record)
     {
         RunsMutex.WaitOne();
         try
@@ -96,7 +96,7 @@ public static class NotionFillSettingsStore
         }
     }
 
-    private static void SaveRuns(IEnumerable<NotionFillRunRecord> records)
+    private static void SaveRuns(IEnumerable<DatabaseFillRunRecord> records)
     {
         Directory.CreateDirectory(RuntimeEnvironment.DataDirectory);
         AtomicWrite(RunsPath, JsonSerializer.Serialize(records, JsonOptions));

@@ -136,8 +136,8 @@ public sealed class ScheduledTaskExecutableTests
         Assert.Equal($"ProductionAssistant-DailyReport-{jobId}", prodDaily);
         Assert.NotEqual(devDaily, prodDaily);
 
-        var devNotion = NotionFillTaskScheduler.TaskName(jobId, RuntimeEnvironment.Development);
-        var prodNotion = NotionFillTaskScheduler.TaskName(jobId, RuntimeEnvironment.Production);
+        var devNotion = DatabaseFillTaskScheduler.TaskName(jobId, RuntimeEnvironment.Development);
+        var prodNotion = DatabaseFillTaskScheduler.TaskName(jobId, RuntimeEnvironment.Production);
         Assert.Equal($"ProductionAssistant-Development-NotionFill-{jobId}", devNotion);
         Assert.Equal($"ProductionAssistant-NotionFill-{jobId}", prodNotion);
         Assert.NotEqual(devNotion, prodNotion);
@@ -188,16 +188,16 @@ public sealed class ScheduledTaskExecutableTests
         Assert.True(dailyStored.WakeToRun);
         Assert.True(dailyStored.StartWhenAvailable);
 
-        var notionInstall = await NotionFillTaskScheduler.InstallAsync(notionId, "07:15", backend);
+        var notionInstall = await DatabaseFillTaskScheduler.InstallAsync(notionId, "07:15", backend);
         Assert.True(notionInstall.Succeeded);
-        var notionTaskName = NotionFillTaskScheduler.TaskName(notionId);
+        var notionTaskName = DatabaseFillTaskScheduler.TaskName(notionId);
         Assert.True(backend.Tasks.TryGetValue(notionTaskName, out var notionStored));
-        Assert.Contains($"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {NotionFillTaskHandler.Type} --task-id {notionId}", notionStored.Arguments, StringComparison.Ordinal);
+        Assert.Contains($"--environment {RuntimeEnvironment.Current.Name} --run-automation-task --task-type {DatabaseFillTaskHandler.Type} --task-id {notionId}", notionStored.Arguments, StringComparison.Ordinal);
         Assert.True(notionStored.WakeToRun);
         Assert.True(notionStored.StartWhenAvailable);
 
         var dailyRemove = await DailyReportTaskScheduler.RemoveAsync(dailyId, backend);
-        var notionRemove = await NotionFillTaskScheduler.RemoveAsync(notionId, backend);
+        var notionRemove = await DatabaseFillTaskScheduler.RemoveAsync(notionId, backend);
         Assert.True(dailyRemove.Succeeded);
         Assert.True(notionRemove.Succeeded);
         Assert.Empty(backend.Tasks);

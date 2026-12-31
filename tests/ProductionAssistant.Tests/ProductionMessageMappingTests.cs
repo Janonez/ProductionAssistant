@@ -9,18 +9,18 @@ public sealed class ProductionMessageMappingTests
     [Fact]
     public void material_cutting_matches_exact_property_names()
     {
-        NotionPropertyOption[] properties =
+        DatabasePropertyOption[] properties =
         [
-            new NotionPropertyOption("工序", "rich_text"),
-            new NotionPropertyOption("班次", "rich_text"),
-            new NotionPropertyOption("项目号", "rich_text"),
-            new NotionPropertyOption("材料", "rich_text"),
-            new NotionPropertyOption("张数", "rich_text"),
-            new NotionPropertyOption("日模拟产量/吨", "rich_text"),
-            new NotionPropertyOption("单位", "rich_text"),
-            new NotionPropertyOption("原始消息", "rich_text"),
-            new NotionPropertyOption("消息类型", "rich_text"),
-            new NotionPropertyOption("解析器版本", "rich_text")
+            new DatabasePropertyOption("工序", "rich_text"),
+            new DatabasePropertyOption("班次", "rich_text"),
+            new DatabasePropertyOption("项目号", "rich_text"),
+            new DatabasePropertyOption("材料", "rich_text"),
+            new DatabasePropertyOption("张数", "rich_text"),
+            new DatabasePropertyOption("日模拟产量/吨", "rich_text"),
+            new DatabasePropertyOption("单位", "rich_text"),
+            new DatabasePropertyOption("原始消息", "rich_text"),
+            new DatabasePropertyOption("消息类型", "rich_text"),
+            new DatabasePropertyOption("解析器版本", "rich_text")
         ];
         var expected = new Dictionary<string, string>
         {
@@ -44,10 +44,10 @@ public sealed class ProductionMessageMappingTests
     [Fact]
     public void tower_line_daily_falls_back_to_containing_property_names()
     {
-        NotionPropertyOption[] properties =
+        DatabasePropertyOption[] properties =
         [
-            new NotionPropertyOption("板材入库情况（吨）", "rich_text"),
-            new NotionPropertyOption("焊接情况（吨）", "rich_text")
+            new DatabasePropertyOption("板材入库情况（吨）", "rich_text"),
+            new DatabasePropertyOption("焊接情况（吨）", "rich_text")
         ];
         var expected = new Dictionary<string, string>
         {
@@ -63,10 +63,10 @@ public sealed class ProductionMessageMappingTests
     [Fact]
     public void exact_match_precedes_containing_match()
     {
-        NotionPropertyOption[] properties =
+        DatabasePropertyOption[] properties =
         [
-            new NotionPropertyOption("下料情况（吨）", "rich_text"),
-            new NotionPropertyOption("下料", "rich_text")
+            new DatabasePropertyOption("下料情况（吨）", "rich_text"),
+            new DatabasePropertyOption("下料", "rich_text")
         ];
         var expected = new Dictionary<string, string>
         {
@@ -81,9 +81,9 @@ public sealed class ProductionMessageMappingTests
     [Fact]
     public void property_is_used_only_once()
     {
-        NotionPropertyOption[] properties =
+        DatabasePropertyOption[] properties =
         [
-            new NotionPropertyOption("产出情况（套）", "rich_text")
+            new DatabasePropertyOption("产出情况（套）", "rich_text")
         ];
         var expected = new Dictionary<string, string>
         {
@@ -98,10 +98,10 @@ public sealed class ProductionMessageMappingTests
     [Fact]
     public void unknown_kind_maps_only_common_fields()
     {
-        NotionPropertyOption[] properties =
+        DatabasePropertyOption[] properties =
         [
-            new NotionPropertyOption("原始消息", "rich_text"),
-            new NotionPropertyOption("无关字段", "rich_text")
+            new DatabasePropertyOption("原始消息", "rich_text"),
+            new DatabasePropertyOption("无关字段", "rich_text")
         ];
         var expected = new Dictionary<string, string>
         {

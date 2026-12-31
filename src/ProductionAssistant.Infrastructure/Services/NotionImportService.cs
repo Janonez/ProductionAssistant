@@ -8,16 +8,16 @@ using ProductionAssistant.Models;
 
 namespace ProductionAssistant.Services;
 
-public sealed class NotionImportService : INotionImportService
+public sealed class DatabaseImportService : IDatabaseImportService
 {
     private const string ApiVersion = "2026-03-11";
     private const string WeldTitleSuffix = " 焊接";
     private const int MaxTransientRetries = 2;
     private readonly HttpClient _client;
-    private readonly Func<NotionSettings> _settings;
+    private readonly Func<DatabaseSettings> _settings;
     private readonly TeableBusinessStore? _teable;
 
-    public NotionImportService(HttpClient? client = null, Func<NotionSettings>? settings = null, TeableBusinessStore? teable = null)
+    public DatabaseImportService(HttpClient? client = null, Func<DatabaseSettings>? settings = null, TeableBusinessStore? teable = null)
     {
         _client = client ?? new HttpClient();
         _client.BaseAddress ??= new Uri("https://api.notion.com/v1/");
@@ -25,7 +25,7 @@ public sealed class NotionImportService : INotionImportService
         _teable = teable;
     }
 
-    public async Task<NotionDiscoveryResult> DiscoverAsync(
+    public async Task<DatabaseDiscoveryResult> DiscoverAsync(
         string token,
         string rootPageId,
         CancellationToken cancellationToken = default)
@@ -36,7 +36,7 @@ public sealed class NotionImportService : INotionImportService
 
         try
         {
-            var sources = new List<NotionDataSourceOption>();
+            var sources = new List<DatabaseDataSourceOption>();
             if (string.IsNullOrWhiteSpace(rootPageId))
             {
                 await SearchAuthorizedDataSourcesAsync(token, sources, cancellationToken);
@@ -60,7 +60,7 @@ public sealed class NotionImportService : INotionImportService
 
     private async Task SearchAuthorizedDataSourcesAsync(
         string token,
-        List<NotionDataSourceOption> sources,
+        List<DatabaseDataSourceOption> sources,
         CancellationToken cancellationToken)
     {
         string? cursor = null;
@@ -191,7 +191,7 @@ public sealed class NotionImportService : INotionImportService
         string token,
         string pageId,
         IReadOnlyList<string> path,
-        List<NotionDataSourceOption> sources,
+        List<DatabaseDataSourceOption> sources,
         CancellationToken cancellationToken)
     {
         string? cursor = null;
@@ -237,7 +237,7 @@ public sealed class NotionImportService : INotionImportService
         string token,
         string databaseId,
         IReadOnlyList<string> path,
-        List<NotionDataSourceOption> sources,
+        List<DatabaseDataSourceOption> sources,
         CancellationToken cancellationToken)
     {
         using var response = await SendWithRetryAsync(
@@ -311,7 +311,7 @@ public sealed class NotionImportService : INotionImportService
         return ReadPageTitle(document.RootElement);
     }
 
-    public async Task<NotionSchemaResult> GetSchemaAsync(
+    public async Task<DatabaseImportSchemaResult> GetSchemaAsync(
         string token,
         string dataSourceId,
         CancellationToken cancellationToken = default)
@@ -328,7 +328,7 @@ public sealed class NotionImportService : INotionImportService
                 await response.Content.ReadAsStringAsync(cancellationToken));
             var properties = document.RootElement.GetProperty("properties")
                 .EnumerateObject()
-                .Select(property => new NotionPropertyOption(
+                .Select(property => new DatabasePropertyOption(
                     property.Name,
                     property.Value.GetProperty("type").GetString() ?? string.Empty,
                     ReadRelationDataSourceId(property.Value),
@@ -445,8 +445,8 @@ public sealed class NotionImportService : INotionImportService
             : string.Empty;
     }
 
-    public async Task<NotionImportResult> TestConnectionAsync(
-        NotionSettings settings,
+    public async Task<DatabaseImportResult> TestConnectionAsync(
+        DatabaseSettings settings,
         CancellationToken cancellationToken = default)
     {
         var validation = Validate(settings, settings.ActiveTarget);
@@ -454,7 +454,7 @@ public sealed class NotionImportService : INotionImportService
         if (_teable is not null)
         {
             var schema = await _teable.GetSchemaAsync(settings.ActiveTarget!.Id, cancellationToken);
-            return schema.Succeeded ? NotionImportResult.Success("数据库连接成功。") : NotionImportResult.Failure(schema.Message);
+            return schema.Succeeded ? DatabaseImportResult.Success("数据库连接成功。") : DatabaseImportResult.Failure(schema.Message);
         }
 
         return await SendAsync(
@@ -466,17 +466,17 @@ public sealed class NotionImportService : INotionImportService
             cancellationToken);
     }
 
-    public async Task<NotionImportResult> ImportAsync(
-        NotionImportRequest request,
+    public async Task<DatabaseImportResult> ImportAsync(
+        DatabaseImportRequest request,
         CancellationToken cancellationToken = default)
     {
         var plan = await PrepareImportAsync(request, cancellationToken);
-        if (!plan.Succeeded) return NotionImportResult.Failure(plan.Message);
+        if (!plan.Succeeded) return DatabaseImportResult.Failure(plan.Message);
         return await ExecuteImportAsync(plan, true, null, cancellationToken);
     }
 
-    public async Task<NotionImportPlanResult> PrepareImportAsync(
-        NotionImportRequest request,
+    public async Task<DatabaseImportPlanResult> PrepareImportAsync(
+        DatabaseImportRequest request,
         CancellationToken cancellationToken = default)
     {
         if (request.Values.Count == 0)
@@ -512,7 +512,7 @@ public sealed class NotionImportService : INotionImportService
             pages.Add(page.Clone());
         }
 
-        var items = new List<NotionImportPlanItem>();
+        var items = new List<DatabaseImportPlanItem>();
         foreach (var value in request.Values)
         {
             var dateKey = value.Date.ToString("yyyy-MM-dd");
@@ -547,8 +547,8 @@ public sealed class NotionImportService : INotionImportService
         return new(true, "检查完成。", target!.QuantityProperty, items);
     }
 
-    public async Task<NotionExistingDataResult> HasExistingDataAsync(
-        NotionImportRequest request,
+    public async Task<DatabaseExistingDataResult> HasExistingDataAsync(
+        DatabaseImportRequest request,
         CancellationToken cancellationToken = default)
     {
         if (request.Values.Count == 0)
@@ -597,7 +597,7 @@ public sealed class NotionImportService : INotionImportService
         return new(true, hasData, hasData ? "目标月份已有产量。" : "目标月份暂无产量。");
     }
 
-    private static string ReadPageDate(JsonElement page, NotionTargetSettings target)
+    private static string ReadPageDate(JsonElement page, DatabaseTargetSettings target)
     {
         if (!page.TryGetProperty("properties", out var properties)) return string.Empty;
         if (!string.IsNullOrWhiteSpace(target.DateProperty) &&
@@ -613,13 +613,13 @@ public sealed class NotionImportService : INotionImportService
         return string.Empty;
     }
 
-    public async Task<NotionImportResult> ExecuteImportAsync(
-        NotionImportPlanResult plan,
+    public async Task<DatabaseImportResult> ExecuteImportAsync(
+        DatabaseImportPlanResult plan,
         bool overwriteExisting,
-        IProgress<NotionImportProgress>? progress = null,
+        IProgress<DatabaseImportProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (!plan.Succeeded) return NotionImportResult.Failure(plan.Message);
+        if (!plan.Succeeded) return DatabaseImportResult.Failure(plan.Message);
         var settings = _settings();
         if (_teable is not null)
         {
@@ -629,10 +629,10 @@ public sealed class NotionImportService : INotionImportService
             {
                 var page = pages.SingleOrDefault(page => page.GetProperty("id").GetString() == item.PageId);
                 if (page.ValueKind == JsonValueKind.Undefined || ReadPageDate(page, target) != item.Date.ToString("yyyy-MM-dd"))
-                    return NotionImportResult.Failure("检查后的记录或日期发生变化，请重新检查。");
+                    return DatabaseImportResult.Failure("检查后的记录或日期发生变化，请重新检查。");
                 var quantity = page.GetProperty("properties").GetProperty(plan.QuantityProperty).GetProperty("number");
                 double? current = quantity.ValueKind == JsonValueKind.Number ? quantity.GetDouble() : null;
-                if (current != item.ExistingQuantity) return NotionImportResult.Failure("检查后产量已发生变化，请重新确认覆盖。");
+                if (current != item.ExistingQuantity) return DatabaseImportResult.Failure("检查后产量已发生变化，请重新确认覆盖。");
             }
         }
         var writableItems = plan.Items.Where(item =>
@@ -667,17 +667,17 @@ public sealed class NotionImportService : INotionImportService
         if (skippedExisting > 0) message += $"，已有数据跳过 {skippedExisting} 条";
         if (missing > 0) message += $"，待创建 {missing} 条（当前已跳过）";
         if (duplicated > 0) message += $"，重复日期 {duplicated} 条（已跳过）";
-        return NotionImportResult.Success(message + "。");
+        return DatabaseImportResult.Success(message + "。");
     }
 
     // 当前月/日结构按关联定位月库；旧月/周/日结构继续兼容。
-    public async Task<NotionImportResult> ImportWeldHierarchyAsync(
-        NotionImportRequest request,
-        IProgress<NotionImportProgress>? progress = null,
+    public async Task<DatabaseImportResult> ImportWeldHierarchyAsync(
+        DatabaseImportRequest request,
+        IProgress<DatabaseImportProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         if (request.Values.Count == 0)
-            return NotionImportResult.Failure("没有可导入的数据。");
+            return DatabaseImportResult.Failure("没有可导入的数据。");
 
         var settings = _settings();
         var dayTarget = settings.Targets.FirstOrDefault(target =>
@@ -686,13 +686,13 @@ public sealed class NotionImportService : INotionImportService
         if (validation is not null) return validation;
 
         var daySchema = await GetSchemaAsync(settings.Token, dayTarget!.Id, cancellationToken);
-        if (!daySchema.Succeeded) return NotionImportResult.Failure(daySchema.Message);
+        if (!daySchema.Succeeded) return DatabaseImportResult.Failure(daySchema.Message);
         var monthlyRelation = FindProperty(daySchema, "relation", "所属月份");
         if (monthlyRelation is not null && string.IsNullOrWhiteSpace(monthlyRelation.RelationDataSourceId))
-            return NotionImportResult.Failure("“所属月份”关联未返回目标数据源，请检查月计划库授权。");
+            return DatabaseImportResult.Failure("“所属月份”关联未返回目标数据源，请检查月计划库授权。");
         var monthSource = monthlyRelation is not null
             ? settings.CachedDataSources.FirstOrDefault(source => source.Id == monthlyRelation.RelationDataSourceId)
-                ?? new NotionDataSourceOption(monthlyRelation.RelationDataSourceId, "所属月份关联库", string.Empty)
+                ?? new DatabaseDataSourceOption(monthlyRelation.RelationDataSourceId, "所属月份关联库", string.Empty)
             : settings.CachedDataSources.FirstOrDefault(source =>
             source.Name == "每月焊接量" ||
             source.Path.Contains("焊接数据库") && source.Name.Contains("每月焊接量"));
@@ -700,14 +700,14 @@ public sealed class NotionImportService : INotionImportService
             source.Name == "上周焊接量" ||
             source.Path.Contains("焊接数据库") && source.Name.Contains("上周焊接量"));
         if (monthSource is null || (monthlyRelation is null && weekSource is null))
-            return NotionImportResult.Failure(
+            return DatabaseImportResult.Failure(
                 "未找到“每月焊接量”或“上周焊接量”数据源，请先在设置中刷新数据源。");
 
         var monthSchema = await GetSchemaAsync(settings.Token, monthSource.Id, cancellationToken);
-        var weekSchema = weekSource is null ? new NotionSchemaResult(true, string.Empty, [])
+        var weekSchema = weekSource is null ? new DatabaseImportSchemaResult(true, string.Empty, [])
             : await GetSchemaAsync(settings.Token, weekSource.Id, cancellationToken);
         if (!monthSchema.Succeeded || !weekSchema.Succeeded || !daySchema.Succeeded)
-            return NotionImportResult.Failure(
+            return DatabaseImportResult.Failure(
                 $"读取焊接数据库结构失败：{monthSchema.Message} {weekSchema.Message} {daySchema.Message}");
 
         var monthTitle = FindProperty(monthSchema, "title", "月份", "业务");
@@ -730,7 +730,7 @@ public sealed class NotionImportService : INotionImportService
             (weekTitle, "周.周期"), (weekRange, "周.日期范围"), (dayToWeek, "日→周 Relation")
         }).Where(item => item.Item1 is null).Select(item => item.Item2).ToArray();
         if (missingSchema.Length > 0)
-            return NotionImportResult.Failure(
+            return DatabaseImportResult.Failure(
                 $"焊接数据库字段或关联不完整：{string.Join("、", missingSchema)}。\n\n" +
                 $"程序选中的月库：{monthSource.Name}\n路径：{monthSource.Path}\nID：{monthSource.Id}\n" +
                 $"实际字段：{DescribeSchema(monthSchema)}\n\n" +
@@ -743,7 +743,7 @@ public sealed class NotionImportService : INotionImportService
         var monthStart = new DateTime(orderedValues[0].Date.Year, orderedValues[0].Date.Month, 1);
         if (orderedValues.Any(value => value.Date.Year != monthStart.Year ||
                                        value.Date.Month != monthStart.Month))
-            return NotionImportResult.Failure("一次导入只能包含同一个自然月的数据。");
+            return DatabaseImportResult.Failure("一次导入只能包含同一个自然月的数据。");
         var monthKey = monthStart.ToString("yyyy-MM");
         var weekStarts = weekSource is null ? [] : orderedValues.Select(value => GetBusinessWeekStart(value.Date))
             .Distinct().OrderBy(date => date).ToArray();
@@ -759,9 +759,9 @@ public sealed class NotionImportService : INotionImportService
                 }
             },
             cancellationToken);
-        if (!monthPages.Succeeded) return NotionImportResult.Failure(monthPages.Message);
+        if (!monthPages.Succeeded) return DatabaseImportResult.Failure(monthPages.Message);
         if (monthPages.Pages.Count > 1)
-            return NotionImportResult.Failure($"月数据库存在重复月份 {monthKey}，已停止导入。");
+            return DatabaseImportResult.Failure($"月数据库存在重复月份 {monthKey}，已停止导入。");
 
         var weekKeys = weekStarts.ToDictionary(start => start, GetBusinessWeekKey);
         var weekPagesByKey = new Dictionary<string, JsonElement[]>();
@@ -774,13 +774,13 @@ public sealed class NotionImportService : INotionImportService
                     or = weekKeys.Values.Select(key =>
                         (object)new { property = weekTitle!.Name, title = new { equals = key } }).ToArray()
                 }, cancellationToken);
-            if (!weekPages.Succeeded) return NotionImportResult.Failure(weekPages.Message);
+            if (!weekPages.Succeeded) return DatabaseImportResult.Failure(weekPages.Message);
             weekPagesByKey = weekPages.Pages
                 .GroupBy(page => ReadTitle(page, weekTitle!.Name))
                 .ToDictionary(group => group.Key, group => group.ToArray());
             var duplicatedWeek = weekPagesByKey.FirstOrDefault(pair => pair.Value.Length > 1);
             if (!string.IsNullOrWhiteSpace(duplicatedWeek.Key))
-                return NotionImportResult.Failure(
+                return DatabaseImportResult.Failure(
                     $"周数据库存在重复周期 {duplicatedWeek.Key}，已停止导入。");
         }
 
@@ -807,7 +807,7 @@ public sealed class NotionImportService : INotionImportService
             }));
         var dayPages = await QueryDataSourceAsync(
             settings.Token, dayTarget.Id, new { or = dayFilters }, cancellationToken);
-        if (!dayPages.Succeeded) return NotionImportResult.Failure(dayPages.Message);
+        if (!dayPages.Succeeded) return DatabaseImportResult.Failure(dayPages.Message);
         var dayPagesByDate = dayPages.Pages
             .GroupBy(page =>
             {
@@ -820,7 +820,7 @@ public sealed class NotionImportService : INotionImportService
             .ToDictionary(group => group.Key, group => group.ToArray());
         var duplicatedDay = dayPagesByDate.FirstOrDefault(pair => pair.Value.Length > 1);
         if (!string.IsNullOrWhiteSpace(duplicatedDay.Key))
-            return NotionImportResult.Failure(
+            return DatabaseImportResult.Failure(
                 $"日数据库存在重复日期 {duplicatedDay.Key}，已停止导入。");
 
         var monthProperties = new Dictionary<string, object>
@@ -834,7 +834,7 @@ public sealed class NotionImportService : INotionImportService
                 settings.Token, monthSource.Id, monthProperties, $"创建月份 {monthKey}", cancellationToken)
             : monthPages.Pages[0].GetProperty("id").GetString();
         if (string.IsNullOrWhiteSpace(monthPageId))
-            return NotionImportResult.Failure($"创建月份 {monthKey} 失败。");
+            return DatabaseImportResult.Failure($"创建月份 {monthKey} 失败。");
         if (monthPages.Pages.Count == 1)
             await UpdatePageAsync(settings.Token, monthPageId, monthProperties, cancellationToken);
 
@@ -853,7 +853,7 @@ public sealed class NotionImportService : INotionImportService
                 : await CreateDataSourcePageAsync(
                     settings.Token, weekSource!.Id, properties, $"创建周期 {key}", cancellationToken);
             if (string.IsNullOrWhiteSpace(pageId))
-                return NotionImportResult.Failure($"创建周期 {key} 失败。");
+                return DatabaseImportResult.Failure($"创建周期 {key} 失败。");
             if (matches is { Length: 1 })
                 await UpdatePageAsync(settings.Token, pageId, properties, cancellationToken);
             weekPageIds[start] = pageId;
@@ -880,7 +880,7 @@ public sealed class NotionImportService : INotionImportService
             {
                 var pageId = matches[0].GetProperty("id").GetString();
                 if (string.IsNullOrWhiteSpace(pageId))
-                    return NotionImportResult.Failure($"读取日期 {dateKey} 的 Page ID 失败。");
+                    return DatabaseImportResult.Failure($"读取日期 {dateKey} 的 Page ID 失败。");
                 await UpdatePageAsync(settings.Token, pageId, properties, cancellationToken);
                 updated++;
             }
@@ -889,7 +889,7 @@ public sealed class NotionImportService : INotionImportService
                 var pageId = await CreateDataSourcePageAsync(
                     settings.Token, dayTarget.Id, properties, $"创建日期 {dateKey}", cancellationToken);
                 if (string.IsNullOrWhiteSpace(pageId))
-                    return NotionImportResult.Failure($"创建日期 {dateKey} 失败。");
+                    return DatabaseImportResult.Failure($"创建日期 {dateKey} 失败。");
                 created++;
             }
             progress?.Report(new(index + 1, orderedValues.Length, value.Date, "已完成"));
@@ -898,13 +898,13 @@ public sealed class NotionImportService : INotionImportService
         }
 
         progress?.Report(new(orderedValues.Length, orderedValues.Length, DateTime.MinValue, "写入完成"));
-        return NotionImportResult.Success(
+        return DatabaseImportResult.Success(
             $"已同步月份 {monthKey}" + (weekSource is null ? "" : $"、{weekStarts.Length} 个周期") +
             $"；每日记录新增 {created} 条、更新 {updated} 条。");
     }
 
-    private static NotionPropertyOption? FindProperty(
-        NotionSchemaResult schema, string type, params string[] preferredNames) =>
+    private static DatabasePropertyOption? FindProperty(
+        DatabaseImportSchemaResult schema, string type, params string[] preferredNames) =>
         schema.Properties.FirstOrDefault(property =>
             property.Type == type && preferredNames.Any(name =>
                 string.Equals(NormalizePropertyName(property.Name), NormalizePropertyName(name),
@@ -913,7 +913,7 @@ public sealed class NotionImportService : INotionImportService
     private static string NormalizePropertyName(string value) =>
         value.Trim().Normalize(NormalizationForm.FormC);
 
-    private static string DescribeSchema(NotionSchemaResult schema) =>
+    private static string DescribeSchema(DatabaseImportSchemaResult schema) =>
         schema.Properties.Count == 0
             ? "（API 未返回任何字段，请检查数据库是否已授权访问）"
             : string.Join("；", schema.Properties.Select(property =>
@@ -922,8 +922,8 @@ public sealed class NotionImportService : INotionImportService
                     ? string.Empty
                     : $" → {property.RelationDataSourceId}")));
 
-    private static NotionPropertyOption? FindRelation(
-        NotionSchemaResult schema, string targetDataSourceId) =>
+    private static DatabasePropertyOption? FindRelation(
+        DatabaseImportSchemaResult schema, string targetDataSourceId) =>
         schema.Properties.FirstOrDefault(property =>
             property.Type == "relation" &&
             string.Equals(property.RelationDataSourceId, targetDataSourceId,
@@ -968,7 +968,7 @@ public sealed class NotionImportService : INotionImportService
         string Message,
         string TitleProperty,
         string DateProperty,
-        IReadOnlyDictionary<string, NotionPropertyOption> Properties);
+        IReadOnlyDictionary<string, DatabasePropertyOption> Properties);
 
     private static string ModuleKeyFor(ProductionMessageKind kind) => kind switch
     {
@@ -978,9 +978,9 @@ public sealed class NotionImportService : INotionImportService
     };
 
     private static MessageSchemaResolution ResolveMessageSchema(
-        NotionSettings settings,
-        NotionTargetSettings target,
-        NotionSchemaResult schema,
+        DatabaseSettings settings,
+        DatabaseTargetSettings target,
+        DatabaseImportSchemaResult schema,
         ProductionMessageKind kind,
         bool summary)
     {
@@ -997,7 +997,7 @@ public sealed class NotionImportService : INotionImportService
             schema.Properties,
             "date",
             ["业务日期", "日期", "日期变量"]);
-        var mapping = new Dictionary<string, NotionPropertyOption>(StringComparer.Ordinal);
+        var mapping = new Dictionary<string, DatabasePropertyOption>(StringComparer.Ordinal);
         foreach (var pair in target.PropertyMappings ?? [])
         {
             if (properties.TryGetValue(pair.Value, out var property))
@@ -1036,7 +1036,7 @@ public sealed class NotionImportService : INotionImportService
                 $"数据源缺少{string.Join("、", missing)}，请在模块中重新检测字段。",
                 "",
                 "",
-                new Dictionary<string, NotionPropertyOption>());
+                new Dictionary<string, DatabasePropertyOption>());
 
         if (title is not null) mapping["__title"] = title;
         if (date is not null) mapping["__date"] = date;
@@ -1051,9 +1051,9 @@ public sealed class NotionImportService : INotionImportService
         return Guid.TryParse(normalized, out var id) ? id.ToString() : normalized;
     }
 
-    private static NotionPropertyOption? FindConfiguredProperty(
+    private static DatabasePropertyOption? FindConfiguredProperty(
         string configuredName,
-        IReadOnlyList<NotionPropertyOption> properties,
+        IReadOnlyList<DatabasePropertyOption> properties,
         string type,
         IReadOnlyList<string> aliases)
     {
@@ -1071,8 +1071,8 @@ public sealed class NotionImportService : INotionImportService
             properties.FirstOrDefault(property => property.Type == type);
     }
 
-    private static NotionPropertyOption? FindMessageProperty(
-        IReadOnlyList<NotionPropertyOption> properties,
+    private static DatabasePropertyOption? FindMessageProperty(
+        IReadOnlyList<DatabasePropertyOption> properties,
         IReadOnlyList<string> aliases)
     {
         return properties.FirstOrDefault(property =>
@@ -1082,8 +1082,8 @@ public sealed class NotionImportService : INotionImportService
     }
 
     private async Task<ProductionMessageWriteResult> ImportProductionMessageAsync(
-        NotionSettings settings,
-        NotionTargetSettings target,
+        DatabaseSettings settings,
+        DatabaseTargetSettings target,
         MessageSchemaResolution resolution,
         ProductionMessageValue item,
         ProductionMessageImportRequest request,
@@ -1381,7 +1381,7 @@ public sealed class NotionImportService : INotionImportService
     }
 
     private static bool TryBuildNotionProperty(
-        NotionPropertyOption property,
+        DatabasePropertyOption property,
         string key,
         string value,
         out object payload,
@@ -1450,7 +1450,7 @@ public sealed class NotionImportService : INotionImportService
             ? title[..^WeldTitleSuffix.Length]
             : title;
 
-    private static string ReadExistingValue(JsonElement page, NotionPropertyOption property)
+    private static string ReadExistingValue(JsonElement page, DatabasePropertyOption property)
     {
         if (!page.TryGetProperty("properties", out var properties) ||
             !properties.TryGetProperty(property.Name, out var value))
@@ -1693,22 +1693,22 @@ public sealed class NotionImportService : INotionImportService
         return (start.GetString() ?? string.Empty).Split('T')[0];
     }
 
-    private Task<NotionImportResult> CreateMissingRecordAsync(
-        NotionTargetSettings target,
-        NotionDailyWeldValue value,
+    private Task<DatabaseImportResult> CreateMissingRecordAsync(
+        DatabaseTargetSettings target,
+        DatabaseDailyWeldValue value,
         CancellationToken cancellationToken) =>
-        Task.FromResult(NotionImportResult.Failure(
+        Task.FromResult(DatabaseImportResult.Failure(
             $"{value.Date:yyyy-MM-dd} 尚无记录，创建功能暂未启用。"));
 
-    private static NotionImportResult? Validate(NotionSettings settings, NotionTargetSettings? target)
+    private static DatabaseImportResult? Validate(DatabaseSettings settings, DatabaseTargetSettings? target)
     {
         if (!settings.ConnectionConfigured)
-            return NotionImportResult.Failure("请先在“设置”中填写数据库 API 令牌。");
+            return DatabaseImportResult.Failure("请先在“设置”中填写数据库 API 令牌。");
         if (target is null)
-            return NotionImportResult.Failure("请先在“设置”中为每日焊接数据模拟绑定目标数据源。");
+            return DatabaseImportResult.Failure("请先在“设置”中为每日焊接数据模拟绑定目标数据源。");
         if (string.IsNullOrWhiteSpace(target.TitleProperty) ||
             string.IsNullOrWhiteSpace(target.QuantityProperty))
-            return NotionImportResult.Failure("当前数据源缺少标题或数量字段映射。");
+            return DatabaseImportResult.Failure("当前数据源缺少标题或数量字段映射。");
         return null;
     }
 
@@ -1753,7 +1753,7 @@ public sealed class NotionImportService : INotionImportService
         }
     }
 
-    private async Task<NotionImportResult> SendAsync(
+    private async Task<DatabaseImportResult> SendAsync(
         Func<HttpRequestMessage> requestFactory,
         string successMessage,
         CancellationToken cancellationToken)
@@ -1762,12 +1762,12 @@ public sealed class NotionImportService : INotionImportService
         {
             using var response = await SendWithRetryAsync(requestFactory, cancellationToken);
             return response.IsSuccessStatusCode
-                ? NotionImportResult.Success(successMessage)
-                : NotionImportResult.Failure(await ReadErrorAsync(response, cancellationToken));
+                ? DatabaseImportResult.Success(successMessage)
+                : DatabaseImportResult.Failure(await ReadErrorAsync(response, cancellationToken));
         }
         catch (Exception ex)
         {
-            return NotionImportResult.Failure($"连接失败：{ex.Message}");
+            return DatabaseImportResult.Failure($"连接失败：{ex.Message}");
         }
     }
 

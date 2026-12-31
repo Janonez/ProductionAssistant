@@ -4,7 +4,7 @@ import { MessageTemplatePage } from "./MessageTemplatePage";
 import { NotionFillPage } from "./notion-fill/NotionFillPage";
 import { DailyReportCreateWizard } from "./DailyReportCreateWizard";
 import { NotionFillCreateWizard } from "./notion-fill/NotionFillCreateWizard";
-import type { DailyRun, NotionFillRun } from "../../lib/types";
+import type { DailyRun, DatabaseFillRun } from "../../lib/types";
 
 export type AutomationTaskEditorProps = {
   openSettings?: () => void;
@@ -72,7 +72,7 @@ export const automationTaskTypes: AutomationTaskTypeDefinition[] = [
     resolveSection: (missingStep) => missingStep === "basics" ? "basics" : missingStep === "test" ? "execution" : "configuration",
     issueTitle: (missingStep) => missingStep === "connection" ? "93 系统连接未就绪" : missingStep === "target" ? "数据库填报目标未就绪" : missingStep === "test" ? "任务尚未完成只读测试" : "基本信息不完整",
     renderEditor: (props) => <NotionFillPage id={props.id} back={() => props.navigate("list")} changed={props.changed} openSettings={props.openSettings} />,
-    loadRuns: (id) => invoke<{ runs: NotionFillRun[] }>("notionFill.runs", { id }).then(({ runs }) => runs.map(run => ({
+    loadRuns: (id) => invoke<{ runs: DatabaseFillRun[] }>("notionFill.runs", { id }).then(({ runs }) => runs.map(run => ({
       id: run.id,
       time: run.time,
       source: run.source === "source-test" ? "93读取测试" : run.source === "test" ? "只读测试" : run.source === "manual" ? "手动执行" : "自动执行",

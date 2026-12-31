@@ -172,9 +172,9 @@ public static class ScheduledTaskExecutable
         foreach (var job in DailyReportSettingsStore.LoadCatalog().Jobs)
             if (!string.IsNullOrWhiteSpace(job.Id))
                 names.Add(DailyReportTaskScheduler.TaskName(job.Id, environmentName));
-        foreach (var job in NotionFillSettingsStore.LoadCatalog().Jobs)
+        foreach (var job in DatabaseFillSettingsStore.LoadCatalog().Jobs)
             if (!string.IsNullOrWhiteSpace(job.Id))
-                names.Add(NotionFillTaskScheduler.TaskName(job.Id, environmentName));
+                names.Add(DatabaseFillTaskScheduler.TaskName(job.Id, environmentName));
         foreach (var node in TencentSheetTaskHandler.Load())
         {
             var id = (string?)node?["id"];

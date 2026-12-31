@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { NotionFillJobDetail } from '../../../lib/types';
+import type { DatabaseFillJobDetail } from '../../../lib/types';
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('../../../bridge/index', () => ({ invoke }));
 import { LocalDataProvider } from '../../../app/LocalData';
@@ -10,7 +10,7 @@ import { NotionFillWorkbench } from './NotionFillPage';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let container: HTMLDivElement;
 let root: Root;
-let job: NotionFillJobDetail;
+let job: DatabaseFillJobDetail;
 const back = vi.fn(), changed = vi.fn(), openSettings = vi.fn();
 
 const button = (text: string, scope: ParentNode = document) =>
@@ -84,7 +84,7 @@ afterEach(async () => {
   container.remove();
 });
 
-async function mount(overrides: Partial<NotionFillJobDetail> = {}) {
+async function mount(overrides: Partial<DatabaseFillJobDetail> = {}) {
   job = { ...job, ...overrides };
   await act(async () => {
     root.render(

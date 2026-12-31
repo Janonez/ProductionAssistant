@@ -21,7 +21,7 @@ public sealed class NotionDatabaseQueryProviderTests
                 _ => new(HttpStatusCode.NotFound)
             };
         }));
-        var settings = new NotionSettings
+        var settings = new DatabaseSettings
         {
             Token = "token",
             CachedDataSources = [new("source", "焊接数据库", "生产 / 焊接数据库", DatabaseId: "db")]
@@ -51,7 +51,7 @@ public sealed class NotionDatabaseQueryProviderTests
                 }))
                 : Json("""{"results":[{"id":"101","properties":{}}],"has_more":false,"next_cursor":null}""");
         }));
-        var provider = new NotionDatabaseQueryProvider(client, () => new NotionSettings
+        var provider = new NotionDatabaseQueryProvider(client, () => new DatabaseSettings
         {
             Token = "token",
             CachedDataSources = [new("source", "焊接数据库", "生产 / 焊接数据库")]
@@ -87,7 +87,7 @@ public sealed class NotionDatabaseQueryProviderTests
             body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
             return Json("""{"results":[{"id":"sep","properties":{}}],"has_more":false,"next_cursor":null}""");
         }));
-        var provider = new NotionDatabaseQueryProvider(client, () => new NotionSettings
+        var provider = new NotionDatabaseQueryProvider(client, () => new DatabaseSettings
         {
             Token = "token",
             CachedDataSources = [new("source", "月计划数据库", "生产 / 月计划数据库")]

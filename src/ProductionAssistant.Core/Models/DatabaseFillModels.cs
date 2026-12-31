@@ -8,7 +8,7 @@ public sealed record DailyMaterialInboundSummary(
     public decimal TotalWeight => PlateWeight + SectionWeight;
 }
 
-public sealed class NotionFillJob
+public sealed class DatabaseFillJob
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "原材料入库自动填报";
@@ -23,13 +23,13 @@ public sealed class NotionFillJob
     public bool ConfigurationValidated { get; set; }
 }
 
-public sealed class NotionFillJobCatalog
+public sealed class DatabaseFillJobCatalog
 {
     public int ConfigVersion { get; set; } = 1;
-    public List<NotionFillJob> Jobs { get; set; } = [];
+    public List<DatabaseFillJob> Jobs { get; set; } = [];
 }
 
-public sealed class NotionFillRunRecord
+public sealed class DatabaseFillRunRecord
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string JobId { get; set; } = string.Empty;
@@ -45,17 +45,17 @@ public sealed class NotionFillRunRecord
     public string Error { get; set; } = string.Empty;
 }
 
-public sealed record NotionFillPreview(
+public sealed record DatabaseFillPreview(
     DailyMaterialInboundSummary Summary,
     bool TargetRecordExists,
     string Message);
 
-public enum NotionFillExitCode
+public enum DatabaseFillExitCode
 {
     Success = 0,
     AlreadyExists = 10,
     InvalidConfiguration = 20,
     SourceFailure = 30,
-    NotionFailure = 40,
+    DatabaseFailure = 40,
     JobNotFound = 50
 }

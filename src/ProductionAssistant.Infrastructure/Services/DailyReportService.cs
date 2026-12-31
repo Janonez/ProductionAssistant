@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -17,7 +17,7 @@ public sealed partial class DailyReportService
     public DailyReportService(
         HttpClient? notionClient = null,
         HttpClient? dingTalkClient = null,
-        Func<NotionSettings>? notionSettings = null,
+        Func<DatabaseSettings>? notionSettings = null,
         IDatabaseQueryProvider? database = null)
     {
         _database = database ?? (notionClient is not null || notionSettings is not null

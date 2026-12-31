@@ -96,7 +96,7 @@ businesses:
         }
         """;
 
-        var settings = JsonSerializer.Deserialize<NotionSettings>(legacyJson);
+        var settings = JsonSerializer.Deserialize<DatabaseSettings>(legacyJson);
         Assert.NotNull(settings);
         Assert.Equal(string.Empty, settings!.ProjectMasterTableId);
         Assert.Equal(string.Empty, settings.ProjectMasterTableName);
@@ -107,7 +107,7 @@ businesses:
     [Fact]
     public void ResolveProjectMasterFields_supports_default_aliases_and_explicit_overrides()
     {
-        NotionPropertyOption[] defaultProps =
+        DatabasePropertyOption[] defaultProps =
         [
             new("项目", "formula", Id: "fldProj"),
             new("工作令", "singleLineText", Id: "fldWo"),
@@ -119,7 +119,7 @@ businesses:
         Assert.Equal("fldWo", matched[ProductionMessageMapping.ProjectMasterRoles.WorkOrder].Id);
         Assert.Equal("fldCust", matched[ProductionMessageMapping.ProjectMasterRoles.Customer].Id);
 
-        NotionPropertyOption[] customProps =
+        DatabasePropertyOption[] customProps =
         [
             new("工程代号", "singleLineText", Id: "fldCustomProj"),
             new("生产令号", "singleLineText", Id: "fldCustomWo"),

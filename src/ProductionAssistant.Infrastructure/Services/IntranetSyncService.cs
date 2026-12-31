@@ -707,7 +707,7 @@ public sealed class IntranetSyncService
         }
 
         var projectFieldsMeta = await gateway.ReadFieldsAsync(projectTableId, cancellationToken);
-        var projectOptions = new List<NotionPropertyOption>(projectFieldsMeta.Count);
+        var projectOptions = new List<DatabasePropertyOption>(projectFieldsMeta.Count);
         foreach (var node in projectFieldsMeta)
         {
             if (node is not JsonObject obj) continue;
@@ -715,7 +715,7 @@ public sealed class IntranetSyncService
             var name = obj["name"]?.GetValue<string>()?.Trim();
             var type = obj["type"]?.GetValue<string>()?.Trim() ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(name))
-                projectOptions.Add(new NotionPropertyOption(name, type, string.Empty, id));
+                projectOptions.Add(new DatabasePropertyOption(name, type, string.Empty, id));
         }
         var resolvedProjectRoles = ProductionMessageMapping.ResolveProjectMasterFields(projectOptions);
         resolvedProjectRoles.TryGetValue(ProductionMessageMapping.ProjectMasterRoles.WorkOrder, out var workOrderField);

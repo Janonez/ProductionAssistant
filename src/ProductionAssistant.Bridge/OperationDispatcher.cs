@@ -348,7 +348,7 @@ public sealed partial class OperationDispatcher
                 .ToDictionary(
                     group => group.Key,
                     group => (IReadOnlyDictionary<string, string>)group.ToDictionary(item => item.Parts[1], item => item.Choice, StringComparer.Ordinal));
-        var result = await AppServices.Notion.ImportProductionMessagesAsync(
+        var result = await AppServices.DatabaseImport.ImportProductionMessagesAsync(
             new ProductionMessageImportRequest(values, overwrite, monthlyPlans, checkOnly, fieldChoices), cancellationToken);
         var requiredMonths = result.Items.Where(item => item.Status == "monthly_plan_required")
             .Select(item => item.BusinessDate.ToString("yyyy-MM")).Distinct().ToArray();
@@ -368,11 +368,11 @@ public sealed partial class OperationDispatcher
         };
     }
 
-    private static async Task<NotionTargetSettings> BuildBindingAsync(
-        string token, NotionDataSourceOption source, string moduleKey, string moduleName,
+    private static async Task<DatabaseTargetSettings> BuildBindingAsync(
+        string token, DatabaseDataSourceOption source, string moduleKey, string moduleName,
         ProductionMessageKind kind, CancellationToken cancellationToken)
     {
-        var schema = await AppServices.Notion.GetSchemaAsync(token, source.Id, cancellationToken);
+        var schema = await AppServices.DatabaseImport.GetSchemaAsync(token, source.Id, cancellationToken);
         if (!schema.Succeeded) throw new InvalidOperationException($"{source.Name}：{schema.Message}");
         var title = schema.Properties.FirstOrDefault(property => property.Type == "title");
         var date = schema.Properties.FirstOrDefault(property => property.Type == "date" &&
@@ -387,16 +387,16 @@ public sealed partial class OperationDispatcher
                 property.Type == "relation" && property.Name.Contains("月份", StringComparison.Ordinal));
             if (monthly is not null) mapping[ProductionMessageFields.MonthlySummaryRelation] = monthly.Name;
         }
-        return new NotionTargetSettings { ModuleKey = moduleKey, ModuleName = moduleName, Id = source.Id, Name = source.Name, Path = source.Path, TitleProperty = title.Name, DateProperty = date?.Name ?? string.Empty, PropertyMappings = mapping };
+        return new DatabaseTargetSettings { ModuleKey = moduleKey, ModuleName = moduleName, Id = source.Id, Name = source.Name, Path = source.Path, TitleProperty = title.Name, DateProperty = date?.Name ?? string.Empty, PropertyMappings = mapping };
     }
 
-    private static async Task<NotionSettings> RefreshProductionBindingsAsync(
-        NotionSettings settings,
+    private static async Task<DatabaseSettings> RefreshProductionBindingsAsync(
+        DatabaseSettings settings,
         IReadOnlySet<ProductionMessageKind> kinds,
         CancellationToken cancellationToken)
     {
         if (!settings.ConnectionConfigured) return settings;
-        var refreshed = new List<NotionTargetSettings>();
+        var refreshed = new List<DatabaseTargetSettings>();
         if (kinds.Contains(ProductionMessageKind.MaterialCutting) &&
             FindCurrentSource(settings, ProductionMessageKinds.CuttingModuleKey) is { } cutting)
             refreshed.Add(await BuildBindingAsync(settings.Token,
@@ -418,8 +418,8 @@ public sealed partial class OperationDispatcher
         return settings;
     }
 
-    private static (NotionTargetSettings Target, NotionDataSourceOption Source)? FindCurrentSource(
-        NotionSettings settings,
+    private static (DatabaseTargetSettings Target, DatabaseDataSourceOption Source)? FindCurrentSource(
+        DatabaseSettings settings,
         string key)
     {
         var target = FindTarget(settings, key);
@@ -431,7 +431,7 @@ public sealed partial class OperationDispatcher
 
     private static void AddDynamicPropertyMappings(
         IDictionary<string, string> mapping,
-        IReadOnlyList<NotionPropertyOption> properties,
+        IReadOnlyList<DatabasePropertyOption> properties,
         string titleProperty,
         string? dateProperty)
     {
@@ -473,14 +473,14 @@ public sealed partial class OperationDispatcher
         draft.StatusText, draft.WarningText, draft.CanWrite
     };
 
-    private static void ApplyMappings(ProductionMessageDraft draft, NotionSettings settings) =>
+    private static void ApplyMappings(ProductionMessageDraft draft, DatabaseSettings settings) =>
         draft.SetDatabaseFieldMappings(new Dictionary<ProductionMessageKind, IReadOnlyDictionary<string, string>>
         {
             [ProductionMessageKind.MaterialCutting] = FindTarget(settings, ProductionMessageKinds.CuttingModuleKey)?.PropertyMappings ?? new Dictionary<string, string>(),
             [ProductionMessageKind.TowerLineDaily] = FindTarget(settings, ProductionMessageKinds.TowerDailyModuleKey)?.PropertyMappings ?? new Dictionary<string, string>()
         });
 
-    private static NotionTargetSettings? FindTarget(NotionSettings settings, string key) => settings.Targets.FirstOrDefault(target => target.ModuleKey == key);
+    private static DatabaseTargetSettings? FindTarget(DatabaseSettings settings, string key) => settings.Targets.FirstOrDefault(target => target.ModuleKey == key);
     private static async Task<ProductionAssistant.Models.TencentSessionStatus> ExecuteTencentSessionAsync(string action, JsonElement payload, CancellationToken cancellationToken)
     {
         if (payload.ValueKind == JsonValueKind.Object &&
