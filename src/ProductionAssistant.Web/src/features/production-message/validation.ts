@@ -22,10 +22,15 @@ export function resolveProjectId(
   return projects.find(p => p.name.trim() === normalized)?.id
 }
 
+export interface ValidationOptions {
+  projectsPending?: boolean
+}
+
 export function validateField(
   row: StagingRow,
   key: EditableFieldKey,
   projects: ProjectOption[],
+  options?: ValidationOptions,
 ): string {
   const raw = (row[key] ?? '').trim()
   if (!raw) {
@@ -53,6 +58,7 @@ export function validateField(
     case 'shift':
       return (SHIFT_OPTIONS as readonly string[]).includes(raw) ? '' : '仅支持双班、单班或无'
     case 'proj': {
+      if (options?.projectsPending) return ''
       if (resolveProjectId(raw, projects, row.projId)) return ''
       if (row.matchConfidence === 'ambiguous' && (row.candidateProjectIds?.length ?? 0) > 0) {
         return `命中 ${row.candidateProjectIds!.length} 个相似项目，请点击选择确认`
@@ -75,15 +81,20 @@ export const EDITABLE_FIELD_KEYS: readonly EditableFieldKey[] = ['date', 'biz', 
 export function getRowDiagnostics(
   row: StagingRow,
   projects: ProjectOption[],
+  options?: ValidationOptions,
 ): Partial<Record<EditableFieldKey, string>> {
   const errors: Partial<Record<EditableFieldKey, string>> = {}
   for (const key of EDITABLE_FIELD_KEYS) {
-    const msg = validateField(row, key, projects)
+    const msg = validateField(row, key, projects, options)
     if (msg) errors[key] = msg
   }
   return errors
 }
 
-export function isRowReady(row: StagingRow, projects: ProjectOption[]): boolean {
-  return EDITABLE_FIELD_KEYS.every(key => validateField(row, key, projects) === '')
+export function isRowReady(
+  row: StagingRow,
+  projects: ProjectOption[],
+  options?: ValidationOptions,
+): boolean {
+  return EDITABLE_FIELD_KEYS.every(key => validateField(row, key, projects, options) === '')
 }
