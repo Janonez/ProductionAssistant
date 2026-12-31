@@ -23,6 +23,15 @@ export interface ProjectOption {
 
 export type MatchConfidence = 'auto' | 'ambiguous' | 'unmatched' | 'manual'
 
+export type FieldMatchSource = 'exact' | 'alias' | 'fuzzy_auto' | 'manual' | 'inherited'
+
+export interface ResidualSpan {
+  s: number
+  e: number
+  raw: string
+  normalizedKey: string
+}
+
 export interface StagingRow {
   id: string
   src: string
@@ -41,6 +50,11 @@ export interface StagingRow {
   w: string
   dirtyFields: Partial<Record<EditableFieldKey, boolean>>
   spans: Partial<Record<EditableFieldKey, FieldSpan>>
+  rawQueries?: Partial<Record<EditableFieldKey, string>>
+  matchedBy?: Partial<Record<EditableFieldKey, FieldMatchSource>>
+  matchedAliasId?: Partial<Record<EditableFieldKey, string>>
+  residualSpans?: ResidualSpan[]
+  skipAliasMemory?: boolean
 }
 
 export interface ProductionLogRecord {

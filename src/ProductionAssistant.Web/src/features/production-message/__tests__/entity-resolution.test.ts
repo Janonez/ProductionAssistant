@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolveProjectCandidates } from '../entity-resolution'
+import { createEmptyLexicon, type ProductionMessageLexicon } from '../lexicon-types'
 import { reconcileStagingRows } from '../staging-sync'
 import type { ProjectOption, StagingRow } from '../types'
 
@@ -87,5 +88,55 @@ describe('resolveProjectCandidates', () => {
     expect(reconciled[0].proj).toBe('70125001 - 汕尾新港 - 门座起重机')
     expect(reconciled[0].projId).toBe('recShanweiOld')
     expect(reconciled[0].matchConfidence).toBe('manual')
+  })
+
+  it('resolves project alias directly with matchedBy=alias and matchedAliasId, bypassing fuzzy margin', () => {
+    const lexicon: ProductionMessageLexicon = {
+      ...createEmptyLexicon('2026-12-31T00:00:00Z'),
+      aliases: [
+        {
+          id: 'alias-qingdao-2',
+          scope: 'project',
+          normalizedKey: '青岛岸桥',
+          rawSample: '青岛岸桥',
+          targetId: 'recQingdao2',
+          targetLabelSnapshot: '70126011 - 青岛港 - 岸桥2号',
+          hitCount: 2,
+          createdAt: '2026-12-31T00:00:00Z',
+          updatedAt: '2026-12-31T00:00:00Z',
+        },
+      ],
+    }
+
+    const result = resolveProjectCandidates('青岛岸桥项目', SAMPLE_PROJECTS, lexicon)
+    expect(result.status).toBe('auto')
+    expect(result.matched?.id).toBe('recQingdao2')
+    expect(result.matchedBy).toBe('alias')
+    expect(result.matchedAliasId).toBe('alias-qingdao-2')
+  })
+
+  it('ignores stale alias pointing to deleted recXXXX and falls back safely to fuzzy/unmatched', () => {
+    const lexicon: ProductionMessageLexicon = {
+      ...createEmptyLexicon('2026-12-31T00:00:00Z'),
+      aliases: [
+        {
+          id: 'alias-deleted',
+          scope: 'project',
+          normalizedKey: '青岛岸桥',
+          rawSample: '青岛岸桥',
+          targetId: 'recDeleted999',
+          targetLabelSnapshot: '已删除项目',
+          hitCount: 1,
+          createdAt: '2026-12-31T00:00:00Z',
+          updatedAt: '2026-12-31T00:00:00Z',
+        },
+      ],
+    }
+
+    const result = resolveProjectCandidates('青岛岸桥', SAMPLE_PROJECTS, lexicon)
+    expect(result.status).toBe('ambiguous')
+    expect(result.matched).toBeUndefined()
+    expect(result.matchedAliasId).toBeUndefined()
+    expect(result.candidates.every((c) => c.id !== 'recDeleted999')).toBe(true)
   })
 })
