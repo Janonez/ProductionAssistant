@@ -29,6 +29,8 @@ import {
   saveBindings,
 } from './api'
 import { loadProductionMsgConfig, saveProductionMsgConfig } from './draft-storage'
+import { createEmptyLexicon, type ProductionMessageLexicon } from './lexicon-types'
+import { ProductionMessageLexiconSection } from './ProductionMessageLexiconSection'
 import type {
   IntranetSyncRuleField,
   ProductionBindingsState,
@@ -184,6 +186,12 @@ export interface ProductionMessageConfigDialogProps {
   onBindingsUpdated: () => Promise<void>
   onRefreshSchemaAndProjects?: () => Promise<void>
   onConfigChanged?: (config: ProductionMsgConfig) => void
+  lexicon?: ProductionMessageLexicon
+  lexiconLoadFailed?: boolean
+  onMutateLexicon?: (
+    mutator: (current: ProductionMessageLexicon) => ProductionMessageLexicon,
+  ) => Promise<void> | void
+  onRetryLoadLexicon?: () => Promise<void> | void
 }
 
 export function ProductionMessageConfigDialog({
@@ -199,6 +207,10 @@ export function ProductionMessageConfigDialog({
   onBindingsUpdated,
   onRefreshSchemaAndProjects,
   onConfigChanged,
+  lexicon,
+  lexiconLoadFailed = false,
+  onMutateLexicon,
+  onRetryLoadLexicon,
 }: ProductionMessageConfigDialogProps) {
   const canSave = isOperationAvailable('production.saveBindings')
   const [cuttingId, setCuttingId] = useState('')
@@ -384,6 +396,10 @@ export function ProductionMessageConfigDialog({
         aria-modal="true"
         aria-labelledby="pm-config-title"
         showCloseButton={false}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          ;(event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true })
+        }}
         className="pm-config-dialog flex max-h-[min(680px,calc(100svh-2rem))] w-[min(560px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden rounded-xl border border-border bg-background p-0 shadow-lg sm:max-w-[560px]"
       >
         <div className="flex h-[50px] shrink-0 items-center justify-between border-b border-border px-5">
@@ -692,6 +708,15 @@ export function ProductionMessageConfigDialog({
               </div>
             </div>
           </section>
+
+          <ProductionMessageLexiconSection
+            lexicon={lexicon ?? createEmptyLexicon()}
+            lexiconLoadFailed={lexiconLoadFailed}
+            projects={projects}
+            serviceReady={serviceReady}
+            onMutateLexicon={onMutateLexicon}
+            onRetryLoadLexicon={onRetryLoadLexicon}
+          />
 
           <GlobalConnectionRefs
             connectionIds={['teable', 'intranet']}

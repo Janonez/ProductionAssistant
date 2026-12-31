@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, Check, ChevronsUpDown } from 'lucide-react'
 import { cn } from '../../components/layout/utils'
 import { Button } from '../../components/ui/button'
+import { Checkbox } from '../../components/ui/checkbox'
 import {
   Command,
   CommandEmpty,
@@ -12,7 +13,8 @@ import {
 } from '../../components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
-import type { MatchConfidence, ProjectOption } from './types'
+import { shouldOfferAliasMemory } from './lexicon-helpers'
+import type { FieldMatchSource, MatchConfidence, ProjectOption } from './types'
 
 export interface ProjectComboboxCellProps {
   rowId: string
@@ -21,10 +23,16 @@ export interface ProjectComboboxCellProps {
   projects: ProjectOption[]
   candidateProjectIds?: string[]
   matchConfidence?: MatchConfidence
+  matchedBy?: FieldMatchSource
+  rawQuery?: string
+  skipAliasMemory?: boolean
   error?: string
   disabled?: boolean
   onFocusCell: () => void
-  onSelectProject: (project: ProjectOption) => void
+  onSelectProject: (
+    project: ProjectOption,
+    options?: { rememberAlias: boolean; rawQuery?: string },
+  ) => void
 }
 
 function formatProjectMeta(project: ProjectOption): string {
@@ -40,6 +48,9 @@ export function ProjectComboboxCell({
   projects,
   candidateProjectIds,
   matchConfidence,
+  matchedBy,
+  rawQuery,
+  skipAliasMemory,
   error,
   disabled = false,
   onFocusCell,
@@ -47,7 +58,23 @@ export function ProjectComboboxCell({
 }: ProjectComboboxCellProps) {
   const [open, setOpen] = useState(false)
   const [tooltipOpen, setTooltipOpen] = useState(false)
+  const [rememberAlias, setRememberAlias] = useState(!skipAliasMemory)
   const hasError = Boolean(error)
+
+  const trimmedRawQuery = rawQuery?.trim() ?? ''
+  const showMemoryFooter = useMemo(
+    () =>
+      Boolean(trimmedRawQuery) &&
+      projects.some((p) => shouldOfferAliasMemory(trimmedRawQuery, p)),
+    [trimmedRawQuery, projects],
+  )
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (nextOpen) {
+      setRememberAlias(!skipAliasMemory)
+    }
+    setOpen(nextOpen)
+  }
 
   const selectedProject = useMemo(() => {
     if (projId) {
@@ -103,7 +130,12 @@ export function ProjectComboboxCell({
         value={project.name}
         keywords={keywords}
         onSelect={() => {
-          onSelectProject(project)
+          const canRemember =
+            rememberAlias && shouldOfferAliasMemory(trimmedRawQuery, project)
+          onSelectProject(project, {
+            rememberAlias: canRemember,
+            rawQuery: trimmedRawQuery || undefined,
+          })
           setOpen(false)
         }}
         className="flex items-center justify-between gap-2 text-xs"
@@ -124,8 +156,10 @@ export function ProjectComboboxCell({
     )
   }
 
+  const checkboxId = `remember-alias-${rowId}`
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <Tooltip open={open ? false : tooltipOpen} onOpenChange={setTooltipOpen}>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
@@ -153,6 +187,15 @@ export function ProjectComboboxCell({
                   {value || '选择项目'}
                 </span>
               </span>
+              {matchConfidence === 'auto' && matchedBy === 'alias' && (
+                <span
+                  data-alias-badge="true"
+                  title={trimmedRawQuery ? `由历史简称「${trimmedRawQuery}」自动匹配` : '由历史简称自动匹配'}
+                  className="shrink-0 rounded bg-primary/10 px-1 py-0.5 text-[10px] leading-none text-primary"
+                >
+                  记忆
+                </span>
+              )}
               <ChevronsUpDown className="size-3 shrink-0 opacity-50" aria-hidden="true" />
             </Button>
           </PopoverTrigger>
@@ -178,6 +221,18 @@ export function ProjectComboboxCell({
             </CommandGroup>
           </CommandList>
         </Command>
+        {showMemoryFooter && (
+          <div className="flex items-center gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
+            <Checkbox
+              id={checkboxId}
+              checked={rememberAlias}
+              onCheckedChange={(checked) => setRememberAlias(checked === true)}
+            />
+            <label htmlFor={checkboxId} className="min-w-0 flex-1 cursor-pointer truncate select-none">
+              记住简称「{trimmedRawQuery}」的映射
+            </label>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   )

@@ -9,7 +9,9 @@ import {
   saveProductionMsgConfig,
   type StorageLike,
 } from '../draft-storage'
-import { markDirtyField, reconcileStagingRows, removeRowsFromText } from '../staging-sync'
+import { upsertProjectAlias } from '../lexicon-helpers'
+import { createEmptyLexicon } from '../lexicon-types'
+import { applyLexiconChangeToRows, markDirtyField, reconcileStagingRows, removeRowsFromText } from '../staging-sync'
 import type { ProjectOption, StagingRow } from '../types'
 import { isRowReady, validateField } from '../validation'
 
@@ -196,5 +198,58 @@ describe('production-message staging-sync, validation & draft-storage', () => {
 
     saveProductionDraft({ text: 'hello', rows: [], updatedAt: '2026-12-24T00:00:00Z' }, storage)
     expect(loadProductionDraft(storage)?.text).toBe('hello')
+  })
+
+  it('propagates inheritedDate and updates unlocked sibling rows on lexicon change without polluting dirtyFields', () => {
+    const text = [
+      '2026-12-30 下料情况：',
+      '下料双班 未知代号 2张 8吨',
+      '未知代号 3张 12吨 单班 下料',
+    ].join('\n')
+
+    const initial = reconcileStagingRows(text, [], {
+      stripChatHeader: true,
+      now: new Date(2026, 11, 31),
+      projects: PROJECTS,
+      lexicon: createEmptyLexicon(),
+    })
+
+    expect(initial).toHaveLength(2)
+    expect(initial[0].date).toBe('2026-12-30')
+    expect(initial[0].matchedBy?.date).toBe('inherited')
+    expect(initial[1].date).toBe('2026-12-30')
+    expect(initial[0].matchConfidence).toBe('unmatched')
+    expect(initial[1].matchConfidence).toBe('unmatched')
+
+    // Manually lock row 0 to PROJECT[1]
+    const lockedRows = initial.map((r, idx) =>
+      idx === 0
+        ? {
+            ...markDirtyField(r, 'proj', PROJECTS[1].name),
+            projId: PROJECTS[1].id,
+            matchConfidence: 'manual' as const,
+          }
+        : r,
+    )
+
+    // Add alias mapping 未知代号 -> PROJECTS[0]
+    const { lexicon, entry } = upsertProjectAlias(createEmptyLexicon(), '未知代号', PROJECTS[0])
+    const afterAlias = applyLexiconChangeToRows(lockedRows, PROJECTS, lexicon, new Date(2026, 11, 31))
+
+    // Row 0 stays locked to PROJECTS[1]
+    expect(afterAlias[0].projId).toBe(PROJECTS[1].id)
+    expect(afterAlias[0].dirtyFields.proj).toBe(true)
+
+    // Row 1 auto-matches PROJECTS[0] via alias without setting dirtyFields.proj
+    expect(afterAlias[1].projId).toBe(PROJECTS[0].id)
+    expect(afterAlias[1].matchConfidence).toBe('auto')
+    expect(afterAlias[1].matchedBy?.proj).toBe('alias')
+    expect(afterAlias[1].matchedAliasId?.proj).toBe(entry.id)
+    expect(afterAlias[1].dirtyFields.proj).toBeUndefined()
+
+    // Removing the alias reverts unlocked row 1 back to unmatched
+    const afterRemoval = applyLexiconChangeToRows(afterAlias, PROJECTS, createEmptyLexicon(), new Date(2026, 11, 31))
+    expect(afterRemoval[1].projId).toBeUndefined()
+    expect(afterRemoval[1].matchConfidence).toBe('unmatched')
   })
 })

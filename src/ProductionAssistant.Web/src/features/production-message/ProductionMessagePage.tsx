@@ -10,8 +10,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/ta
 import { SettingsDeepLinkHint } from '../settings/SettingsDeepLinkHint'
 import {
   checkSchema,
+  getProductionLexicon,
   listProductionRecords,
   loadProductionSchemaAndProjects,
+  saveProductionLexicon,
   syncIntranetRows,
   writeProductionRows,
 } from './api'
@@ -21,7 +23,9 @@ import {
   saveProductionDraft,
 } from './draft-storage'
 import { resolveProjectCandidates } from './entity-resolution'
-import { parseCuttingLine } from './parser'
+import { recordAliasHits, upsertProjectAlias, upsertStopword } from './lexicon-helpers'
+import { createEmptyLexicon, type ProductionMessageLexicon } from './lexicon-types'
+import { extractPayloadLines, parseCuttingLine } from './parser'
 import { ProductionMessageConfigDialog } from './ProductionMessageConfigDialog'
 import {
   ProductionMessageConflictDialog,
@@ -32,6 +36,7 @@ import { ProductionMessageRecordsView } from './ProductionMessageRecordsView'
 import { RawMessageEditorPane, type WorkbenchFilterMode } from './RawMessageEditorPane'
 import { StagingReviewTablePane } from './StagingReviewTablePane'
 import {
+  applyLexiconChangeToRows,
   applyProjectResolutionToRows,
   markDirtyField,
   reconcileStagingRows,
@@ -134,6 +139,86 @@ export default function ProductionMessagePage({
   const projectsRef = useRef(projects)
   projectsRef.current = projects
 
+  const [lexicon, setLexicon] = useState<ProductionMessageLexicon>(() => createEmptyLexicon())
+  const [lexiconLoadFailed, setLexiconLoadFailed] = useState(false)
+  const lexiconRef = useRef(lexicon)
+  lexiconRef.current = lexicon
+  const lexiconLoadStateRef = useRef<'idle' | 'loaded' | 'failed'>('idle')
+  const lexiconSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
+
+  const persistLexiconMutation = useCallback(
+    (
+      mutator: (current: ProductionMessageLexicon) => ProductionMessageLexicon,
+      options?: { silentOnFailure?: boolean },
+    ): Promise<ProductionMessageLexicon | null> => {
+      const run = lexiconSaveQueueRef.current.then(async () => {
+        let baseLexicon = lexiconRef.current
+        if (lexiconLoadStateRef.current !== 'loaded') {
+          try {
+            baseLexicon = await getProductionLexicon()
+            lexiconLoadStateRef.current = 'loaded'
+            setLexiconLoadFailed(false)
+          } catch {
+            lexiconLoadStateRef.current = 'failed'
+            setLexiconLoadFailed(true)
+            if (!options?.silentOnFailure) {
+              toast('词库暂未落盘，仅在本次会话生效')
+            }
+            return null
+          }
+        }
+
+        const next = mutator(baseLexicon)
+        const saved = await saveProductionLexicon(next)
+        lexiconRef.current = saved
+        setLexicon(saved)
+        return saved
+      })
+
+      lexiconSaveQueueRef.current = run.then(
+        () => undefined,
+        () => undefined,
+      )
+      return run
+    },
+    [],
+  )
+
+  const loadLexiconFromBackend = useCallback(async () => {
+    if (!serviceReady) return
+    try {
+      const loaded = await getProductionLexicon()
+      lexiconLoadStateRef.current = 'loaded'
+      setLexiconLoadFailed(false)
+      lexiconRef.current = loaded
+      setLexicon(loaded)
+      setRows((current) =>
+        applyLexiconChangeToRows(current, projectsRef.current, loaded),
+      )
+    } catch {
+      lexiconLoadStateRef.current = 'failed'
+      setLexiconLoadFailed(true)
+    }
+  }, [serviceReady])
+
+  useEffect(() => {
+    if (!serviceReady) return
+    void loadLexiconFromBackend()
+  }, [serviceReady, loadLexiconFromBackend])
+
+  const handleMutateLexicon = useCallback(
+    async (mutator: (current: ProductionMessageLexicon) => ProductionMessageLexicon) => {
+      const nextLexicon = mutator(lexiconRef.current)
+      lexiconRef.current = nextLexicon
+      setLexicon(nextLexicon)
+      setRows((current) =>
+        applyLexiconChangeToRows(current, projectsRef.current, nextLexicon),
+      )
+      await persistLexiconMutation(mutator).catch(() => {})
+    },
+    [persistLexiconMutation],
+  )
+
   const refreshSchemaAndProjects = useCallback(async (includeProjects = true) => {
     if (!serviceReady) return
     setSchemaStatus('loading')
@@ -153,7 +238,9 @@ export default function ProductionMessagePage({
         const nextProjects = result.projects
         setProjects(nextProjects)
         setProjectsUpdatedAt(result.projectsUpdatedAt || new Date().toISOString())
-        setRows((current) => applyProjectResolutionToRows(current, nextProjects))
+        setRows((current) =>
+          applyProjectResolutionToRows(current, nextProjects, lexiconRef.current),
+        )
       }
     } catch (cause) {
       setSchemaStatus('error')
@@ -258,6 +345,7 @@ export default function ProductionMessagePage({
         reconcileStagingRows(nextText, prevRows, {
           stripChatHeader,
           projects: projectsRef.current,
+          lexicon: lexiconRef.current,
         }),
       )
     },
@@ -373,12 +461,110 @@ export default function ProductionMessagePage({
     return created
   }
 
+  function handleSelectProject(
+    rowId: string,
+    project: ProjectOption,
+    options?: { rememberAlias: boolean; rawQuery?: string },
+  ) {
+    const rememberAlias = Boolean(options?.rememberAlias && options.rawQuery)
+    const rawQuery = options?.rawQuery?.trim()
+    const nowIso = new Date().toISOString()
+
+    let nextLexicon = lexiconRef.current
+    if (rememberAlias && rawQuery) {
+      nextLexicon = upsertProjectAlias(lexiconRef.current, rawQuery, project, nowIso).lexicon
+      lexiconRef.current = nextLexicon
+      setLexicon(nextLexicon)
+    }
+
+    const prevSnapshot = rowsRef.current
+    const prevById = new Map(prevSnapshot.map((r) => [r.id, r]))
+
+    const updatedCurrent = prevSnapshot.map((row) => {
+      if (row.id !== rowId) return row
+      const updated = markDirtyField(row, 'proj', project.name)
+      const nextMatchedBy = { ...row.matchedBy, proj: 'manual' as const }
+      const nextMatchedAliasId = { ...row.matchedAliasId }
+      delete nextMatchedAliasId.proj
+      return {
+        ...updated,
+        projId: project.id,
+        matchConfidence: 'manual' as const,
+        candidateProjectIds: undefined,
+        matchedBy: nextMatchedBy,
+        matchedAliasId: nextMatchedAliasId,
+        skipAliasMemory: !rememberAlias,
+      }
+    })
+
+    const nextRows =
+      rememberAlias && rawQuery
+        ? applyLexiconChangeToRows(updatedCurrent, projectsRef.current, nextLexicon)
+        : updatedCurrent
+
+    setRows(nextRows)
+
+    if (rememberAlias && rawQuery) {
+      const linkedCount = nextRows.filter((row) => {
+        if (row.id === rowId || row.manual || row.dirtyFields.proj) return false
+        const before = prevById.get(row.id)
+        return (
+          row.matchConfidence === 'auto' &&
+          row.projId === project.id &&
+          row.matchedBy?.proj === 'alias' &&
+          before?.projId !== project.id
+        )
+      }).length
+
+      if (linkedCount > 0) {
+        toast.success(`已记住「${rawQuery}」，同步匹配 ${linkedCount} 行`)
+      }
+
+      void persistLexiconMutation(
+        (cur) => upsertProjectAlias(cur, rawQuery, project, nowIso).lexicon,
+      ).catch(() => {})
+    }
+  }
+
+  function handleAddStopword(rawText: string) {
+    const trimmed = rawText.trim()
+    if (!trimmed) return
+    const nowIso = new Date().toISOString()
+    const nextLexicon = upsertStopword(lexiconRef.current, trimmed, nowIso).lexicon
+    lexiconRef.current = nextLexicon
+    setLexicon(nextLexicon)
+    setRows((current) =>
+      applyLexiconChangeToRows(current, projectsRef.current, nextLexicon),
+    )
+
+    void persistLexiconMutation(
+      (cur) => upsertStopword(cur, trimmed, nowIso).lexicon,
+    ).catch(() => {})
+  }
+
   function handleReparseRow(rowId: string) {
+    const extracted = extractPayloadLines(rawTextRef.current, {
+      stripChatHeader: config.stripChatHeader,
+    })
+    const inheritedByLine = new Map(
+      extracted.map((item) => [item.lineIdx, item.inheritedDate]),
+    )
+
     setRows((current) =>
       current.map((row) => {
         if (row.id !== rowId || row.manual) return row
-        const parsed = parseCuttingLine(row.src)
-        const resolution = resolveProjectCandidates(parsed.proj, projects)
+        const inheritedDate =
+          typeof row.lineIdx === 'number' ? inheritedByLine.get(row.lineIdx) : undefined
+        const parsed = parseCuttingLine(row.src, new Date(), {
+          lexicon: lexiconRef.current,
+          projects: projectsRef.current,
+          inheritedDate,
+        })
+        const resolution = resolveProjectCandidates(
+          parsed.proj,
+          projectsRef.current,
+          lexiconRef.current,
+        )
         const resolvedProj = resolution.status === 'auto' && resolution.matched
           ? resolution.matched.name
           : parsed.proj
@@ -388,6 +574,17 @@ export default function ProductionMessagePage({
         const candidateProjectIds = resolution.status === 'ambiguous'
           ? resolution.candidates.map((c) => c.id)
           : undefined
+
+        const nextMatchedBy = { ...parsed.matchedBy }
+        const nextMatchedAliasId = { ...parsed.matchedAliasId }
+        if (resolution.status === 'auto') {
+          if (resolution.matchedBy) nextMatchedBy.proj = resolution.matchedBy
+          if (resolution.matchedAliasId) nextMatchedAliasId.proj = resolution.matchedAliasId
+        } else {
+          delete nextMatchedBy.proj
+          delete nextMatchedAliasId.proj
+        }
+
         return {
           ...row,
           date: parsed.date,
@@ -401,6 +598,11 @@ export default function ProductionMessagePage({
           w: parsed.w,
           dirtyFields: {},
           spans: parsed.spans,
+          rawQueries: parsed.rawQueries,
+          matchedBy: nextMatchedBy,
+          matchedAliasId: nextMatchedAliasId,
+          residualSpans: parsed.residualSpans,
+          skipAliasMemory: false,
         }
       }),
     )
@@ -433,6 +635,7 @@ export default function ProductionMessagePage({
         : reconcileStagingRows(nextText, remainingRows, {
             stripChatHeader: config.stripChatHeader,
             projects: projectsRef.current,
+            lexicon: lexiconRef.current,
           }),
     )
 
@@ -484,6 +687,26 @@ export default function ProductionMessagePage({
     let latestRows = targetRows
     if (succeededItems.length > 0) {
       const succeededRowIds = new Set(succeededItems.map((item) => item.rowId))
+
+      const hitAliasIds: string[] = []
+      for (const row of targetRows) {
+        if (!succeededRowIds.has(row.id)) continue
+        if (!row.matchedBy || !row.matchedAliasId) continue
+        for (const key of Object.keys(row.matchedBy) as EditableFieldKey[]) {
+          if (row.matchedBy[key] === 'alias') {
+            const aliasId = row.matchedAliasId[key]
+            if (aliasId) hitAliasIds.push(aliasId)
+          }
+        }
+      }
+      if (hitAliasIds.length > 0 && lexiconLoadStateRef.current === 'loaded') {
+        const hitNowIso = new Date().toISOString()
+        void persistLexiconMutation(
+          (cur) => recordAliasHits(cur, hitAliasIds, hitNowIso).lexicon,
+          { silentOnFailure: true },
+        ).catch(() => {})
+      }
+
       const succeededNonManual = targetRows.filter(
         (row) => succeededRowIds.has(row.id) && !row.manual,
       )
@@ -494,6 +717,7 @@ export default function ProductionMessagePage({
       const nextRows = reconcileStagingRows(nextText, remainingRows, {
         stripChatHeader: config.stripChatHeader,
         projects: projectsRef.current,
+        lexicon: lexiconRef.current,
       })
 
       latestRows = nextRows
@@ -833,6 +1057,8 @@ export default function ProductionMessagePage({
               }}
               onHoverRow={setHoveredRowId}
               onUpdateField={handleUpdateField}
+              onSelectProject={handleSelectProject}
+              onAddStopword={handleAddStopword}
               onToggleSelectRow={handleToggleSelectRow}
               onToggleSelectAll={handleToggleSelectAll}
               onAddManualRow={handleAddManualRow}
@@ -885,6 +1111,10 @@ export default function ProductionMessagePage({
         onBindingsUpdated={() => refreshBindings(true)}
         onRefreshSchemaAndProjects={() => refreshSchemaAndProjects(Boolean(bindings?.cutting?.bound))}
         onConfigChanged={handleConfigChanged}
+        lexicon={lexicon}
+        lexiconLoadFailed={lexiconLoadFailed}
+        onMutateLexicon={handleMutateLexicon}
+        onRetryLoadLexicon={loadLexiconFromBackend}
       />
 
       <ProductionMessageConflictDialog

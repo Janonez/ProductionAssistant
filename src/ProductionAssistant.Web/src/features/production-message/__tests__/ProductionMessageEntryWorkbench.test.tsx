@@ -905,4 +905,484 @@ describe('ProductionMessageEntryWorkbench', () => {
     })
     missingFkContainer.remove()
   })
+
+  it('remembers project alias on selection and auto-matches sibling rows with alias badge (Scenario A)', async () => {
+    let savedLexicon: { aliases: Array<{ normalizedKey: string; targetId: string }> } | null = null
+    invokeMock.mockImplementation(async (op: string, payload?: unknown) => {
+      if (op === 'production.lexicon.get') {
+        return { lexicon: { schemaVersion: 1, updatedAt: '', aliases: [], stopwords: [] } }
+      }
+      if (op === 'production.lexicon.save') {
+        const p = payload as { lexicon: { aliases: Array<{ normalizedKey: string; targetId: string }> } }
+        savedLexicon = p.lexicon
+        return { lexicon: p.lexicon }
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: { tableId: 'tblProj', tableName: '项目', baseId: 'bse1', baseName: '生产管理', linkFieldId: 'fldLink', linkFieldName: '项目', resolvedRoles: {} },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    await act(async () => {
+      root.render(
+        <LocalDataProvider>
+          <PageActiveProvider active>
+            <RouteParamsProvider params={{}}>
+              <ProductionMessagePage />
+            </RouteParamsProvider>
+          </PageActiveProvider>
+        </LocalDataProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(
+        textarea,
+        [
+          '12.29 下料双班 神秘代号 2张 8吨',
+          '神秘代号 3张 12吨 单班 下料 12.30',
+        ].join('\n'),
+      )
+      vi.advanceTimersByTime(260)
+    })
+
+    const triggers = container.querySelectorAll<HTMLButtonElement>('button[aria-label="项目"]')
+    expect(triggers[0].getAttribute('data-match-confidence')).toBe('unmatched')
+    expect(triggers[1].getAttribute('data-match-confidence')).toBe('unmatched')
+
+    await act(async () => {
+      triggers[0].click()
+    })
+    const memoryLabel = [...document.querySelectorAll('label')].find((el) =>
+      el.textContent?.includes('记住简称「神秘代号」的映射'),
+    )
+    expect(memoryLabel).toBeTruthy()
+
+    const cmdItem = [...document.querySelectorAll<HTMLElement>('[cmdk-item]')].find((el) =>
+      el.textContent?.includes('新疆新业气化炉'),
+    )!
+    await act(async () => {
+      cmdItem.click()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(savedLexicon).not.toBeNull()
+    expect(savedLexicon!.aliases.some((a) => a.normalizedKey === '神秘代号' && a.targetId === 'recProj1')).toBe(true)
+
+    const updatedTriggers = container.querySelectorAll<HTMLButtonElement>('button[aria-label="项目"]')
+    expect(updatedTriggers[0].getAttribute('data-match-confidence')).toBe('manual')
+    expect(updatedTriggers[1].getAttribute('data-match-confidence')).toBe('auto')
+    expect(updatedTriggers[1].querySelector('[data-alias-badge="true"]')?.textContent).toBe('记忆')
+  })
+
+  it('skips saving alias and leaves sibling rows unmatched when remember checkbox is unchecked (Scenario B)', async () => {
+    await renderPage()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(
+        textarea,
+        [
+          '12.29 下料双班 神秘代号 2张 8吨',
+          '12.30 下料单班 神秘代号 3张 12吨',
+        ].join('\n'),
+      )
+      vi.advanceTimersByTime(260)
+    })
+
+    const triggers = container.querySelectorAll<HTMLButtonElement>('button[aria-label="项目"]')
+    await act(async () => {
+      triggers[0].click()
+    })
+
+    const memoryCheckbox = document.querySelector<HTMLElement>('button[role="checkbox"][id^="remember-alias-"]')!
+    await act(async () => {
+      memoryCheckbox.click()
+    })
+
+    const cmdItem = [...document.querySelectorAll<HTMLElement>('[cmdk-item]')].find((el) =>
+      el.textContent?.includes('新疆新业气化炉'),
+    )!
+    await act(async () => {
+      cmdItem.click()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const saveCalls = invokeMock.mock.calls.filter(([op]) => op === 'production.lexicon.save')
+    expect(saveCalls).toHaveLength(0)
+    const updatedTriggers = container.querySelectorAll<HTMLButtonElement>('button[aria-label="项目"]')
+    expect(updatedTriggers[1].getAttribute('data-match-confidence')).toBe('unmatched')
+  })
+
+  it('adds stopword via context menu and immediately resolves exposed project abbreviation (Scenario C)', async () => {
+    let savedStopwords: Array<{ normalizedKey: string }> = []
+    invokeMock.mockImplementation(async (op: string, payload?: unknown) => {
+      if (op === 'production.lexicon.get') {
+        return { lexicon: { schemaVersion: 1, updatedAt: '', aliases: [], stopwords: [] } }
+      }
+      if (op === 'production.lexicon.save') {
+        const p = payload as { lexicon: { stopwords: Array<{ normalizedKey: string }> } }
+        savedStopwords = p.lexicon.stopwords
+        return { lexicon: p.lexicon }
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: { tableId: 'tblProj', tableName: '项目', baseId: 'bse1', baseName: '生产管理', linkFieldId: 'fldLink', linkFieldName: '项目', resolvedRoles: {} },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    await act(async () => {
+      root.render(
+        <LocalDataProvider>
+          <PageActiveProvider active>
+            <RouteParamsProvider params={{}}>
+              <ProductionMessagePage />
+            </RouteParamsProvider>
+          </PageActiveProvider>
+        </LocalDataProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(textarea, '12.29 下料双班 加急件 新疆新业 2张 8吨')
+      vi.advanceTimersByTime(260)
+    })
+
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')?.getAttribute('data-match-confidence')).toBe('unmatched')
+
+    const row0 = container.querySelectorAll<HTMLTableRowElement>('tbody tr[data-row-id]')[0]
+    await act(async () => {
+      row0.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }))
+    })
+    const ignoreItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes('将「加急件」设为忽略词'),
+    )!
+    await act(async () => {
+      ignoreItem.click()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(savedStopwords.some((s) => s.normalizedKey === '加急件')).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')?.getAttribute('data-match-confidence')).toBe('auto')
+  })
+
+  it('never calls saveProductionLexicon when initial and retry lexicon loads fail (Scenario D)', async () => {
+    invokeMock.mockImplementation(async (op: string) => {
+      if (op === 'production.lexicon.get') {
+        throw new Error('Sidecar unavailable')
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: { tableId: 'tblProj', tableName: '项目', baseId: 'bse1', baseName: '生产管理', linkFieldId: 'fldLink', linkFieldName: '项目', resolvedRoles: {} },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    await act(async () => {
+      root.render(
+        <LocalDataProvider>
+          <PageActiveProvider active>
+            <RouteParamsProvider params={{}}>
+              <ProductionMessagePage />
+            </RouteParamsProvider>
+          </PageActiveProvider>
+        </LocalDataProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(textarea, '12.29 下料双班 神秘代号 2张 8吨')
+      vi.advanceTimersByTime(260)
+    })
+
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')!
+    await act(async () => {
+      trigger.click()
+    })
+    const cmdItem = [...document.querySelectorAll<HTMLElement>('[cmdk-item]')].find((el) =>
+      el.textContent?.includes('新疆新业气化炉'),
+    )!
+    await act(async () => {
+      cmdItem.click()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const saveCalls = invokeMock.mock.calls.filter(([op]) => op === 'production.lexicon.save')
+    expect(saveCalls).toHaveLength(0)
+    expect(toastFn).toHaveBeenCalledWith('词库暂未落盘，仅在本次会话生效')
+  })
+
+  it('increments alias hitCount after successful database write (Scenario E)', async () => {
+    let savedLexicon: { aliases: Array<{ id: string; hitCount: number }> } | null = null
+    invokeMock.mockImplementation(async (op: string, payload?: unknown) => {
+      if (op === 'production.lexicon.get') {
+        return {
+          lexicon: {
+            schemaVersion: 1,
+            updatedAt: '2026-12-31T00:00:00Z',
+            aliases: [
+              {
+                id: 'alias-hit-1',
+                scope: 'project',
+                normalizedKey: '神秘代号',
+                rawSample: '神秘代号',
+                targetId: 'recProj1',
+                targetLabelSnapshot: '新疆新业气化炉',
+                hitCount: 2,
+                createdAt: '2026-12-31T00:00:00Z',
+                updatedAt: '2026-12-31T00:00:00Z',
+              },
+            ],
+            stopwords: [],
+          },
+        }
+      }
+      if (op === 'production.lexicon.save') {
+        const p = payload as { lexicon: { aliases: Array<{ id: string; hitCount: number }> } }
+        savedLexicon = p.lexicon
+        return { lexicon: p.lexicon }
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: { tableId: 'tblProj', tableName: '项目', baseId: 'bse1', baseName: '生产管理', linkFieldId: 'fldLink', linkFieldName: '项目', resolvedRoles: {} },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          intranetConfigExists: true,
+        }
+      }
+      if (op === 'production.write') {
+        const p = payload as { rows: Array<{ rowId: string; date: string }> }
+        return {
+          mode: 'cutting_v2',
+          succeededCount: p.rows.length,
+          failedCount: 0,
+          items: p.rows.map((r, i) => ({
+            rowId: r.rowId,
+            ok: true,
+            recordId: `recOut${i}`,
+            date: r.date,
+            error: null,
+          })),
+        }
+      }
+      return {}
+    })
+
+    await act(async () => {
+      root.render(
+        <LocalDataProvider>
+          <PageActiveProvider active>
+            <RouteParamsProvider params={{}}>
+              <ProductionMessagePage />
+            </RouteParamsProvider>
+          </PageActiveProvider>
+        </LocalDataProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(textarea, '12.29 下料双班 神秘代号 2张 8吨')
+      vi.advanceTimersByTime(260)
+    })
+
+    const submitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('写入并同步 1 条'),
+    )!
+    await act(async () => {
+      submitBtn.click()
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(savedLexicon).not.toBeNull()
+    expect(savedLexicon!.aliases[0].id).toBe('alias-hit-1')
+    expect(savedLexicon!.aliases[0].hitCount).toBe(3)
+  })
+
+  it('hot-reverts unlocked alias-matched rows back to unmatched when alias is deleted in config dialog', async () => {
+    invokeMock.mockImplementation(async (op: string, payload?: unknown) => {
+      if (op === 'production.lexicon.get') {
+        return {
+          lexicon: {
+            schemaVersion: 1,
+            updatedAt: '2026-12-31T00:00:00Z',
+            aliases: [
+              {
+                id: 'alias-hot-1',
+                scope: 'project',
+                normalizedKey: '神秘代号',
+                rawSample: '神秘代号',
+                targetId: 'recProj1',
+                targetLabelSnapshot: '新疆新业气化炉',
+                hitCount: 1,
+                createdAt: '2026-12-31T00:00:00Z',
+                updatedAt: '2026-12-31T00:00:00Z',
+              },
+            ],
+            stopwords: [],
+          },
+        }
+      }
+      if (op === 'production.lexicon.save') {
+        const p = payload as { lexicon: unknown }
+        return { lexicon: p.lexicon }
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: { tableId: 'tblProj', tableName: '项目', baseId: 'bse1', baseName: '生产管理', linkFieldId: 'fldLink', linkFieldName: '项目', resolvedRoles: {} },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    await act(async () => {
+      root.render(
+        <LocalDataProvider>
+          <PageActiveProvider active>
+            <RouteParamsProvider params={{}}>
+              <ProductionMessagePage />
+            </RouteParamsProvider>
+          </PageActiveProvider>
+        </LocalDataProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="原始消息"]')!
+    await act(async () => {
+      setNativeValue(textarea, '12.29 下料双班 神秘代号 2张 8吨')
+      vi.advanceTimersByTime(260)
+    })
+
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')?.getAttribute('data-match-confidence')).toBe('auto')
+
+    const gearBtn = container.querySelector<HTMLButtonElement>('button[aria-label="配置"]')!
+    await act(async () => {
+      gearBtn.click()
+    })
+
+    const delBtn = document.querySelector<HTMLButtonElement>('button[aria-label="删除别名「神秘代号」"]')!
+    await act(async () => {
+      delBtn.click()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')?.getAttribute('data-match-confidence')).toBe('unmatched')
+  })
 })
