@@ -156,13 +156,13 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   const [intranetError, setIntranetError] = useState<InlineError | null>(null)
 
   // Teable 草稿
-  const [teableUrl, setTeableUrl] = useState('')
-  const [teableToken, setTeableToken] = useState('')
-  const [teableTokenChanged, setTeableTokenChanged] = useState(false)
-  const [teableRootPageId, setTeableRootPageId] = useState('')
-  const [teableUrlDirty, setTeableUrlDirty] = useState(false)
-  const [teableTestFeedback, setTeableTestFeedback] = useState<{ ok: boolean; message: string } | null>(null)
-  const [teableError, setTeableError] = useState<InlineError | null>(null)
+  const [databaseUrl, setDatabaseUrl] = useState('')
+  const [databaseToken, setDatabaseToken] = useState('')
+  const [databaseTokenChanged, setDatabaseTokenChanged] = useState(false)
+  const [databaseRootPageId, setDatabaseRootPageId] = useState('')
+  const [databaseUrlDirty, setDatabaseUrlDirty] = useState(false)
+  const [databaseTestFeedback, setDatabaseTestFeedback] = useState<{ ok: boolean; message: string } | null>(null)
+  const [databaseError, setDatabaseError] = useState<InlineError | null>(null)
 
   // 飞书通知草稿
   const [feishuEnabled, setFeishuEnabled] = useState(false)
@@ -183,7 +183,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   const [rules, setRules] = useState<SettingsStateSnapshot['notification']['rules']>([])
 
   const intranetInputRef = useRef<HTMLInputElement | null>(null)
-  const teableInputRef = useRef<HTMLInputElement | null>(null)
+  const databaseInputRef = useRef<HTMLInputElement | null>(null)
   const ruleSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
   const prevErrorStateRef = useRef<Partial<Record<GlobalConnectionId, boolean>>>({})
   const prevFeishuDisconnectedRef = useRef(false)
@@ -285,15 +285,15 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   // 初次加载或后台刷新后同步未编辑字段
   useEffect(() => {
     if (!settingsState) return
-    if (!teableUrlDirty) setTeableUrl(settingsState.notion.serverUrl ?? '')
-    if (!teableUrlDirty) setTeableRootPageId(settingsState.notion.rootPageId ?? '')
+    if (!databaseUrlDirty) setDatabaseUrl(settingsState.notion.serverUrl ?? '')
+    if (!databaseUrlDirty) setDatabaseRootPageId(settingsState.notion.rootPageId ?? '')
     setFeishuEnabled(settingsState.notification.enabled)
     if (!feishuAppIdDirty) setFeishuAppId(settingsState.notification.appId ?? '')
     if (!feishuReceiveIdDirty) setFeishuReceiveId(settingsState.notification.receiveId ?? '')
     if (!feishuReceiveTypeDirty) setFeishuReceiveIdType(settingsState.notification.receiveIdType === 'open_id' ? 'open_id' : 'chat_id')
     if (!feishuChannelDirty) setFeishuChannelName(settingsState.notification.channelName || '生产管理群')
     setRules(settingsState.notification.rules)
-  }, [settingsState, teableUrlDirty, feishuAppIdDirty, feishuReceiveIdDirty, feishuReceiveTypeDirty, feishuChannelDirty])
+  }, [settingsState, databaseUrlDirty, feishuAppIdDirty, feishuReceiveIdDirty, feishuReceiveTypeDirty, feishuChannelDirty])
 
   useEffect(() => {
     if (!reportState) return
@@ -305,7 +305,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     reportState?.hasPassword ?? reportState?.passwordConfigured ?? reportState?.credentialsConfigured,
   )
   const intranetDraftDirty = intranetUrlDirty || intranetUsernameDirty || intranetPasswordChanged
-  const teableDraftDirty = teableUrlDirty || teableTokenChanged
+  const databaseDraftDirty = databaseUrlDirty || databaseTokenChanged
   const feishuDraftDirty =
     feishuAppIdDirty ||
     feishuAppSecretChanged ||
@@ -485,44 +485,44 @@ export function SettingsPage({ search = window.location.search }: { search?: str
   }
 
   // --- Teable 数据库 ---
-  const handleTestTeable = async () => {
+  const handleTestDatabase = async () => {
     if (busyOp) return
-    const cleanedUrl = cleanEndpointInput(teableUrl)
-    setTeableUrl(cleanedUrl)
-    if (teableTokenChanged && !teableToken.trim()) {
+    const cleanedUrl = cleanEndpointInput(databaseUrl)
+    setDatabaseUrl(cleanedUrl)
+    if (databaseTokenChanged && !databaseToken.trim()) {
       const err = { summary: '请输入有效的数据库 API 令牌后重试。', detail: '已修改 API 令牌但当前输入为空。' }
-      setTeableTestFeedback(null)
-      setTeableError(err)
+      setDatabaseTestFeedback(null)
+      setDatabaseError(err)
       setConnectionError('teable', err)
       setActiveDialog('teable')
       return
     }
     setBusyOp('data.testConnection')
     setChecking('teable', true)
-    setTeableTestFeedback(null)
-    setTeableError(null)
+    setDatabaseTestFeedback(null)
+    setDatabaseError(null)
     setConnectionError('teable', null)
     const started = performance.now()
     try {
       const res = await testDataConnection({
         serverUrl: cleanedUrl,
-        token: teableTokenChanged ? teableToken : '',
-        tokenChanged: teableTokenChanged,
+        token: databaseTokenChanged ? databaseToken : '',
+        tokenChanged: databaseTokenChanged,
       })
       const elapsedMs = Math.max(1, Math.round(performance.now() - started))
-      setTeableTestFeedback({ ok: res.succeeded, message: res.message })
+      setDatabaseTestFeedback({ ok: res.succeeded, message: res.message })
       if (res.succeeded) {
         setTeableLatencyMs(elapsedMs)
       } else {
         const err = { summary: '连接数据库失败，请核对实例地址与 API 令牌。', detail: res.message }
-        setTeableError(err)
+        setDatabaseError(err)
         setConnectionError('teable', err)
         setActiveDialog('teable')
       }
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '连接测试失败，请重试。'
       const err = { summary: '连接测试失败，请检查网络与服务状态。', detail: msg }
-      setTeableError(err)
+      setDatabaseError(err)
       setConnectionError('teable', err)
       setActiveDialog('teable')
     } finally {
@@ -531,14 +531,14 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     }
   }
 
-  const handleSaveTeable = async (operation: 'settings.saveConnection' | 'settings.refreshDataSources') => {
+  const handleSaveDatabase = async (operation: 'settings.saveConnection' | 'settings.refreshDataSources') => {
     if (busyOp) return
-    const cleanedUrl = cleanEndpointInput(teableUrl)
-    setTeableUrl(cleanedUrl)
+    const cleanedUrl = cleanEndpointInput(databaseUrl)
+    setDatabaseUrl(cleanedUrl)
     setBusyOp(operation)
     setChecking('teable', true)
-    setTeableTestFeedback(null)
-    setTeableError(null)
+    setDatabaseTestFeedback(null)
+    setDatabaseError(null)
     setConnectionError('teable', null)
     const started = performance.now()
     try {
@@ -546,22 +546,22 @@ export function SettingsPage({ search = window.location.search }: { search?: str
         operation,
         {
           serverUrl: cleanedUrl,
-          token: teableTokenChanged ? teableToken : '',
-          rootPageId: teableRootPageId,
+          token: databaseTokenChanged ? databaseToken : '',
+          rootPageId: databaseRootPageId,
         },
         60000,
       )
       setTeableLatencyMs(Math.max(1, Math.round(performance.now() - started)))
       applySettingsResult(result, true)
       if (operation === 'settings.saveConnection') {
-        setTeableToken('')
-        setTeableTokenChanged(false)
-        setTeableUrlDirty(false)
+        setDatabaseToken('')
+        setDatabaseTokenChanged(false)
+        setDatabaseUrlDirty(false)
       }
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '保存数据库连接失败，请重试。'
       const err = { summary: '无法保存数据库连接，请检查地址与令牌后重试。', detail: msg }
-      setTeableError(err)
+      setDatabaseError(err)
       setConnectionError('teable', err)
       setActiveDialog('teable')
     } finally {
@@ -570,11 +570,11 @@ export function SettingsPage({ search = window.location.search }: { search?: str
     }
   }
 
-  const handleClearTeable = async () => {
+  const handleClearDatabase = async () => {
     if (busyOp) return
     setBusyOp('settings.saveConnection')
-    setTeableError(null)
-    setTeableTestFeedback(null)
+    setDatabaseError(null)
+    setDatabaseTestFeedback(null)
     setConnectionError('teable', null)
     try {
       const result = await invoke<SettingsResult>(
@@ -583,16 +583,16 @@ export function SettingsPage({ search = window.location.search }: { search?: str
         60000,
       )
       applySettingsResult(result, true)
-      setTeableUrl('')
-      setTeableToken('')
-      setTeableTokenChanged(false)
-      setTeableUrlDirty(false)
+      setDatabaseUrl('')
+      setDatabaseToken('')
+      setDatabaseTokenChanged(false)
+      setDatabaseUrlDirty(false)
       setTeableLatencyMs(null)
       toast.success('已清空数据库本地凭据。')
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : '清空凭据失败，请重试。'
       const err = { summary: '清空数据库凭据失败，请重试。', detail: msg }
-      setTeableError(err)
+      setDatabaseError(err)
       setConnectionError('teable', err)
       setActiveDialog('teable')
     } finally {
@@ -705,7 +705,7 @@ export function SettingsPage({ search = window.location.search }: { search?: str
       : null)
   const tencentChecking = connections.tencent.status === 'checking'
   const intranetChecking = connections.intranet.status === 'checking'
-  const teableChecking = connections.teable.status === 'checking'
+  const databaseChecking = connections.teable.status === 'checking'
 
   if (isRulesSubPage) {
     return (
@@ -837,10 +837,10 @@ export function SettingsPage({ search = window.location.search }: { search?: str
               type="button"
               data-settings-item="teable"
               aria-label="查看数据库详情"
-              disabled={teableChecking}
+              disabled={databaseChecking}
               onClick={() => {
                 if (connections.teable.status === 'unconfigured') {
-                  openConfigureDialog('teable', teableInputRef)
+                  openConfigureDialog('teable', databaseInputRef)
                 } else {
                   setActiveDialog('teable')
                 }
@@ -1221,22 +1221,22 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                 <span className="block font-medium text-foreground">实例地址</span>
                 <span className="block text-muted-foreground">本机实例允许 HTTP，远程实例使用 HTTPS</span>
                 <Input
-                  ref={teableInputRef}
+                  ref={databaseInputRef}
                   aria-label="实例地址"
-                  value={teableUrl}
+                  value={databaseUrl}
                   placeholder="https://db.example.com"
                   className="pa-settings-control border-border-strong bg-input font-mono text-xs"
                   onChange={e => {
-                    setTeableUrlDirty(true)
-                    setTeableUrl(e.target.value)
+                    setDatabaseUrlDirty(true)
+                    setDatabaseUrl(e.target.value)
                   }}
-                  onBlur={e => setTeableUrl(cleanEndpointInput(e.target.value))}
+                  onBlur={e => setDatabaseUrl(cleanEndpointInput(e.target.value))}
                   onPaste={e => {
                     const pasted = e.clipboardData.getData('text')
                     if (pasted) {
                       e.preventDefault()
-                      setTeableUrlDirty(true)
-                      setTeableUrl(cleanEndpointInput(pasted))
+                      setDatabaseUrlDirty(true)
+                      setDatabaseUrl(cleanEndpointInput(pasted))
                     }
                   }}
                 />
@@ -1245,13 +1245,13 @@ export function SettingsPage({ search = window.location.search }: { search?: str
               <label className="block space-y-1.5">
                 <span className="block font-medium text-foreground">根页面 ID</span>
                 <Input
-                  ref={teableInputRef}
+                  ref={databaseInputRef}
                   aria-label="根页面 ID"
-                  value={teableRootPageId}
+                  value={databaseRootPageId}
                   className="pa-settings-control border-border-strong bg-input font-mono text-xs"
                   onChange={e => {
-                    setTeableUrlDirty(true)
-                    setTeableRootPageId(e.target.value)
+                    setDatabaseUrlDirty(true)
+                    setDatabaseRootPageId(e.target.value)
                   }}
                 />
               </label>
@@ -1266,20 +1266,20 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                 placeholder="输入 API 令牌"
                 className="pa-settings-control border-border-strong bg-input text-xs"
                 value={
-                  teableTokenChanged
-                    ? teableToken
+                  databaseTokenChanged
+                    ? databaseToken
                     : settingsState?.notion.configured
                       ? MASKED_CREDENTIAL
                       : ''
                 }
                 onFocus={e => {
-                  if (!teableTokenChanged && settingsState?.notion.configured) {
+                  if (!databaseTokenChanged && settingsState?.notion.configured) {
                     e.currentTarget.select()
                   }
                 }}
                 onChange={e => {
-                  setTeableTokenChanged(true)
-                  setTeableToken(e.target.value)
+                  setDatabaseTokenChanged(true)
+                  setDatabaseToken(e.target.value)
                 }}
               />
             </label>
@@ -1294,21 +1294,21 @@ export function SettingsPage({ search = window.location.search }: { search?: str
               <span className="text-muted-foreground">引用模块</span>
               <ModuleReferenceTags modules={GLOBAL_CONNECTION_MODULES.teable} />
             </div>
-            {teableTestFeedback && (
-              <p role="status" className={cn('m-0 text-xs', teableTestFeedback.ok ? 'text-ok-text' : 'text-danger-text')}>
-                {teableTestFeedback.message}
+            {databaseTestFeedback && (
+              <p role="status" className={cn('m-0 text-xs', databaseTestFeedback.ok ? 'text-ok-text' : 'text-danger-text')}>
+                {databaseTestFeedback.message}
               </p>
             )}
-            {teableError && <InlineErrorBanner error={teableError} />}
+            {databaseError && <InlineErrorBanner error={databaseError} />}
           </div>
           <DialogFooter className="flex-wrap items-center justify-between gap-2 sm:justify-between">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              disabled={!!busyOp || teableChecking}
+              disabled={!!busyOp || databaseChecking}
               className="h-7 px-2.5 text-xs text-danger-text hover:text-danger-text"
-              onClick={() => void handleClearTeable()}
+              onClick={() => void handleClearDatabase()}
             >
               清空凭据
             </Button>
@@ -1317,9 +1317,9 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={!!busyOp || teableChecking}
+                disabled={!!busyOp || databaseChecking}
                 className="h-7 border-border-strong bg-surface-control px-3 text-xs"
-                onClick={() => void handleTestTeable()}
+                onClick={() => void handleTestDatabase()}
               >
                 测试连接
               </Button>
@@ -1327,22 +1327,22 @@ export function SettingsPage({ search = window.location.search }: { search?: str
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={!!busyOp || teableChecking}
+                disabled={!!busyOp || databaseChecking}
                 className="h-7 border-border-strong bg-surface-control px-3 text-xs"
-                onClick={() => void handleSaveTeable('settings.refreshDataSources')}
+                onClick={() => void handleSaveDatabase('settings.refreshDataSources')}
               >
                 刷新数据源
               </Button>
               <Button
                 type="button"
-                variant={teableDraftDirty ? 'default' : 'outline'}
+                variant={databaseDraftDirty ? 'default' : 'outline'}
                 size="sm"
-                disabled={!teableDraftDirty || !!busyOp || teableChecking}
+                disabled={!databaseDraftDirty || !!busyOp || databaseChecking}
                 className={cn(
                   'h-7 px-3 text-xs',
-                  !teableDraftDirty && 'border-border-strong bg-surface-control',
+                  !databaseDraftDirty && 'border-border-strong bg-surface-control',
                 )}
-                onClick={() => void handleSaveTeable('settings.saveConnection')}
+                onClick={() => void handleSaveDatabase('settings.saveConnection')}
               >
                 保存并连接
               </Button>

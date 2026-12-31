@@ -459,19 +459,19 @@ public sealed partial class OperationDispatcher
         var hasProfile = false;
         if (profileResolver is not null)
         {
-            profile = profileResolver(DataConnectionStore.DefaultTeableConnectionId);
+            profile = profileResolver(DataConnectionStore.DefaultConnectionId);
             hasProfile = profile is not null &&
                          !string.IsNullOrWhiteSpace(profile.Endpoint) &&
-                         (!string.Equals(profile.ProviderType, "teable", StringComparison.OrdinalIgnoreCase) ||
+                         (!string.Equals(profile.ProviderType, AppServices.DefaultDataProviderType, StringComparison.OrdinalIgnoreCase) ||
                           !string.IsNullOrWhiteSpace(profile.Secret));
         }
         else
         {
             var connections = AppServices.CreateDataConnectionStore();
-            hasProfile = connections.TryGetRuntimeProfile(DataConnectionStore.DefaultTeableConnectionId, out profile) &&
+            hasProfile = connections.TryGetRuntimeProfile(DataConnectionStore.DefaultConnectionId, out profile) &&
                          profile is not null &&
                          !string.IsNullOrWhiteSpace(profile.Endpoint) &&
-                         (!string.Equals(profile.ProviderType, "teable", StringComparison.OrdinalIgnoreCase) ||
+                         (!string.Equals(profile.ProviderType, AppServices.DefaultDataProviderType, StringComparison.OrdinalIgnoreCase) ||
                           !string.IsNullOrWhiteSpace(profile.Secret));
         }
 
@@ -559,7 +559,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var sanitized = TeableDataProvider.SanitizeError(ex.Message, profile.Secret);
+            var sanitized = DataErrorSanitizer.Sanitize(ex.Message, profile.Secret);
             return new GroupSubmissionCatalogContext(
                 [],
                 CatalogStatus: "error",

@@ -325,7 +325,7 @@ public sealed class GroupSubmissionPreflightService
         }
 
         var connectionId = string.IsNullOrWhiteSpace(source.ConnectionId)
-            ? DataConnectionStore.DefaultTeableConnectionId
+            ? DataConnectionStore.DefaultConnectionId
             : source.ConnectionId.Trim();
         var profile = _profileResolver(connectionId);
         if (profile is null)
@@ -388,13 +388,13 @@ public sealed class GroupSubmissionPreflightService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var msg = TeableDataProvider.SanitizeError(ex.Message, profile.Secret);
+            var msg = DataErrorSanitizer.Sanitize(ex.Message, profile.Secret);
             return new("error", new("error", null, null, 0, Message: msg), "DataFetchFailed", msg);
         }
 
         if (!result.Succeeded)
         {
-            var sanitized = TeableDataProvider.SanitizeError(result.Message, profile.Secret);
+            var sanitized = DataErrorSanitizer.Sanitize(result.Message, profile.Secret);
             if (string.Equals(result.Status, "needs_rebind", StringComparison.Ordinal))
             {
                 return new(

@@ -12,16 +12,16 @@ public sealed partial class OperationDispatcher
     {
         var resolvedProviders = providers ?? AppServices.DataProviders;
         var connections = AppServices.CreateDataConnectionStore();
-        var teable = TeableSettingsStore.Load();
+        var defaultConfigured = DataConnectionStore.IsDefaultConnectionConfigured();
 
         var items = connections.ListProfiles().Select(profile =>
         {
-            var isDefaultTeable = string.Equals(
+            var isDefault = string.Equals(
                 profile.ConnectionId,
-                DataConnectionStore.DefaultTeableConnectionId,
+                DataConnectionStore.DefaultConnectionId,
                 StringComparison.OrdinalIgnoreCase);
-            var configured = isDefaultTeable
-                ? !string.IsNullOrWhiteSpace(teable.ServerUrl) && !string.IsNullOrWhiteSpace(teable.Token)
+            var configured = isDefault
+                ? defaultConfigured
                 : !string.IsNullOrWhiteSpace(profile.Endpoint);
             var capabilities = resolvedProviders.TryGet(profile.ProviderType, out var provider) && provider is not null
                 ? provider.Capabilities
@@ -51,14 +51,14 @@ public sealed partial class OperationDispatcher
 
         var connectionId = ReadString(payload, "connectionId").Trim();
         if (string.IsNullOrWhiteSpace(connectionId))
-            connectionId = DataConnectionStore.DefaultTeableConnectionId;
+            connectionId = DataConnectionStore.DefaultConnectionId;
 
         connections.TryGetRuntimeProfile(connectionId, out var storedProfile);
 
         var providerType = FirstNonEmpty(
             ReadString(payload, "providerType"),
             storedProfile?.ProviderType,
-            "teable");
+            AppServices.DefaultDataProviderType);
         var endpoint = FirstNonEmpty(
             ReadString(payload, "serverUrl"),
             ReadString(payload, "endpoint"),
@@ -89,7 +89,7 @@ public sealed partial class OperationDispatcher
     {
         var connectionId = ReadString(payload, "connectionId").Trim();
         if (string.IsNullOrWhiteSpace(connectionId))
-            connectionId = DataConnectionStore.DefaultTeableConnectionId;
+            connectionId = DataConnectionStore.DefaultConnectionId;
 
         var connections = AppServices.CreateDataConnectionStore();
         var profile = RequireRuntimeProfile(connections, connectionId);
@@ -123,7 +123,7 @@ public sealed partial class OperationDispatcher
 
         var connectionId = ReadString(payload, "connectionId").Trim();
         if (string.IsNullOrWhiteSpace(connectionId))
-            connectionId = DataConnectionStore.DefaultTeableConnectionId;
+            connectionId = DataConnectionStore.DefaultConnectionId;
 
         var profile = RequireRuntimeProfile(connections, connectionId);
         var provider = resolvedProviders.Get(profile.ProviderType);
@@ -139,7 +139,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw new InvalidOperationException(TeableDataProvider.SanitizeError(ex.Message, profile.Secret));
+            throw new InvalidOperationException(DataErrorSanitizer.Sanitize(ex.Message, profile.Secret));
         }
 
         var visibility = visibilityStore.ReconcileWithCatalog(catalog);
@@ -162,7 +162,7 @@ public sealed partial class OperationDispatcher
     {
         var connectionId = ReadString(payload, "connectionId").Trim();
         if (string.IsNullOrWhiteSpace(connectionId))
-            connectionId = DataConnectionStore.DefaultTeableConnectionId;
+            connectionId = DataConnectionStore.DefaultConnectionId;
 
         var mode = DataTableVisibilityModes.Normalize(ReadString(payload, "mode"));
         var entries = new List<VisibleTableEntry>();
@@ -211,7 +211,7 @@ public sealed partial class OperationDispatcher
 
         var connectionId = ReadString(payload, "connectionId").Trim();
         if (string.IsNullOrWhiteSpace(connectionId))
-            connectionId = DataConnectionStore.DefaultTeableConnectionId;
+            connectionId = DataConnectionStore.DefaultConnectionId;
 
         var dateFieldId = ReadString(payload, "dateFieldId").Trim();
         var startText = ReadString(payload, "startDate").Trim();
@@ -374,7 +374,7 @@ public sealed partial class OperationDispatcher
         var timer = Stopwatch.StartNew();
         var connectionId = ReadString(payload, "connectionId").Trim();
         if (string.IsNullOrWhiteSpace(connectionId))
-            connectionId = DataConnectionStore.DefaultTeableConnectionId;
+            connectionId = DataConnectionStore.DefaultConnectionId;
 
         var modeText = ReadString(payload, "mode").Trim().ToLowerInvariant();
         var mode = string.IsNullOrWhiteSpace(modeText) ? "keyword" : modeText;
@@ -430,7 +430,7 @@ public sealed partial class OperationDispatcher
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw new InvalidOperationException(TeableDataProvider.SanitizeError(ex.Message, profile.Secret));
+            throw new InvalidOperationException(DataErrorSanitizer.Sanitize(ex.Message, profile.Secret));
         }
 
         var targets = BuildQuickLookupTargets(
@@ -475,7 +475,7 @@ public sealed partial class OperationDispatcher
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                var message = TeableDataProvider.SanitizeError(ex.Message, profile.Secret);
+                var message = DataErrorSanitizer.Sanitize(ex.Message, profile.Secret);
                 outcomes[index] = new QuickLookupTargetOutcome(target, Result: null, ErrorMessage: message);
             }
             finally
@@ -490,7 +490,7 @@ public sealed partial class OperationDispatcher
             if (single.ErrorMessage is not null)
                 throw new InvalidOperationException(single.ErrorMessage);
             if (single.Result is not null && !single.Result.Succeeded)
-                throw new InvalidOperationException(TeableDataProvider.SanitizeError(single.Result.Message, profile.Secret));
+                throw new InvalidOperationException(DataErrorSanitizer.Sanitize(single.Result.Message, profile.Secret));
         }
 
         var groups = new List<QuickLookupGroupDto>();
@@ -511,7 +511,7 @@ public sealed partial class OperationDispatcher
                 warnings.Add(new(
                     outcome.Target.Table.TableId,
                     outcome.Target.Table.DisplayName,
-                    TeableDataProvider.SanitizeError(result.Message, profile.Secret)));
+                    DataErrorSanitizer.Sanitize(result.Message, profile.Secret)));
                 continue;
             }
 
@@ -617,7 +617,7 @@ public sealed partial class OperationDispatcher
         if (!connections.TryGetRuntimeProfile(connectionId, out var profile) ||
             profile is null ||
             string.IsNullOrWhiteSpace(profile.Endpoint) ||
-            (string.Equals(profile.ProviderType, "teable", StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(profile.ProviderType, AppServices.DefaultDataProviderType, StringComparison.OrdinalIgnoreCase) &&
              string.IsNullOrWhiteSpace(profile.Secret)))
         {
             throw new InvalidOperationException("请先在“连接”设置中配置并保存数据库连接。");

@@ -28,10 +28,10 @@ public sealed class ProductionCuttingRecordsService
     private static readonly IReadOnlySet<string> AllowedSyncStatuses =
         new HashSet<string>(["已同步", "未同步", "同步失败", "状态未知"], StringComparer.Ordinal);
 
-    private readonly Func<DataConnectionProfile, IProductionCuttingTeableGateway> _gatewayFactory;
+    private readonly Func<DataConnectionProfile, IProductionCuttingDataGateway> _gatewayFactory;
 
     public ProductionCuttingRecordsService(
-        Func<DataConnectionProfile, IProductionCuttingTeableGateway>? gatewayFactory = null)
+        Func<DataConnectionProfile, IProductionCuttingDataGateway>? gatewayFactory = null)
     {
         _gatewayFactory = gatewayFactory ?? (profile => new TeableClientCuttingGateway(profile));
     }
@@ -219,7 +219,7 @@ public sealed class ProductionCuttingRecordsService
         catch (Exception ex)
         {
             throw new InvalidOperationException(
-                $"读取下料记录失败：{TeableDataProvider.SanitizeError(ex.Message, profile.Secret)}");
+                $"读取下料记录失败：{DataErrorSanitizer.Sanitize(ex.Message, profile.Secret)}");
         }
     }
 
@@ -289,7 +289,7 @@ public sealed class ProductionCuttingRecordsService
     }
 
     private static async Task<Dictionary<string, string>> TryLoadProjectNamesAsync(
-        IProductionCuttingTeableGateway gateway,
+        IProductionCuttingDataGateway gateway,
         string projectTableId,
         HashSet<string> targetIds,
         CancellationToken cancellationToken)

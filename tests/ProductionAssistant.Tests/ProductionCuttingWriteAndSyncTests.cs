@@ -27,7 +27,7 @@ public sealed class ProductionCuttingWriteAndSyncTests : IDisposable
     private static DataConnectionProfile CreateTestProfile() =>
         new("teable-default", "Teable", "teable", "https://teable.example.invalid", "test-token-value");
 
-    private sealed class MockTeableGateway : IProductionCuttingTeableGateway
+    private sealed class MockTeableGateway : IProductionCuttingDataGateway
     {
         public Dictionary<string, JsonArray> FieldsByTable { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, JsonObject> RecordsByTable { get; } = new(StringComparer.Ordinal);
@@ -932,7 +932,7 @@ public sealed class ProductionCuttingWriteAndSyncTests : IDisposable
         Assert.False(registry.HasActiveOperation("intranet.syncRow"));
     }
 
-    private sealed class RetryFlakyPatchGateway(int failCount) : IProductionCuttingTeableGateway
+    private sealed class RetryFlakyPatchGateway(int failCount) : IProductionCuttingDataGateway
     {
         public Dictionary<string, JsonArray> FieldsByTable { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, JsonObject> SingleRecordsByKey { get; } = new(StringComparer.Ordinal);
