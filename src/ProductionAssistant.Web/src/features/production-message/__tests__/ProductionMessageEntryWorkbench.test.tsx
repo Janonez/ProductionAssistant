@@ -1385,4 +1385,377 @@ describe('ProductionMessageEntryWorkbench', () => {
 
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')?.getAttribute('data-match-confidence')).toBe('unmatched')
   })
+
+  it('preserves alias-matched draft without flashing unmatched when serviceReady transitions and lexicon resolves before projects', async () => {
+    localStorage.setItem(
+      PRODUCTION_MSG_DRAFT_KEY,
+      JSON.stringify({
+        text: '1.1下料今日双班，计划切割青岛门机项目钢板6张67吨',
+        updatedAt: '2026-12-31T08:00:00.000Z',
+        rows: [
+          {
+            id: 'draft-row-1',
+            src: '1.1下料今日双班，计划切割青岛门机项目钢板6张67吨',
+            lineIdx: 0,
+            manual: false,
+            selected: false,
+            date: '2027-01-01',
+            biz: '下料',
+            shift: '双班',
+            proj: '70126010 - 青岛港 - 岸桥1号',
+            projId: 'recProj4',
+            matchConfidence: 'auto',
+            n: '6',
+            w: '67',
+            dirtyFields: {},
+            spans: {},
+            rawQueries: { proj: '青岛门机' },
+            matchedBy: { proj: 'alias' },
+            matchedAliasId: { proj: 'alias-qd-1' },
+          },
+        ],
+      }),
+    )
+
+    let resolveSchema!: (val: unknown) => void
+    const schemaPromise = new Promise((resolve) => {
+      resolveSchema = resolve
+    })
+
+    invokeMock.mockImplementation(async (op: string) => {
+      if (op === 'production.lexicon.get') {
+        return {
+          lexicon: {
+            schemaVersion: 1,
+            updatedAt: '2026-12-31T00:00:00Z',
+            aliases: [
+              {
+                id: 'alias-qd-1',
+                scope: 'project',
+                normalizedKey: '青岛门机',
+                rawSample: '青岛门机',
+                targetId: 'recProj4',
+                targetLabelSnapshot: '70126010 - 青岛港 - 岸桥1号',
+                hitCount: 1,
+                createdAt: '2026-12-31T00:00:00Z',
+                updatedAt: '2026-12-31T00:00:00Z',
+              },
+            ],
+            stopwords: [],
+          },
+        }
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return schemaPromise
+      }
+      return {}
+    })
+
+    // Phase 1: Sidecar starting up (serviceReady = false)
+    await act(async () => {
+      root.render(
+        <LocalDataProvider>
+          <PageActiveProvider active={true}>
+            <RouteParamsProvider params={{}}>
+              <ProductionMessagePage serviceReady={false} />
+            </RouteParamsProvider>
+          </PageActiveProvider>
+        </LocalDataProvider>,
+      )
+    })
+
+    const comboboxPhase1 = container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')!
+    expect(comboboxPhase1.getAttribute('aria-invalid')).toBeNull()
+    expect(comboboxPhase1.textContent).toContain('70126010 - 青岛港 - 岸桥1号')
+    expect(comboboxPhase1.querySelector('[data-alias-badge="true"]')?.textContent).toBe('记忆')
+    expect(container.textContent).toContain('异常 0')
+    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull()
+    const submitPhase1 = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('写入'),
+    )!
+    expect(submitPhase1.disabled).toBe(true)
+
+    // Phase 2: serviceReady = true, lexicon resolves while checkSchema is still pending
+    await act(async () => {
+      root.render(
+        <LocalDataProvider>
+          <PageActiveProvider active={true}>
+            <RouteParamsProvider params={{}}>
+              <ProductionMessagePage serviceReady={true} />
+            </RouteParamsProvider>
+          </PageActiveProvider>
+        </LocalDataProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const comboboxPhase2 = container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')!
+    expect(comboboxPhase2.getAttribute('aria-invalid')).toBeNull()
+    expect(comboboxPhase2.textContent).toContain('70126010 - 青岛港 - 岸桥1号')
+    expect(comboboxPhase2.querySelector('[data-alias-badge="true"]')?.textContent).toBe('记忆')
+    expect(container.textContent).toContain('异常 0')
+    expect(JSON.parse(localStorage.getItem(PRODUCTION_MSG_DRAFT_KEY) || '{}').rows[0].projId).toBe('recProj4')
+
+    // Phase 3: checkSchema resolves with projects
+    await act(async () => {
+      resolveSchema({
+        state: 'ready',
+        message: 'ok',
+        derivedProjectTable: {
+          tableId: 'tblProj',
+          tableName: '项目',
+          baseId: 'bse1',
+          baseName: '生产管理',
+          linkFieldId: 'fldLink',
+          linkFieldName: '项目',
+          resolvedRoles: {},
+        },
+        cuttingColumns: [],
+        projectColumns: [],
+        projects: [
+          { id: 'recProj4', name: '70126010 - 青岛港 - 岸桥1号', workOrder: '70126010', customer: '青岛港', product: '岸桥1号', status: '生产' },
+        ],
+        intranetConfigExists: true,
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const comboboxPhase3 = container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')!
+    expect(comboboxPhase3.getAttribute('aria-invalid')).toBeNull()
+    expect(comboboxPhase3.getAttribute('data-match-confidence')).toBe('auto')
+    expect(comboboxPhase3.querySelector('[data-alias-badge="true"]')?.textContent).toBe('记忆')
+    expect(container.querySelector('[aria-label="正在加载项目主表"]')).toBeNull()
+    const submitPhase3 = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('写入并同步 1 条'),
+    )!
+    expect(submitPhase3.disabled).toBe(false)
+  })
+
+  it('preserves alias-matched draft without wiping it when projects resolve before lexicon (reverse race)', async () => {
+    localStorage.setItem(
+      PRODUCTION_MSG_DRAFT_KEY,
+      JSON.stringify({
+        text: '1.1下料今日双班，计划切割青岛门机项目钢板6张67吨',
+        updatedAt: '2026-12-31T08:00:00.000Z',
+        rows: [
+          {
+            id: 'draft-row-rev',
+            src: '1.1下料今日双班，计划切割青岛门机项目钢板6张67吨',
+            lineIdx: 0,
+            manual: false,
+            selected: false,
+            date: '2027-01-01',
+            biz: '下料',
+            shift: '双班',
+            proj: '70126010 - 青岛港 - 岸桥1号',
+            projId: 'recProj4',
+            matchConfidence: 'auto',
+            n: '6',
+            w: '67',
+            dirtyFields: {},
+            spans: {},
+            rawQueries: { proj: '青岛门机' },
+            matchedBy: { proj: 'alias' },
+            matchedAliasId: { proj: 'alias-qd-1' },
+          },
+        ],
+      }),
+    )
+
+    let resolveLexicon!: (val: unknown) => void
+    const lexiconPromise = new Promise((resolve) => {
+      resolveLexicon = resolve
+    })
+
+    invokeMock.mockImplementation(async (op: string) => {
+      if (op === 'production.lexicon.get') {
+        return lexiconPromise
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLink',
+            linkFieldName: '项目',
+            resolvedRoles: {},
+          },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj4', name: '70126010 - 青岛港 - 岸桥1号', workOrder: '70126010', customer: '青岛港', product: '岸桥1号', status: '生产' },
+          ],
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    await renderPage()
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Projects have resolved, but lexicon is still pending: draft must not be wiped to unmatched
+    const comboboxPending = container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')!
+    expect(comboboxPending.getAttribute('aria-invalid')).toBeNull()
+    expect(comboboxPending.getAttribute('data-match-confidence')).toBe('auto')
+    expect(comboboxPending.textContent).toContain('70126010 - 青岛港 - 岸桥1号')
+    expect(container.textContent).toContain('异常 0')
+    const submitPending = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('写入'),
+    )!
+    expect(submitPending.disabled).toBe(true)
+    expect(JSON.parse(localStorage.getItem(PRODUCTION_MSG_DRAFT_KEY) || '{}').rows[0].projId).toBe('recProj4')
+
+    // Now lexicon resolves
+    await act(async () => {
+      resolveLexicon({
+        lexicon: {
+          schemaVersion: 1,
+          updatedAt: '2026-12-31T00:00:00Z',
+          aliases: [
+            {
+              id: 'alias-qd-1',
+              scope: 'project',
+              normalizedKey: '青岛门机',
+              rawSample: '青岛门机',
+              targetId: 'recProj4',
+              targetLabelSnapshot: '70126010 - 青岛港 - 岸桥1号',
+              hitCount: 1,
+              createdAt: '2026-12-31T00:00:00Z',
+              updatedAt: '2026-12-31T00:00:00Z',
+            },
+          ],
+          stopwords: [],
+        },
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const comboboxReady = container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')!
+    expect(comboboxReady.getAttribute('aria-invalid')).toBeNull()
+    expect(comboboxReady.getAttribute('data-match-confidence')).toBe('auto')
+    expect(comboboxReady.querySelector('[data-alias-badge="true"]')?.textContent).toBe('记忆')
+    expect(container.querySelector('[aria-label="正在加载项目主表"]')).toBeNull()
+    const submitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('写入并同步 1 条'),
+    )!
+    expect(submitBtn.disabled).toBe(false)
+  })
+
+  it('settles hydration and resolves non-alias rows when lexicon load fails after projects resolve', async () => {
+    localStorage.setItem(
+      PRODUCTION_MSG_DRAFT_KEY,
+      JSON.stringify({
+        text: '12.18下料双班切割新疆新业气化炉项目2张16吨',
+        updatedAt: '2026-12-31T08:00:00.000Z',
+        rows: [
+          {
+            id: 'draft-row-fail-lex',
+            src: '12.18下料双班切割新疆新业气化炉项目2张16吨',
+            lineIdx: 0,
+            manual: false,
+            selected: false,
+            date: '2026-12-18',
+            biz: '下料',
+            shift: '双班',
+            proj: '新疆新业气化炉',
+            projId: undefined,
+            matchConfidence: 'unmatched',
+            n: '2',
+            w: '16',
+            dirtyFields: {},
+            spans: {},
+          },
+        ],
+      }),
+    )
+
+    let rejectLexicon!: (err: Error) => void
+    const lexiconPromise = new Promise((_, reject) => {
+      rejectLexicon = reject
+    })
+
+    invokeMock.mockImplementation(async (op: string) => {
+      if (op === 'production.lexicon.get') {
+        return lexiconPromise
+      }
+      if (op === 'production.getBindings') {
+        return {
+          configured: true,
+          catalogStatus: 'live',
+          cutting: { bound: true, tableId: 'tblCut', name: '下料产量记录', path: '生产管理/下料产量记录' },
+          projectMaster: { bound: true, tableId: 'tblProj', name: '项目', baseId: 'bse1', baseName: '生产管理' },
+          selected: { cutting: 'tblCut', projectMaster: 'tblProj' },
+        }
+      }
+      if (op === 'production.checkSchema') {
+        return {
+          state: 'ready',
+          message: 'ok',
+          derivedProjectTable: {
+            tableId: 'tblProj',
+            tableName: '项目',
+            baseId: 'bse1',
+            baseName: '生产管理',
+            linkFieldId: 'fldLink',
+            linkFieldName: '项目',
+            resolvedRoles: {},
+          },
+          cuttingColumns: [],
+          projectColumns: [],
+          projects: [
+            { id: 'recProj1', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业', product: '气化炉', status: '生产' },
+          ],
+          intranetConfigExists: true,
+        }
+      }
+      return {}
+    })
+
+    await renderPage()
+    await act(async () => {
+      rejectLexicon(new Error('Lexicon read failed'))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(container.querySelector('[aria-label="正在加载项目主表"]')).toBeNull()
+    const combobox = container.querySelector<HTMLButtonElement>('button[aria-label="项目"]')!
+    expect(combobox.getAttribute('data-match-confidence')).toBe('auto')
+    expect(combobox.textContent).toContain('新疆新业气化炉')
+    const submitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('写入并同步 1 条'),
+    )!
+    expect(submitBtn.disabled).toBe(false)
+  })
 })

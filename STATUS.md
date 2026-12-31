@@ -8,9 +8,8 @@
 
 ## 下次入口
 
-1. **生产消息 Span 解析引擎 + 词库记忆闭环 PR 合并（待确认）**：Slice 1–4 已完成本地提交与全量门禁、真机 Development 包冒烟验收，待确认推 PR（建议 squash 合并至 `main`）。
-2. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）、生产消息重构切片（PM0–PM6）与「全仓数据库去品牌化 + 更名 Metis」专项（阶段 1 + 阶段 2）均已全部完成；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
-3. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
+1. **老业务模块数据层迁移与生产消息方案调整（按需）**：集团填报写入稳定性专项（D3.1–D3.3）、生产消息重构切片（PM0–PM6）、生产消息 Span 解析引擎 + 词库记忆闭环（PR #162）与冷启动水合屏障修复均已完成；后续按需调整 [production-message-redesign.md](docs/production-message-redesign.md)，并视优先级推进仍依赖旧映射的老模块（日报、入库填报、每日焊接、`ReportCenterPage`、`PlanPdfPage`）。
+2. **正式版升级与对外发布（待专项确认）**：决定升级稳定版 `1.8.1` 时，按 [AGENTS.md](AGENTS.md) 流程更新版本号与 `CHANGELOG.md`，经确认后打标签、执行 `-SyncRelease` 并发布 Release。
 
 ## 待人工验收与待决策
 
@@ -21,6 +20,8 @@
 ## 归档
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
+
+- `2026-12-31`：修复生产消息带草稿冷启动瞬间误报「未识别」的根因缺陷：`validation.ts` 支持 `projectsPending` 延迟项目存在性校验并透传至 `StagingReviewTablePane.tsx` / `RawMessageEditorPane.tsx`；`ProductionMessagePage.tsx` 建立 `(projects, lexicon)` 水合屏障与 `tableProjectsLoading` 状态，消除项目列表与词库异步就绪竞态期间的破坏性重解析及草稿覆写；补充 `staging-sync.test.ts` 与 `ProductionMessageEntryWorkbench.test.tsx` 竞态集成单测。
 
 - `2026-12-31`：完成**生产消息 Span 无序解析引擎 + 词库记忆闭环（Slice 1–4）**：
   - **Slice 1（纯函数内核）**：新增 `normalization.ts`（NFKC + UTF-16 偏移映射）与 `lexicon-types.ts`，`parser.ts` 升级为基于 `claimed[]` 的 5 阶段无序 Span 消费流水线（含防日期/设备规格误切护栏、kg 换算、纯日期标题行向下继承），`entity-resolution.ts` 升级为精确 → 有效 `recXXXX` 别名 → 模糊打分 4 步瀑布流。

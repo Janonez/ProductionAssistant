@@ -35,6 +35,7 @@ export interface StagingReviewTablePaneProps {
   rows: StagingRow[]
   projects: ProjectOption[]
   projectsLoading: boolean
+  projectsPending?: boolean
   projectLoadError?: string
   projectLinkIssue?: string | null
   config: ProductionMsgConfig
@@ -71,6 +72,7 @@ export function StagingReviewTablePane({
   rows,
   projects,
   projectsLoading,
+  projectsPending,
   projectLoadError,
   projectLinkIssue,
   config,
@@ -99,25 +101,29 @@ export function StagingReviewTablePane({
   const tableContainerRef = useRef<HTMLDivElement | null>(null)
   const errorCursorRef = useRef(-1)
 
+  const isProjectsPending = projectsPending ?? projectsLoading
+
   const rowDiagnostics = useMemo(() => {
     const map = new Map<string, Partial<Record<EditableFieldKey, string>>>()
+    const options = { projectsPending: isProjectsPending }
     for (const row of rows) {
-      map.set(row.id, getRowDiagnostics(row, projects))
+      map.set(row.id, getRowDiagnostics(row, projects, options))
     }
     return map
-  }, [rows, projects])
+  }, [rows, projects, isProjectsPending])
 
   const readyCount = useMemo(
-    () => rows.filter((row) => isRowReady(row, projects)).length,
-    [rows, projects],
+    () => rows.filter((row) => isRowReady(row, projects, { projectsPending: isProjectsPending })).length,
+    [rows, projects, isProjectsPending],
   )
   const errorCount = rows.length - readyCount
 
   const visibleRows = useMemo(() => {
     if (filterMode === 'all') return rows
-    if (filterMode === 'error') return rows.filter((row) => !isRowReady(row, projects))
-    return rows.filter((row) => isRowReady(row, projects))
-  }, [rows, filterMode, projects])
+    const options = { projectsPending: isProjectsPending }
+    if (filterMode === 'error') return rows.filter((row) => !isRowReady(row, projects, options))
+    return rows.filter((row) => isRowReady(row, projects, options))
+  }, [rows, filterMode, projects, isProjectsPending])
 
   const selectedRows = useMemo(() => rows.filter((row) => row.selected), [rows])
   const hasAnySelected = selectedRows.length > 0
@@ -126,8 +132,8 @@ export function StagingReviewTablePane({
 
   const readyRowsToSubmit = useMemo(() => {
     const pool = hasAnySelected ? selectedRows : rows
-    return pool.filter((row) => isRowReady(row, projects))
-  }, [hasAnySelected, selectedRows, rows, projects])
+    return pool.filter((row) => isRowReady(row, projects, { projectsPending: isProjectsPending }))
+  }, [hasAnySelected, selectedRows, rows, projects, isProjectsPending])
 
   const totalWeight = useMemo(
     () =>
@@ -190,7 +196,7 @@ export function StagingReviewTablePane({
   }
 
   function handleSubmit() {
-    if (projectsLoading || readyRowsToSubmit.length === 0 || submitting) return
+    if (isProjectsPending || readyRowsToSubmit.length === 0 || submitting) return
     onSubmitReadyRows(readyRowsToSubmit)
   }
 
@@ -609,7 +615,7 @@ export function StagingReviewTablePane({
           type="button"
           size="sm"
           className="h-8 px-3.5 text-xs"
-          disabled={projectsLoading || readyRowsToSubmit.length === 0 || submitting}
+          disabled={isProjectsPending || readyRowsToSubmit.length === 0 || submitting}
           onClick={handleSubmit}
         >
           {submitting && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}

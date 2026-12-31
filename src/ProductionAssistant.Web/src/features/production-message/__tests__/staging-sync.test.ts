@@ -13,7 +13,7 @@ import { upsertProjectAlias } from '../lexicon-helpers'
 import { createEmptyLexicon } from '../lexicon-types'
 import { applyLexiconChangeToRows, markDirtyField, reconcileStagingRows, removeRowsFromText } from '../staging-sync'
 import type { ProjectOption, StagingRow } from '../types'
-import { isRowReady, validateField } from '../validation'
+import { getRowDiagnostics, isRowReady, validateField } from '../validation'
 
 const PROJECTS: ProjectOption[] = [
   { id: 'recProjA', name: '新疆新业气化炉', workOrder: 'WO-001', customer: '新疆新业' },
@@ -251,5 +251,31 @@ describe('production-message staging-sync, validation & draft-storage', () => {
     const afterRemoval = applyLexiconChangeToRows(afterAlias, PROJECTS, createEmptyLexicon(), new Date(2026, 11, 31))
     expect(afterRemoval[1].projId).toBeUndefined()
     expect(afterRemoval[1].matchConfidence).toBe('unmatched')
+  })
+
+  it('defers project-existence validation when projectsPending is true while keeping other field checks active', () => {
+    const base: StagingRow = {
+      id: 'r-pending',
+      src: '',
+      manual: false,
+      selected: false,
+      date: '2026-12-18',
+      biz: '下料',
+      shift: '双班',
+      proj: '青岛门机',
+      projId: undefined,
+      n: '2',
+      w: '16.5',
+      dirtyFields: {},
+      spans: {},
+    }
+
+    expect(validateField(base, 'proj', [], { projectsPending: true })).toBe('')
+    expect(validateField({ ...base, proj: '' }, 'proj', [], { projectsPending: true })).toBe('请选择项目')
+    expect(getRowDiagnostics({ ...base, n: '0' }, [], { projectsPending: true })).toEqual({
+      n: '张数须大于 0',
+    })
+    expect(isRowReady(base, [], { projectsPending: true })).toBe(true)
+    expect(isRowReady({ ...base, date: '2026-02-30' }, [], { projectsPending: true })).toBe(false)
   })
 })

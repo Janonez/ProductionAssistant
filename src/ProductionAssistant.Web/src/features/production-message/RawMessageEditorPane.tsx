@@ -15,6 +15,7 @@ export interface RawMessageEditorPaneProps {
   stripChatHeader: boolean
   filterMode: WorkbenchFilterMode
   projects: ProjectOption[]
+  projectsPending?: boolean
   focusedRowId: string | null
   focusedField: EditableFieldKey | null
   hoveredRowId: string | null
@@ -37,6 +38,7 @@ export function RawMessageEditorPane({
   stripChatHeader,
   filterMode,
   projects,
+  projectsPending = false,
   focusedRowId,
   focusedField,
   hoveredRowId,
@@ -165,8 +167,8 @@ export function RawMessageEditorPane({
             const dimmed = Boolean(
               row &&
                 filterMode !== 'all' &&
-                ((filterMode === 'error' && isRowReady(row, projects)) ||
-                  (filterMode === 'ready' && !isRowReady(row, projects))),
+                ((filterMode === 'error' && isRowReady(row, projects, { projectsPending })) ||
+                  (filterMode === 'ready' && !isRowReady(row, projects, { projectsPending }))),
             )
 
             return (

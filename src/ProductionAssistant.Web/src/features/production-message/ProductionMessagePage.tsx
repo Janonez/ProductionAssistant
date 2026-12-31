@@ -37,7 +37,6 @@ import { RawMessageEditorPane, type WorkbenchFilterMode } from './RawMessageEdit
 import { StagingReviewTablePane } from './StagingReviewTablePane'
 import {
   applyLexiconChangeToRows,
-  applyProjectResolutionToRows,
   markDirtyField,
   reconcileStagingRows,
   removeRowsFromText,
@@ -138,13 +137,20 @@ export default function ProductionMessagePage({
 
   const projectsRef = useRef(projects)
   projectsRef.current = projects
+  const projectsLoadedRef = useRef(false)
 
   const [lexicon, setLexicon] = useState<ProductionMessageLexicon>(() => createEmptyLexicon())
-  const [lexiconLoadFailed, setLexiconLoadFailed] = useState(false)
+  const [lexiconStatus, setLexiconStatus] = useState<'idle' | 'loading' | 'loaded' | 'failed'>('idle')
   const lexiconRef = useRef(lexicon)
   lexiconRef.current = lexicon
-  const lexiconLoadStateRef = useRef<'idle' | 'loaded' | 'failed'>('idle')
+  const lexiconStatusRef = useRef<'idle' | 'loading' | 'loaded' | 'failed'>('idle')
+  const lexiconLoadFailed = lexiconStatus === 'failed'
   const lexiconSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
+
+  const updateLexiconStatus = useCallback((next: 'idle' | 'loading' | 'loaded' | 'failed') => {
+    lexiconStatusRef.current = next
+    setLexiconStatus(next)
+  }, [])
 
   const persistLexiconMutation = useCallback(
     (
@@ -153,14 +159,12 @@ export default function ProductionMessagePage({
     ): Promise<ProductionMessageLexicon | null> => {
       const run = lexiconSaveQueueRef.current.then(async () => {
         let baseLexicon = lexiconRef.current
-        if (lexiconLoadStateRef.current !== 'loaded') {
+        if (lexiconStatusRef.current !== 'loaded') {
           try {
             baseLexicon = await getProductionLexicon()
-            lexiconLoadStateRef.current = 'loaded'
-            setLexiconLoadFailed(false)
+            updateLexiconStatus('loaded')
           } catch {
-            lexiconLoadStateRef.current = 'failed'
-            setLexiconLoadFailed(true)
+            updateLexiconStatus('failed')
             if (!options?.silentOnFailure) {
               toast('词库暂未落盘，仅在本次会话生效')
             }
@@ -181,25 +185,31 @@ export default function ProductionMessagePage({
       )
       return run
     },
-    [],
+    [updateLexiconStatus],
   )
 
   const loadLexiconFromBackend = useCallback(async () => {
     if (!serviceReady) return
+    updateLexiconStatus('loading')
     try {
       const loaded = await getProductionLexicon()
-      lexiconLoadStateRef.current = 'loaded'
-      setLexiconLoadFailed(false)
+      updateLexiconStatus('loaded')
       lexiconRef.current = loaded
       setLexicon(loaded)
-      setRows((current) =>
-        applyLexiconChangeToRows(current, projectsRef.current, loaded),
-      )
+      if (projectsLoadedRef.current) {
+        setRows((current) =>
+          applyLexiconChangeToRows(current, projectsRef.current, loaded),
+        )
+      }
     } catch {
-      lexiconLoadStateRef.current = 'failed'
-      setLexiconLoadFailed(true)
+      updateLexiconStatus('failed')
+      if (projectsLoadedRef.current) {
+        setRows((current) =>
+          applyLexiconChangeToRows(current, projectsRef.current, lexiconRef.current),
+        )
+      }
     }
-  }, [serviceReady])
+  }, [serviceReady, updateLexiconStatus])
 
   useEffect(() => {
     if (!serviceReady) return
@@ -211,9 +221,11 @@ export default function ProductionMessagePage({
       const nextLexicon = mutator(lexiconRef.current)
       lexiconRef.current = nextLexicon
       setLexicon(nextLexicon)
-      setRows((current) =>
-        applyLexiconChangeToRows(current, projectsRef.current, nextLexicon),
-      )
+      if (projectsLoadedRef.current) {
+        setRows((current) =>
+          applyLexiconChangeToRows(current, projectsRef.current, nextLexicon),
+        )
+      }
       await persistLexiconMutation(mutator).catch(() => {})
     },
     [persistLexiconMutation],
@@ -236,11 +248,17 @@ export default function ProductionMessagePage({
       }
       if (Array.isArray(result.projects)) {
         const nextProjects = result.projects
+        projectsRef.current = nextProjects
+        projectsLoadedRef.current = true
         setProjects(nextProjects)
         setProjectsUpdatedAt(result.projectsUpdatedAt || new Date().toISOString())
-        setRows((current) =>
-          applyProjectResolutionToRows(current, nextProjects, lexiconRef.current),
-        )
+        const lexiconSettled =
+          lexiconStatusRef.current === 'loaded' || lexiconStatusRef.current === 'failed'
+        if (lexiconSettled) {
+          setRows((current) =>
+            applyLexiconChangeToRows(current, nextProjects, lexiconRef.current),
+          )
+        }
       }
     } catch (cause) {
       setSchemaStatus('error')
@@ -300,7 +318,22 @@ export default function ProductionMessagePage({
       .catch((cause) => {
         if (active) setBindingError(errorText(cause))
       })
-    return () => {
+    const projectsExpected =
+    !bindingError &&
+    (bindings === undefined || (bindings.configured !== false && Boolean(bindings.cutting?.bound)))
+  const projectsHydrating =
+    projectsExpected &&
+    (!serviceReady ||
+      bindings === undefined ||
+      schemaStatus === 'idle' ||
+      schemaStatus === 'loading')
+  const lexiconHydrating =
+    !serviceReady || lexiconStatus === 'idle' || lexiconStatus === 'loading'
+  const referenceDataHydrating =
+    projectsHydrating || (projectsExpected && lexiconHydrating)
+  const tableProjectsPending = projectsLoading || referenceDataHydrating
+
+  return () => {
       active = false
     }
   }, [local, serviceReady])
@@ -508,7 +541,22 @@ export default function ProductionMessagePage({
       const linkedCount = nextRows.filter((row) => {
         if (row.id === rowId || row.manual || row.dirtyFields.proj) return false
         const before = prevById.get(row.id)
-        return (
+        const projectsExpected =
+    !bindingError &&
+    (bindings === undefined || (bindings.configured !== false && Boolean(bindings.cutting?.bound)))
+  const projectsHydrating =
+    projectsExpected &&
+    (!serviceReady ||
+      bindings === undefined ||
+      schemaStatus === 'idle' ||
+      schemaStatus === 'loading')
+  const lexiconHydrating =
+    !serviceReady || lexiconStatus === 'idle' || lexiconStatus === 'loading'
+  const referenceDataHydrating =
+    projectsHydrating || (projectsExpected && lexiconHydrating)
+  const tableProjectsPending = projectsLoading || referenceDataHydrating
+
+  return (
           row.matchConfidence === 'auto' &&
           row.projId === project.id &&
           row.matchedBy?.proj === 'alias' &&
@@ -533,9 +581,11 @@ export default function ProductionMessagePage({
     const nextLexicon = upsertStopword(lexiconRef.current, trimmed, nowIso).lexicon
     lexiconRef.current = nextLexicon
     setLexicon(nextLexicon)
-    setRows((current) =>
-      applyLexiconChangeToRows(current, projectsRef.current, nextLexicon),
-    )
+    if (projectsLoadedRef.current) {
+      setRows((current) =>
+        applyLexiconChangeToRows(current, projectsRef.current, nextLexicon),
+      )
+    }
 
     void persistLexiconMutation(
       (cur) => upsertStopword(cur, trimmed, nowIso).lexicon,
@@ -699,7 +749,7 @@ export default function ProductionMessagePage({
           }
         }
       }
-      if (hitAliasIds.length > 0 && lexiconLoadStateRef.current === 'loaded') {
+      if (hitAliasIds.length > 0 && lexiconStatusRef.current === 'loaded') {
         const hitNowIso = new Date().toISOString()
         void persistLexiconMutation(
           (cur) => recordAliasHits(cur, hitAliasIds, hitNowIso).lexicon,
@@ -968,6 +1018,21 @@ export default function ProductionMessagePage({
     )
   }, [bindings, schemaStatus, schemaResult])
 
+  const projectsExpected =
+    !bindingError &&
+    (bindings === undefined || (bindings.configured !== false && Boolean(bindings.cutting?.bound)))
+  const projectsHydrating =
+    projectsExpected &&
+    (!serviceReady ||
+      bindings === undefined ||
+      schemaStatus === 'idle' ||
+      schemaStatus === 'loading')
+  const lexiconHydrating =
+    !serviceReady || lexiconStatus === 'idle' || lexiconStatus === 'loading'
+  const referenceDataHydrating =
+    projectsHydrating || (projectsExpected && lexiconHydrating)
+  const tableProjectsPending = projectsLoading || referenceDataHydrating
+
   return (
     <PageShell variant="workspace" data-shadcn-surface="">
       <Tabs
@@ -1025,6 +1090,7 @@ export default function ProductionMessagePage({
               stripChatHeader={config.stripChatHeader}
               filterMode={filterMode}
               projects={projects}
+              projectsPending={tableProjectsPending}
               focusedRowId={focusedRowId}
               focusedField={focusedField}
               hoveredRowId={hoveredRowId}
@@ -1043,6 +1109,7 @@ export default function ProductionMessagePage({
               rows={rows}
               projects={projects}
               projectsLoading={projectsLoading}
+              projectsPending={tableProjectsPending}
               projectLoadError={projectLoadError}
               projectLinkIssue={projectLinkIssue}
               config={config}
