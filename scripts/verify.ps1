@@ -104,6 +104,8 @@ try {
     Assert-NativeSuccess 'Development Sidecar publish'
     node (Join-Path $desktop 'scripts\prepare-renderer.js') (Join-Path $prototype 'dist') (Join-Path $debugPublish 'Assets\Prototype')
     Assert-NativeSuccess 'Development immutable Renderer publish'
+    pwsh -NoProfile -File scripts/create-launcher.ps1 -Environment Development -DeploymentDir $debugPublish
+    Assert-NativeSuccess 'Development launcher creation'
     node scripts\check-electron-published-resources.cjs Development $debugPublish
     Assert-NativeSuccess 'Development published resources check'
 
@@ -116,6 +118,8 @@ try {
         Assert-NativeSuccess 'Release Sidecar publish'
         node (Join-Path $desktop 'scripts\prepare-renderer.js') (Join-Path $prototype 'dist') (Join-Path $releasePublish 'Assets\Prototype')
         Assert-NativeSuccess 'Release immutable Renderer publish'
+        pwsh -NoProfile -File scripts/create-launcher.ps1 -Environment Production -DeploymentDir $releasePublish
+        Assert-NativeSuccess 'Release launcher creation'
         node scripts\check-electron-published-resources.cjs Production $releasePublish
         Assert-NativeSuccess 'Release published resources check'
     }

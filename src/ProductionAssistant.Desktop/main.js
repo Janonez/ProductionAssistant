@@ -4,7 +4,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, pro
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { parseEnvironment, resolveSidecarPath, resolveDistRoot, resolveUserDataDir } = require('./lib/environment');
+const { parseEnvironment, parseDeploymentRoot, resolveSidecarPath, resolveDistRoot, resolveUserDataDir } = require('./lib/environment');
 const { newLoadId, isCurrentLoad, buildDocumentUrl, classify } = require('./lib/router');
 const { checkSender } = require('./lib/sender-check');
 const { resolveFile } = require('./lib/file-resolver');
@@ -66,7 +66,7 @@ function start() {
   try {
     environment = parseEnvironment(process.argv, process.env);
     userData = resolveUserDataDir(process.env, environment);
-    renderer = resolveRendererBuild(resolveDistRoot(__dirname, process.env));
+    renderer = resolveRendererBuild(resolveDistRoot(__dirname, process.env, process.argv));
   } catch (error) {
     dialog.showErrorBox('启动失败', error.message);
     app.exit(2);
@@ -102,9 +102,10 @@ function start() {
     fs.appendFileSync(logFile, line, 'utf8');
     logBytes += Buffer.byteLength(line, 'utf8');
   }
+  const deploymentRoot = typeof parseDeploymentRoot === 'function' ? parseDeploymentRoot(process.argv, process.env) : null;
   log('app-start', { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node,
     environment, platform: process.platform, arch: process.arch, buildId: renderer.buildId,
-    resourceSource: process.env.PRODUCTIONASSISTANT_DIST ? 'explicit-override' : 'source-build' });
+    resourceSource: process.env.PRODUCTIONASSISTANT_DIST ? 'explicit-override' : (deploymentRoot ? 'deployment-publish' : 'source-build') });
   let lastLoopT = now();
   const lagTimer = setInterval(() => {
     const t = now();
@@ -616,7 +617,7 @@ function start() {
       app.exit(4);
       return;
     }
-    const executable = resolveSidecarPath(__dirname, process.env);
+    const executable = resolveSidecarPath(__dirname, process.env, process.argv);
     if (!fs.existsSync(executable) || !fs.statSync(executable).isFile()) {
       dialog.showErrorBox('能力进程缺失', '请先运行 verify.ps1 生成无窗口进程。');
       app.exit(3);

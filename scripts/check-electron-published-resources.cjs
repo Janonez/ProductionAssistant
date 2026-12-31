@@ -19,12 +19,14 @@ assert.equal(sourceBuild.buildId, deployedBuild.buildId);
 assert.deepEqual(fileManifest(sourceBuild.root), expected);
 assert.deepEqual(fileManifest(deployedBuild.root), expected);
 assert.equal(fs.existsSync(target), false, 'Legacy WinUI compatibility copy Assets/Prototype should not exist');
+const launcherFile = environment === 'Production' ? 'Metis.lnk' : 'Metis（测试版）.lnk';
 for (const requiredFile of [
   'ProductionAssistant.Sidecar.exe',
   'Assets/TencentSheet/runner.cjs',
   'Assets/ReportCenter/finereport-runner.cjs',
   'Assets/production-assistant-logo.ico',
   `appsettings.${environment}.json`,
+  launcherFile,
 ]) {
   assert.equal(fs.existsSync(path.join(deployment, requiredFile)), true, `Missing required Sidecar asset: ${requiredFile}`);
 }
