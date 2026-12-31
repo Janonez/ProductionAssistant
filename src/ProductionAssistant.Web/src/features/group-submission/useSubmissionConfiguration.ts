@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocalData } from '../../app/LocalData'
 import { invoke } from '../../bridge/index'
 import type {
   ConfigurationSaveResult,
@@ -65,21 +66,33 @@ export function validateResponse(value: SubmissionConfiguration) {
 }
 
 export function useSubmissionConfiguration(documentId?: string, documentRevision = 0, enabled = true) {
+  const local = useLocalData()
   const scope = JSON.stringify([documentId, documentRevision])
   const activeScope = useRef(scope)
   activeScope.current = scope
   const queue = useRef(Promise.resolve())
-  const current = useRef<{ scope: string; value: SubmissionConfiguration }>(undefined)
+  const peeked = (() => {
+    if (!enabled || !documentId) return undefined
+    const cached = local.peek<SubmissionConfiguration>('groupSubmission.getConfiguration', { documentId })
+    if (!cached) return undefined
+    try {
+      return { scope, value: validateResponse(cached) }
+    } catch {
+      return undefined
+    }
+  })()
+  const current = useRef<{ scope: string; value: SubmissionConfiguration } | undefined>(peeked)
   const [snapshot, setSnapshot] = useState(current.current)
   const [loadError, setLoadError] = useState('')
-  const [loading, setLoading] = useState(enabled)
+  const [loading, setLoading] = useState(enabled && !peeked)
 
   const refresh = useCallback(() => {
-    setLoading(true)
+    setLoading(current.current?.scope !== scope)
     setLoadError('')
     const request = queue.current.then(async () => {
       try {
         const value = validateResponse(await invoke<SubmissionConfiguration>('groupSubmission.getConfiguration', { documentId }))
+        if (documentId) local.set('groupSubmission.getConfiguration', value, { documentId })
         if (scope !== activeScope.current) return undefined
         current.current = { scope, value }
         setSnapshot(current.current)
@@ -93,7 +106,7 @@ export function useSubmissionConfiguration(documentId?: string, documentRevision
     })
     queue.current = request.then(() => {})
     return request
-  }, [documentId, scope])
+  }, [documentId, local, scope])
 
   useEffect(() => {
     if (!enabled) return
@@ -116,7 +129,9 @@ export function useSubmissionConfiguration(documentId?: string, documentRevision
           revision: base.value.revision, documentId, documentRevision, ...change,
         })
         if (result.configuration && activeScope.current === scope) {
-          current.current = { scope, value: validateResponse(result.configuration) }
+          const validated = validateResponse(result.configuration)
+          if (documentId) local.set('groupSubmission.getConfiguration', validated, { documentId })
+          current.current = { scope, value: validated }
           setSnapshot(current.current)
         }
         return result
@@ -126,7 +141,7 @@ export function useSubmissionConfiguration(documentId?: string, documentRevision
     })
     queue.current = request.then(() => {})
     return request
-  }, [documentId, documentRevision, scope])
+  }, [documentId, documentRevision, local, scope])
 
   return { configuration: snapshot?.value, loading, loadError, refresh, save }
 }

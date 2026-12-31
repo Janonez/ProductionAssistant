@@ -59,10 +59,14 @@ export function LocalDataBootstrap({ enabled = true }: { enabled?: boolean }) {
             void data.read(`${prefix}.get`, { id: task.id }).catch(() => {})
             void data.read(`${prefix}.runs`, { id: task.id }).catch(() => {})
           }
+          if (task.taskType === 'tencent_sheet_fill') {
+            void data.read('groupSubmission.getConfiguration', { documentId: task.id }).catch(() => {})
+            void data.read('groupSubmission.getRuns', { documentId: task.id }).catch(() => {})
+          }
         }
       }).catch(() => {})
     }
-    const timer = window.setTimeout(runPrefetch, 1500)
+    const timer = window.setTimeout(runPrefetch, 300)
     return () => {
       cancelled = true
       window.clearTimeout(timer)

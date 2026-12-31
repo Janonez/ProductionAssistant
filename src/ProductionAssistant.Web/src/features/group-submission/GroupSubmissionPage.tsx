@@ -498,6 +498,11 @@ export function GroupSubmissionPage({ openSettings }: { openSettings?: () => voi
   }, [])
 
   const ready = selectedId !== undefined && !listError && !loadingJob && !jobError && (!selectedId || job?.id === selectedId)
+  useEffect(() => {
+    if (ready && configuration && !settingsOpened) {
+      setSettingsOpened(true)
+    }
+  }, [ready, configuration, settingsOpened])
   const listReady = selectedId !== undefined && !listError
   const configurationError = listError
     ? <Alert variant="destructive"><AlertDescription>{listError}<Button variant="outline" onClick={() => setListReload(value => value + 1)}>重新读取连接列表</Button></AlertDescription></Alert>

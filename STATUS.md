@@ -22,6 +22,8 @@
 
 > 2026-12-01 整理前完整 497 行交接记录已备份于 `D:\zhang\工作\ChatGPT\_archive\2026-12-01-pre-adopt\ProductionAssistant\STATUS.md`（与本地 `artifacts/2026-12-01-pre-adopt/STATUS.md`）。
 
+- `2026-12-31`：修复切换页面白屏闪烁与集团填报「配置」页点击延迟（零全局骨架）：将 `App.tsx` 8 个非首屏路由从 `React.lazy` + `<Suspense>` 恢复为直接静态导入消除切页白屏（保留托盘复用、未配置飞书零加载 SDK、`GetTableListCatalogAsync` 60s 缓存与 `ScheduledTaskExecutable` 幂等指纹）；缩短 `LocalDataBootstrap` 预拉延迟至 300ms 并预热 `groupSubmission.getConfiguration` / `groupSubmission.getRuns`，`useSubmissionConfiguration` 接入 `LocalData` 缓存，`GroupSubmissionPage` 在数据就绪后静默预挂载 `SubmissionSettings`；xUnit（546 项）、Desktop（136 项）、Vitest（68 文件 541 项）与 `verify.ps1 -SkipRestore` 全绿通过。
+
 - `2026-12-31`：完成「全仓数据库去品牌化 + 更名 Metis」专项阶段 2a（业务层与驱动层按 `IDataProvider` 解耦）：在 Core 扩展 `IDataProvider.GetTableListCatalogAsync` 默认方法并新增 `DataErrorSanitizer`；在 `DataConnectionStore` / `AppServices` 收口通用连接与默认提供程序入口（保留旧静态成员兼容转发）；解除 `OperationDispatcher.*`、`GroupSubmissionPreflightService`、`ProductionCuttingWriteService`（`IProductionCuttingDataGateway`）、`ProductionCuttingRecordsService`、`IntranetSyncService` 对 `TeableDataProvider` 具体类型及静态脱敏的直接耦合；前端内部局部符号收口为 `database*`（保留深链与 Bridge 协议兼容）；新增并同步单测，xUnit（546 项）、Desktop（136 项）、Vitest（68 文件 541 项）与 `verify.ps1 -SkipRestore` 全绿通过，白名单维持 `M = 96`。
 
 - `2026-12-31`：完成「全仓数据库去品牌化 + 更名 Metis」专项阶段 1b（纯文档）：同步更新 `README.md`、`PRODUCT.md`、`DESIGN.md`、`PLAN.md`、`SECURITY.md`、`STATUS.md` 与 `docs/frontend-ui-standards.md` 的对外产品名 `Metis` 与通用数据库表述（保留实际工程目录与 `%LOCALAPPDATA%\ProductionAssistant` 路径说明）。

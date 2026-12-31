@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
+import { Component, useEffect, useState, type ReactNode } from 'react'
 import { installInputModalityTracker } from './inputModality'
 import { LocalDataBootstrap, LocalDataProvider } from './LocalData'
 import { navigateInDocument, openSettingsRoute, type SettingsDeepLinkItem } from '../routes/navigation'
@@ -12,15 +12,14 @@ import { LocalServiceBoundary } from '../components/layout/LocalServiceBoundary'
 import { ThemeProvider } from '../components/layout/ThemeProvider'
 import { Toaster } from '../components/ui/sonner'
 import ProductionMessagePage from '../features/production-message/ProductionMessagePage'
-
-const AutomationPage = lazy(() => import('../features/daily-report/AutomationPage').then(m => ({ default: m.AutomationPage })))
-const DailyWeldPage = lazy(() => import('../features/daily-weld/DailyWeldPage').then(m => ({ default: m.DailyWeldPage })))
-const DatabaseViewerPage = lazy(() => import('../features/database-viewer/DatabaseViewerPage').then(m => ({ default: m.DatabaseViewerPage })))
-const GroupSubmissionPage = lazy(() => import('../features/group-submission/GroupSubmissionPage').then(m => ({ default: m.GroupSubmissionPage })))
-const PlanPdfPage = lazy(() => import('../features/plan-pdf/PlanPdfPage').then(m => ({ default: m.PlanPdfPage })))
-const ProductionMeetingPage = lazy(() => import('../features/production-meeting/ProductionMeetingPage').then(m => ({ default: m.ProductionMeetingPage })))
-const ReportCenterPage = lazy(() => import('../features/report-center/ReportCenterPage').then(m => ({ default: m.ReportCenterPage })))
-const SettingsPage = lazy(() => import('../features/settings/SettingsPage').then(m => ({ default: m.SettingsPage })))
+import { AutomationPage } from '../features/daily-report/AutomationPage'
+import { DailyWeldPage } from '../features/daily-weld/DailyWeldPage'
+import { DatabaseViewerPage } from '../features/database-viewer/DatabaseViewerPage'
+import { GroupSubmissionPage } from '../features/group-submission/GroupSubmissionPage'
+import { PlanPdfPage } from '../features/plan-pdf/PlanPdfPage'
+import { ProductionMeetingPage } from '../features/production-meeting/ProductionMeetingPage'
+import { ReportCenterPage } from '../features/report-center/ReportCenterPage'
+import { SettingsPage } from '../features/settings/SettingsPage'
 
 class LoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -75,15 +74,13 @@ export function App() {
           <RouteParamsProvider params={active ? params : EMPTY_ROUTE_PARAMS}>
             <LoadBoundary>
               {active && <RouteReady route={page.route} loadId={loadId} />}
-              <Suspense fallback={<div className="p-6" aria-busy="true" />}>
-                {page.route === ROUTES.settings
-                  ? <LocalServiceBoundary><SettingsPage search={search} /></LocalServiceBoundary>
-                  : productionMessage && page.taskType !== null
-                    ? <LocalServiceBoundary>{ready => <ProductionMessagePage serviceReady={ready} />}</LocalServiceBoundary>
-                    : <LocalServiceBoundary>
-                      {page.taskType === null ? <p role="alert">任务分类无效，请从左侧重新选择业务分类。</p> : page.route === ROUTES.dailyWeld ? <DailyWeldPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : page.route === ROUTES.databaseViewer ? <DatabaseViewerPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : page.route === ROUTES.productionMeeting ? <ProductionMeetingPage /> : page.route === ROUTES.planPdf ? <PlanPdfPage /> : page.route === ROUTES.reportCenter ? <ReportCenterPage /> : group ? <GroupSubmissionPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : <AutomationPage taskType={page.taskType} openSettings={(item?: SettingsDeepLinkItem) => openSettingsRoute({ item: item ?? (page.taskType === 'notion_fill' ? 'teable' : 'dingtalk') })} />}
-                    </LocalServiceBoundary>}
-              </Suspense>
+              {page.route === ROUTES.settings
+                ? <LocalServiceBoundary><SettingsPage search={search} /></LocalServiceBoundary>
+                : productionMessage && page.taskType !== null
+                  ? <LocalServiceBoundary>{ready => <ProductionMessagePage serviceReady={ready} />}</LocalServiceBoundary>
+                  : <LocalServiceBoundary>
+                    {page.taskType === null ? <p role="alert">任务分类无效，请从左侧重新选择业务分类。</p> : page.route === ROUTES.dailyWeld ? <DailyWeldPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : page.route === ROUTES.databaseViewer ? <DatabaseViewerPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : page.route === ROUTES.productionMeeting ? <ProductionMeetingPage /> : page.route === ROUTES.planPdf ? <PlanPdfPage /> : page.route === ROUTES.reportCenter ? <ReportCenterPage /> : group ? <GroupSubmissionPage openSettings={() => openSettingsRoute({ item: 'teable' })} /> : <AutomationPage taskType={page.taskType} openSettings={(item?: SettingsDeepLinkItem) => openSettingsRoute({ item: item ?? (page.taskType === 'notion_fill' ? 'teable' : 'dingtalk') })} />}
+                  </LocalServiceBoundary>}
             </LoadBoundary>
           </RouteParamsProvider>
         </PageActiveProvider>
